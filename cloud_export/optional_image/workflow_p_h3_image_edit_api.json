@@ -1,0 +1,385 @@
+{
+  "1": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "_meta": {
+      "title": "UNET"
+    }
+  },
+  "2": {
+    "class_type": "LoraLoaderBypassModelOnly",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "lora_name": "p-h3-image_lora_bf16.safetensors",
+      "strength_model": 1.0
+    },
+    "_meta": {
+      "title": "p-h3-image LoRA (bypass)"
+    }
+  },
+  "3": {
+    "class_type": "MiniMaxH3SigmaShift",
+    "inputs": {
+      "model": [
+        "2",
+        0
+      ],
+      "shift_video": 1.0,
+      "shift_audio": 1.0
+    },
+    "_meta": {
+      "title": "ModelSamplingMiniMaxH3 (keep at 1.0)"
+    }
+  },
+  "4": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "p-h3-image_text_encoder_int8_convrot.safetensors",
+      "type": "minimax",
+      "device": "default"
+    },
+    "_meta": {
+      "title": "Text encoder"
+    }
+  },
+  "5": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "p-h3-image_vae_int8_convrot.safetensors"
+    },
+    "_meta": {
+      "title": "VAE"
+    }
+  },
+  "6": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "p-h3-image_prompt_upsampler_w4a8.safetensors",
+      "type": "minimax",
+      "device": "default"
+    },
+    "_meta": {
+      "title": "Prompt upsampler model"
+    }
+  },
+  "24": {
+    "class_type": "PrimitiveStringMultiline",
+    "inputs": {
+      "value": "<|im_start|>user\n<Picture 1>: <|vision_start|><|image_pad|><|vision_end|>Edit <Picture 1>. change the lighting\n<|im_end|>\n<|im_start|>assistant\n<think>\n"
+    },
+    "_meta": {
+      "title": "Text (Prompt)"
+    }
+  },
+  "23": {
+    "class_type": "TextGenerateV2",
+    "inputs": {
+      "clip": [
+        "6",
+        0
+      ],
+      "prompt": [
+        "24",
+        0
+      ],
+      "max_length": 3072,
+      "sampling_mode": "off",
+      "thinking": false,
+      "use_default_template": true,
+      "mtp": "auto",
+      "images.image1": [
+        "19",
+        0
+      ],
+      "images.image2": [
+        "902",
+        0
+      ],
+      "images.image3": [
+        "903",
+        0
+      ],
+      "images.image4": [
+        "904",
+        0
+      ],
+      "images.image5": [
+        "905",
+        0
+      ],
+      "images.image6": [
+        "906",
+        0
+      ],
+      "images.image7": [
+        "907",
+        0
+      ],
+      "images.image8": [
+        "908",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Prompt upsampler"
+    }
+  },
+  "26": {
+    "class_type": "ComfySwitchNode",
+    "inputs": {
+      "switch": true,
+      "on_false": [
+        "24",
+        0
+      ],
+      "on_true": [
+        "23",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Use prompt upsampler"
+    }
+  },
+  "11": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler"
+    }
+  },
+  "12": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 691899913323484
+    }
+  },
+  "13": {
+    "class_type": "ManualSigmas",
+    "inputs": {
+      "sigmas": "1.0, 0.984753, 0.967905, 0.951688, 0.925372, 0.881923, 0.810083, 0.528718, 0.0"
+    }
+  },
+  "10": {
+    "class_type": "BasicGuider",
+    "inputs": {
+      "model": [
+        "3",
+        0
+      ],
+      "conditioning": [
+        "9",
+        0
+      ]
+    }
+  },
+  "14": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": [
+        "12",
+        0
+      ],
+      "guider": [
+        "10",
+        0
+      ],
+      "sampler": [
+        "11",
+        0
+      ],
+      "sigmas": [
+        "13",
+        0
+      ],
+      "latent_image": [
+        "9",
+        1
+      ]
+    }
+  },
+  "15": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "14",
+        0
+      ],
+      "vae": [
+        "5",
+        0
+      ]
+    }
+  },
+  "16": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "15",
+        0
+      ],
+      "filename_prefix": "p_h3_image_edit"
+    }
+  },
+  "901": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "None"
+    },
+    "_meta": {
+      "title": "image_1 (edited)"
+    }
+  },
+  "31": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+      "image": [
+        "901",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "megapixels": 4.0,
+      "resolution_steps": 32
+    },
+    "_meta": {
+      "title": "image_1 at 4 MP"
+    }
+  },
+  "19": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+      "image": [
+        "901",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "megapixels": 1.0,
+      "resolution_steps": 1
+    },
+    "_meta": {
+      "title": "image_1 at 1 MP"
+    }
+  },
+  "902": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "None"
+    },
+    "_meta": {
+      "title": "参考图 1"
+    }
+  },
+  "903": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "None"
+    },
+    "_meta": {
+      "title": "参考图 2"
+    }
+  },
+  "904": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "None"
+    },
+    "_meta": {
+      "title": "参考图 3"
+    }
+  },
+  "905": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "None"
+    },
+    "_meta": {
+      "title": "参考图 4"
+    }
+  },
+  "906": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "None"
+    },
+    "_meta": {
+      "title": "参考图 5"
+    }
+  },
+  "907": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "None"
+    },
+    "_meta": {
+      "title": "参考图 6"
+    }
+  },
+  "908": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "None"
+    },
+    "_meta": {
+      "title": "参考图 7"
+    }
+  },
+  "9": {
+    "class_type": "PH3ImageConditioning",
+    "inputs": {
+      "clip": [
+        "4",
+        0
+      ],
+      "vae": [
+        "5",
+        0
+      ],
+      "prompt": [
+        "26",
+        0
+      ],
+      "width": 0,
+      "height": 0,
+      "images.image_1": [
+        "31",
+        0
+      ],
+      "images.image_2": [
+        "902",
+        0
+      ],
+      "images.image_3": [
+        "903",
+        0
+      ],
+      "images.image_4": [
+        "904",
+        0
+      ],
+      "images.image_5": [
+        "905",
+        0
+      ],
+      "images.image_6": [
+        "906",
+        0
+      ],
+      "images.image_7": [
+        "907",
+        0
+      ],
+      "images.image_8": [
+        "908",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "p-h3-image Conditioning"
+    }
+  }
+}

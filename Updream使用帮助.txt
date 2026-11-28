@@ -1,0 +1,159 @@
+UpComfyUI 使用帮助
+更新：2026-11-28
+
+一、这是什么
+UpComfyUI 是一个本机中转控制台：Updream 客户端只认 HTTP，它把生成请求发到各个端口，
+端口再翻译给「本机 ComfyUI（免费）」或「RunningHub 云端（计费、可并发）」。
+同一套代码跑多个端口，每个端口绑定一条工作流、一种协议。
+
+名称说明：软件本体叫 UpComfyUI（启动器 UpComfyUI.exe），对接的桌面客户端仍叫 Updream。
+整体架构图见本目录「架构图.html」；给 Agent 的完整接口说明见「agent使用帮助.md」；
+接手项目的 Agent 请先读「AGENTS.md」。
+
+二、端口一览（当前 11 个，以「端口管理」为准）
+  8000  云端视频  MinimaxH3 标准 25 步            RunningHub  按次计费
+  8022  云端视频  MinimaxH3 Pika H3 Flex 6 步     RunningHub  按次计费
+  8002  云端图片  GPT-Image-2 低价版              RunningHub  按次计费
+  8004  本地图片  p-h3-image                      ComfyUI     免费
+  8012  本地图片  Qwen Image 2.1 Turbo 无审查     ComfyUI     免费
+  8014  本地图片  Qwen Edit 2511 无审查（仅编辑） ComfyUI     免费
+  8016  本地图片  FLUX.3 Klein 无审查              ComfyUI     免费
+  8020  本地图片  Illustrious XL 无审查            ComfyUI     免费
+  8006  本地视频  MinimaxH3 Pika H3 6 步          ComfyUI     免费
+  8008  本地视频  MinimaxH3 10Eros ref2va 无审查  ComfyUI     免费
+  8030  本地视频  MinimaxH3 UltraFast v80 5 步    ComfyUI     免费
+
+  协议：视频走 Seedance 兼容的异步接口（提交拿 id → 轮询 → 取 URL）；
+        图片走 OpenAI Images 兼容接口（同步返回 URL）。
+  端口不是写死的：全部在 8010 控制台「端口管理」里增删改，可拖动排序，改完立即保存。
+
+三、8010 统一控制台
+  启动：双击 UpComfyUI.exe（推荐），或 start_all.bat / start_updream_console.bat。
+  浏览器打开 http://127.0.0.1:8010/
+
+  左侧导航：
+    01 环境配置   可折叠：运行状态、ComfyUI/RunningHub 工作流库、CLI 库、端口管理、备份迁移、帮助、诊断、控制台
+    02 长视频     选择视频端口提交任务，查看实时队列与结果（当前为单任务版，后续接入 LLM 拆段与拼接）
+
+四、首次配置
+  运行状态页按三排卡片操作即可，不再有单独的初始化/自动化运行页面：
+  1. ComfyUI 卡：填写地址、安装目录（默认相对路径 ComfyUI_windows_portable），保存后测试连接。
+  2. 运行环境 LLM 卡：选择/新增 OpenAI 兼容服务与模型并保存；RunningHub Key 在顶排 LLM 卡查看。
+  3. Updream 路径卡：按需填写客户端与 CLI 路径，留空自动探测/匹配。
+  4. 生成资源 → ComfyUI 工作流库：点「探测新增工作流」导入工作流。
+  5. 端口管理：新增端口后点「导入到 updream」或「清空并重建 API」同步到客户端。
+  已有的工作流、端口和设置不会被重置；重复操作只补充缺失项。
+
+五、启动
+  最省事：双击 UpComfyUI.exe。它会拉起 8010 控制台、ComfyUI 和全部已启用端口，
+    然后自动打开浏览器。它只做启动与状态检查，不打包代码，改完代码重启端口即可。
+  脚本：start_all.bat 启动全部；start_updream_console.bat 只开控制台。
+  首次启动 ComfyUI 约需 30–60 秒，等运行状态三张卡变绿再生成。
+
+六、把端口同步到 Updream
+  端口管理右上角有三个按钮：
+  - 新增端口：创建新的本地中转端口。
+  - 导入到 updream：只补充 Updream 里不存在的 API 配置，已存在（同地址同类型）跳过，
+    不会改动你手工改过的名称和 Key。完成后自动重启 Updream 客户端。
+  - 清空并重建 API：先弹确认框，删除 Updream 的 api_configs 全部记录，再按当前端口
+    重新写入；API Key 按 provider 尽量沿用旧值，自定义名称会丢失。完成后自动重启客户端。
+  客户端与 CLI 路径可在「运行状态 → 运行环境 LLM 右侧的 Updream 路径」卡里修改，
+  支持自动探测（客户端：运行中的进程 → 已保存路径 → 常见安装目录；CLI：默认安装位置与 PATH）。
+  Updream 正在运行时也能写入，但列表缓存需重启客户端才刷新；上述按钮会自动重启。
+
+七、在 Updream 里手动填（不了解自动同步时）
+  新建自定义服务商，地址只填到端口，不要带 /v1 或 /contents/...（客户端会自己拼）。
+  视频协议选 Seedance(火山方舟)、Endpoint ID 填 sed2；图片协议选 OpenAI Images API、
+  Endpoint ID 留空。api-key：云端端口填真实 RunningHub Key，本地端口填任意非空即可。
+  - 建完要在生成页选中对应渠道，只建不选不生效。
+  - 云端端口会扣 RunningHub 余额；本地端口免费。
+  - 视频超时建议 ≥600 秒；长视频建议 ≥7200 秒；图片默认即可。
+
+八、日常怎么用
+  1. 先用本地端口试提示词，满意后再用云端端口批量跑。
+  2. 提示词优化：端口页选模板并编辑；优化失败自动回退原文，不影响出图/出片。
+  3. 超分/插帧在端口页按端口配置；超分失败自动返回原片，不会丢任务。
+  4. 任务跑的时候别重启端口，否则「生成完再超分」这一步会丢。
+  5. 工作流库点「探测新增工作流」可扫描 ComfyUI 新增工作流；只转换新增或变化的文件，
+     失败清单会复制到 data\workflow_need_api，并提示把 API JSON 放进 data\workflow_inbox。
+
+九、长视频（仅云端视频端口，如 8000）
+  - 触发：提示词以「长视频：」或「长视频:」开头，或在端口页开启强制长视频。
+  - 行为：忽略 Updream 传来的时长；LLM 按规则拆成多段，逐段优化、生成、超分，
+    最后用 ffmpeg 拼接成一条，仍按原异步协议回传。
+  - 默认：总时长上限 90 秒、最多 50 段、单段 4~8 秒、每段先超分再拼接。
+  - 拆段规则在端口页「提示词优化模板 → 长视频」里编辑。
+  - 本地视频端口不支持长视频，带前缀会按普通单段处理。
+
+十、Updream Wan3.0 与 Magi-2（云端视频端口的可选模式）
+  - Wan3.0：改走本机 updream CLI 的 wan-3.0，协议不变；可勾选忽略分辨率
+    （固定 480P + 强制 RTX 超分）。生成前确认 updream 已登录。
+  - Magi-2：参考生视频，参考图 ≤10 张、视频/音频各 ≤5 段，固定 1080p、原生音效，
+    时长 4~30 秒。单段与长视频都走同一个标准模型 API。
+
+十一、按钮异常提示与处理（不会回显 Key 等敏感信息）
+  - 校验 ComfyUI 目录
+      目录不存在 → 「目录不存在」；缺启动文件 → 「缺少 run_nvidia_gpu.bat」
+      缺程序 → 「缺少 ComfyUI/main.py」
+  - 启动/重启 ComfyUI
+      缺脚本 → 「未找到启动脚本」；端口被占用或启动超时 → 步骤标记 error 并给提示
+  - 端口探测
+      非数字 → 「端口号必须是 1-65535 的数字」
+      连不上 → 「无法连接端口 8000（连接被拒绝或服务未启动）」
+  - 新增端口
+      非数字 → 「端口号必须是数字」；重复 → 「端口已存在」
+  - 导入工作流
+      UI 格式 → E_NOT_WORKFLOW「这是 ComfyUI 的 UI 工作流格式，无法直接提交到 /prompt」，
+      并给出手动「导出（API）」的处理方式
+      空对象/非 JSON → 「缺少 workflow（ComfyUI API 格式 JSON 对象）」
+  - 导入到 updream
+      未装/未初始化 → 「未找到 Updream 数据文件（路径），请先安装或启动一次 Updream 客户端」
+      db 被占用 → 「写入 Updream 配置失败：database is locked…请先退出再重试」
+  - 清空并重建 API
+      同上；执行前必须二次确认，结果里显示删除条数与写入条数
+  - 测试 LLM / 读取模型列表
+      连不上 → 「无法连接 LLM（地址），请检查地址与网络」
+      HTTP 401/404 → 「LLM 返回 HTTP 401，请检查地址、模型与 Key」
+      任何错误都不会包含 api_key 原文
+  - 备份迁移 / 模型迁移
+      目标目录没有 models → 「没有 models 目录（应指向 ComfyUI 目录或其便携包目录）」
+      备份文件格式不符 → 在预览阶段直接提示，不会写入
+
+十二、自检
+  http://127.0.0.1:8010/api/v2/health          控制台存活
+  http://127.0.0.1:8010/api/v2/ports/status    各端口在线状态
+  http://127.0.0.1:8010/api/v2/updream/status  Updream 数据文件与配置数量
+  http://127.0.0.1:8006/api/status             单端口后端与工作流
+  python smoke_test.py 可做完整冒烟测试（不产生计费任务）。
+
+十三、迁移 / 换 ComfyUI 目录 / 便携包 / 分发
+  整包迁移：
+  1. 先关控制台、ComfyUI 和所有端口。
+  2. 整个文件夹复制或移动到新位置；代码与配置用相对路径，不绑定盘符。
+  3. 若用了 MCP，把 mcp_config.json 里的项目路径改成新路径（该文件含 Key，不要外发）。
+  4. 启动后看「运行状态」，再跑 python smoke_test.py 自检。
+
+  生成不含 ComfyUI 的便携包：
+    powershell -ExecutionPolicy Bypass -File .\make_portable.ps1 -Dest D:\UpComfyUI
+  会排除 ComfyUI_windows_portable、日志、缓存和临时备份。
+  目标设备首次打开后，先在「运行状态 → ComfyUI」卡片选择那台机器的 ComfyUI 目录并保存；
+  再到工作流库点「探测新增工作流」、端口管理点同步按钮即可。
+  ComfyUI 可以在任意盘符，不必和 UpComfyUI 同目录。
+  已验证：把包放到新目录后，控制台、页面、工作流库、端口状态、备份迁移、
+  Updream 同步均可正常工作；缺失 ComfyUI 时给出明确错误而不是崩溃。
+
+  同一台机器不要同时运行两份控制台并启动同一批端口（会端口冲突），
+  测试第二份时用 python admin_server.py --port 8011，只开控制台即可。
+
+  换 ComfyUI 目录：
+  1. 「运行状态 → ComfyUI」卡片改目录并保存；支持相对/绝对路径。
+  2. 地址与端口（默认 8188）要和那份 ComfyUI 实际监听一致。
+  3. 新目录缺模型时，用「生成资源 → 工作流库 → 模型迁移」扫描并复制或关联。
+  4. 改完重启本地端口才生效。
+
+  分享/分发前：
+  1. 先关服务，运行 cleanup_before_share.bat，清理 Key、日志、迁移记录和缓存。
+  2. 便携包里的 workflows.json 可能包含 LLM Key 和端口 Key，外发前务必执行清理。
+  3. 对方只需填自己的 RunningHub Key；工作流已公开，不用重新导入。
+
+更细的原理、部署、耗时与参数限制见 agent使用帮助.md；整体架构图见 架构图.html。

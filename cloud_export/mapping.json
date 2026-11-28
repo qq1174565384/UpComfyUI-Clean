@@ -1,0 +1,598 @@
+{
+  "video": {
+    "video_standard_h3.json": {
+      "source_workflow_id": "comfyui_local_h3_v2",
+      "variant": "standard",
+      "source_file": "workflows/workflow_minimax_h3_api.json",
+      "mapping": {
+        "prompt_node": "230",
+        "prompt_field": "prompt",
+        "resolution_node": "115",
+        "resolution_field": "aspect_ratio",
+        "megapixels_field": "megapixels",
+        "duration_node": "230",
+        "duration_field": "length",
+        "seed_node": "129",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "231",
+          "232",
+          "233",
+          "234",
+          "235",
+          "236",
+          "237",
+          "238",
+          "239"
+        ],
+        "ref_audio_nodes": [
+          "247",
+          "248",
+          "249"
+        ],
+        "postprocess": {
+          "post_source_node": "122",
+          "final_resize_node": "901"
+        }
+      },
+      "resolution_tiers": {},
+      "default_megapixels": null,
+      "skip_upscale": false
+    },
+    "video_ultrafast4v80.json": {
+      "source_workflow_id": "comfyui_local_h3_ultrafast4v80",
+      "variant": "ultrafast4v80",
+      "source_file": "workflows/workflow_minimax_h3_ultrafast4v80_api.json",
+      "mapping": {
+        "prompt_node": "5708",
+        "prompt_field": "value",
+        "resolution_node": "5707",
+        "resolution_field": "aspect_ratio",
+        "megapixels_field": "megapixels",
+        "default_megapixels": 0.2,
+        "duration_node": "5709",
+        "duration_field": "value",
+        "duration_unit": "seconds",
+        "seed_node": "5474",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "5483",
+          "5484",
+          "5630",
+          "5652",
+          "5653",
+          "5654",
+          "5486",
+          "5488",
+          "5489"
+        ],
+        "ref_audio_nodes": [
+          "247",
+          "248",
+          "249"
+        ],
+        "postprocess": {
+          "post_source_node": "5465",
+          "final_resize_node": "901"
+        }
+      },
+      "resolution_tiers": {},
+      "default_megapixels": null,
+      "skip_upscale": false
+    },
+    "video_pika_ref2va.json": {
+      "source_workflow_id": "comfyui_local_pika_h3_flex_ref2va",
+      "variant": "pika_ref2va",
+      "source_file": "workflows/workflow_pika_h3_flex_ref2va_api.json",
+      "mapping": {
+        "prompt_node": "138",
+        "prompt_field": "value",
+        "resolution_node": "115",
+        "resolution_field": "aspect_ratio",
+        "megapixels_field": "megapixels",
+        "duration_node": "132",
+        "duration_field": "value",
+        "duration_unit": "seconds",
+        "seed_node": "129",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "149",
+          "150",
+          "153",
+          "154",
+          "155",
+          "156",
+          "157",
+          "158",
+          "159"
+        ],
+        "ref_audio_nodes": [
+          "160",
+          "161",
+          "162"
+        ],
+        "postprocess": {
+          "post_source_node": "122",
+          "final_resize_node": "901"
+        }
+      },
+      "resolution_tiers": {},
+      "default_megapixels": 0.98,
+      "skip_upscale": false
+    },
+    "video_pika_user_mp.json": {
+      "source_workflow_id": "comfyui_local_pika_ref2va_user_mp",
+      "variant": "pika_ref2va_user_mp",
+      "source_file": "workflows/workflow_pika_h3_flex_480p_lanczos_api.json",
+      "mapping": {
+        "prompt_node": "138",
+        "prompt_field": "value",
+        "resolution_node": "115",
+        "resolution_field": "aspect_ratio",
+        "megapixels_field": "megapixels",
+        "manual_megapixels": true,
+        "save_node": "92",
+        "duration_node": "132",
+        "duration_field": "value",
+        "duration_unit": "seconds",
+        "seed_node": "129",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "149",
+          "150",
+          "153",
+          "154",
+          "155",
+          "156",
+          "157",
+          "158",
+          "159"
+        ],
+        "ref_audio_nodes": [
+          "160",
+          "161",
+          "162"
+        ]
+      },
+      "resolution_tiers": {
+        "480p": {
+          "fixed_megapixels": 0.4,
+          "overrides": {
+            "92": {
+              "filename_prefix": "video/Pika_H3_Flex_user_mp_480P"
+            }
+          }
+        },
+        "720p": {
+          "fixed_megapixels": 0.98,
+          "overrides": {
+            "92": {
+              "filename_prefix": "video/Pika_H3_Flex_user_mp_720P"
+            }
+          }
+        },
+        "1080p": {
+          "fixed_megapixels": 2.0,
+          "overrides": {
+            "92": {
+              "filename_prefix": "video/Pika_H3_Flex_user_mp_1080P"
+            }
+          }
+        },
+        "default": {
+          "fixed_megapixels": 0.98,
+          "overrides": {
+            "92": {
+              "filename_prefix": "video/Pika_H3_Flex_user_mp_720P"
+            }
+          }
+        }
+      },
+      "default_megapixels": 0.98,
+      "skip_upscale": false
+    },
+    "video_pika_taomate_720p.json": {
+      "source_workflow_id": "comfyui_local_pika_taomate",
+      "variant": "pika_taomate",
+      "source_file": "workflows/workflow_pika_taomate_720p_api.json",
+      "mapping": {
+        "prompt_node": "138",
+        "prompt_field": "value",
+        "duration_node": "132",
+        "duration_field": "value",
+        "duration_unit": "seconds",
+        "seed_node": "129",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "149",
+          "150",
+          "153",
+          "154",
+          "155",
+          "156",
+          "157",
+          "158",
+          "159"
+        ],
+        "ref_audio_nodes": [
+          "160",
+          "161",
+          "162"
+        ],
+        "postprocess": {
+          "post_source_node": "307",
+          "final_resize_node": "901"
+        },
+        "resolution_node": "880",
+        "secondary_resolution_node": "881",
+        "secondary_megapixels_ratio": 0.385
+      },
+      "resolution_tiers": {
+        "480p": {
+          "fixed_megapixels": 0.4,
+          "fixed_short_side": 480,
+          "overrides": {
+            "310": {
+              "filename_prefix": "video/Pika一采6步+TaoMate3二采3步_480P"
+            }
+          }
+        },
+        "default": {
+          "fixed_megapixels": 0.88,
+          "fixed_short_side": 720,
+          "overrides": {
+            "310": {
+              "filename_prefix": "video/Pika一采6步+TaoMate3二采3步_720P"
+            }
+          }
+        }
+      },
+      "default_megapixels": 0.88,
+      "skip_upscale": false
+    }
+  },
+  "upscale": {
+    "upscale_rtx_sr.json": {
+      "variant_key": "rtx_sr",
+      "plan": {
+        "mode": "rtx",
+        "factor": 2.0,
+        "tier": "720p",
+        "params": {
+          "interp": false,
+          "sr": true,
+          "generation_type": "frame rate multiplier",
+          "multiplier": 2,
+          "timestep": 0.5,
+          "interp_mode": "MEDIUM",
+          "automatic_shot_change_detection": true,
+          "shot_change": false,
+          "interp_encoding": "8-bit RGB",
+          "resize_type": "scale by multiplier",
+          "scale": 2.0,
+          "width": 1920,
+          "height": 1080,
+          "quality": "ULTRA",
+          "strength": 1.0,
+          "sr_encoding": "8-bit RGB"
+        },
+        "fps_factor": 1.0,
+        "frames": 0,
+        "fps": 24.0
+      },
+      "load_video_node": "1",
+      "node_fields": [
+        {
+          "nodeId": "1",
+          "fieldName": "file",
+          "fieldValue": "REPLACE_WITH_INPUT_VIDEO.mp4"
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "quality",
+          "fieldValue": "ULTRA"
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "strength",
+          "fieldValue": 1.0
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "image_encoding",
+          "fieldValue": "8-bit RGB"
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "resize_type",
+          "fieldValue": "scale by multiplier"
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "resize_type.scale",
+          "fieldValue": 2.0
+        },
+        {
+          "nodeId": "90",
+          "fieldName": "fps",
+          "fieldValue": 24.0
+        }
+      ]
+    },
+    "upscale_rtx_interp.json": {
+      "variant_key": "rtx_interp",
+      "plan": {
+        "mode": "rtx",
+        "factor": 1.0,
+        "tier": "720p",
+        "params": {
+          "interp": true,
+          "sr": false,
+          "generation_type": "frame rate multiplier",
+          "multiplier": 2,
+          "timestep": 0.5,
+          "interp_mode": "MEDIUM",
+          "automatic_shot_change_detection": true,
+          "shot_change": false,
+          "interp_encoding": "8-bit RGB",
+          "resize_type": "scale by multiplier",
+          "scale": 2.0,
+          "width": 1920,
+          "height": 1080,
+          "quality": "ULTRA",
+          "strength": 1.0,
+          "sr_encoding": "8-bit RGB"
+        },
+        "fps_factor": 2.0,
+        "frames": 0,
+        "fps": 24.0
+      },
+      "load_video_node": "1",
+      "node_fields": [
+        {
+          "nodeId": "1",
+          "fieldName": "file",
+          "fieldValue": "REPLACE_WITH_INPUT_VIDEO.mp4"
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "mode",
+          "fieldValue": "MEDIUM"
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "automatic_shot_change_detection",
+          "fieldValue": true
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "shot_change",
+          "fieldValue": false
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "image_encoding",
+          "fieldValue": "8-bit RGB"
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "generation_type",
+          "fieldValue": "frame rate multiplier"
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "generation_type.multiplier",
+          "fieldValue": 2
+        },
+        {
+          "nodeId": "90",
+          "fieldName": "fps",
+          "fieldValue": 48.0
+        }
+      ]
+    },
+    "upscale_rtx_sr_interp.json": {
+      "variant_key": "rtx_sr_interp",
+      "plan": {
+        "mode": "rtx",
+        "factor": 2.0,
+        "tier": "720p",
+        "params": {
+          "interp": true,
+          "sr": true,
+          "generation_type": "frame rate multiplier",
+          "multiplier": 2,
+          "timestep": 0.5,
+          "interp_mode": "MEDIUM",
+          "automatic_shot_change_detection": true,
+          "shot_change": false,
+          "interp_encoding": "8-bit RGB",
+          "resize_type": "scale by multiplier",
+          "scale": 2.0,
+          "width": 1920,
+          "height": 1080,
+          "quality": "ULTRA",
+          "strength": 1.0,
+          "sr_encoding": "8-bit RGB"
+        },
+        "fps_factor": 2.0,
+        "frames": 0,
+        "fps": 24.0
+      },
+      "load_video_node": "1",
+      "node_fields": [
+        {
+          "nodeId": "1",
+          "fieldName": "file",
+          "fieldValue": "REPLACE_WITH_INPUT_VIDEO.mp4"
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "quality",
+          "fieldValue": "ULTRA"
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "strength",
+          "fieldValue": 1.0
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "image_encoding",
+          "fieldValue": "8-bit RGB"
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "resize_type",
+          "fieldValue": "scale by multiplier"
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "resize_type.scale",
+          "fieldValue": 2.0
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "mode",
+          "fieldValue": "MEDIUM"
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "automatic_shot_change_detection",
+          "fieldValue": true
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "shot_change",
+          "fieldValue": false
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "image_encoding",
+          "fieldValue": "8-bit RGB"
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "generation_type",
+          "fieldValue": "frame rate multiplier"
+        },
+        {
+          "nodeId": "70",
+          "fieldName": "generation_type.multiplier",
+          "fieldValue": 2
+        },
+        {
+          "nodeId": "90",
+          "fieldName": "fps",
+          "fieldValue": 48.0
+        }
+      ]
+    },
+    "upscale_seedvr2.json": {
+      "variant_key": "seedvr2",
+      "plan": {
+        "mode": "seedvr2",
+        "factor": 2.0,
+        "tier": "720p",
+        "params": {
+          "model": "3b",
+          "scale": 2.0,
+          "color_correction": "lab",
+          "temporal_overlap": 5,
+          "chunking_mode": "auto",
+          "frames_per_chunk": 49
+        },
+        "fps_factor": 1.0,
+        "frames": 0,
+        "fps": 24.0
+      },
+      "load_video_node": "1",
+      "node_fields": [
+        {
+          "nodeId": "1",
+          "fieldName": "file",
+          "fieldValue": "REPLACE_WITH_INPUT_VIDEO.mp4"
+        },
+        {
+          "nodeId": "6",
+          "fieldName": "unet_name",
+          "fieldValue": "seedvr2_3b_int8_convrot.safetensors"
+        },
+        {
+          "nodeId": "5",
+          "fieldName": "vae_name",
+          "fieldValue": "seedvr2_ema_vae_fp16.safetensors"
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "scale_by",
+          "fieldValue": 2.0
+        },
+        {
+          "nodeId": "12",
+          "fieldName": "temporal_overlap",
+          "fieldValue": 5
+        },
+        {
+          "nodeId": "12",
+          "fieldName": "chunking_mode",
+          "fieldValue": "auto"
+        },
+        {
+          "nodeId": "11",
+          "fieldName": "color_correction_method",
+          "fieldValue": "lab"
+        },
+        {
+          "nodeId": "90",
+          "fieldName": "fps",
+          "fieldValue": 24.0
+        }
+      ]
+    },
+    "upscale_relayvsr.json": {
+      "variant_key": "relayvsr",
+      "plan": {
+        "mode": "relayvsr",
+        "factor": 2.0,
+        "tier": "720p",
+        "params": {
+          "variant": "2x",
+          "detail": 1.0
+        },
+        "fps_factor": 1.0,
+        "frames": 0,
+        "fps": 24.0
+      },
+      "load_video_node": "1",
+      "node_fields": [
+        {
+          "nodeId": "1",
+          "fieldName": "file",
+          "fieldValue": "REPLACE_WITH_INPUT_VIDEO.mp4"
+        },
+        {
+          "nodeId": "3",
+          "fieldName": "unet_name",
+          "fieldValue": "relayvsr_x2_lightx2v_int8_convrot.safetensors"
+        },
+        {
+          "nodeId": "4",
+          "fieldName": "vae_name",
+          "fieldValue": "relayvsr_flash_vae_x2_fp32.safetensors"
+        },
+        {
+          "nodeId": "7",
+          "fieldName": "detail",
+          "fieldValue": 1.0
+        },
+        {
+          "nodeId": "90",
+          "fieldName": "fps",
+          "fieldValue": 24.0
+        }
+      ]
+    }
+  },
+  "notes": {}
+}

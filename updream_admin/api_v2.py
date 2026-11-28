@@ -1,0 +1,2948 @@
+"""8010 控制台 API：配置读写、端口/工作流/模板管理、底座诊断。"""
+
+import concurrent.futures
+import copy
+import json
+import os
+import re
+import shutil
+import time
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime
+from urllib.parse import parse_qs, unquote
+
+from updream_core import (cli_models, cloud_seed, comfy_client, config_store, llm_gateway,
+                          longvideo_queue, model_migrate, paths, port_process,
+                          rtx_repair, schema, secrets, setup_wizard, upscale_schema,
+                          updream_client, workflow_import, workflow_repo, workflow_sync)
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+# 提示词优化 LLM 的引擎与云端模型（与执行底座 LLM 完全独立）
+ENHANCER_ENGINES = [
+    {"id": "runninghub", "label": "RunningHub 云端 LLM"},
+    {"id": "lmstudio", "label": "LM Studio / OpenAI 兼容"},
+    {"id": "comfyui", "label": "ComfyUI 本地 LLM 节点"},
+]
+ENHANCER_MODELS = [
+    {"id": "deepseek/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash · 默认"},
+    {"id": "bytedance/doubao-seed-2.1-pro", "label": "Doubao Seed 2.1 Pro"},
+    {"id": "bytedance/doubao-seed-2.1-turbo", "label": "Doubao Seed 2.1 Turbo · 更快"},
+]
+DEFAULT_ENHANCER_MODEL = ENHANCER_MODELS[0]["id"]
+
+
+def _http_json(url, timeout):
+    request = urllib.request.Request(url)
+    with urllib.request.urlopen(request, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def _probe_port(port_id, timeout=3.0):
+    port_id = str(port_id or "").strip()
+    if not port_id.isdigit() or not (1 <= int(port_id) <= 65535):
+        return {"online": False, "url": "", "error": "端口号必须是 1-65535 的数字", "status": None}
+    base = "http://127.0.0.1:%s" % port_id
+    result = {"online": False, "url": base, "error": "", "status": None}
+    try:
+        result["status"] = _http_json(base + "/api/status?lite=1", timeout)
+        result["online"] = True
+    except urllib.error.HTTPError as exc:
+        result["error"] = "端口已监听，但返回 HTTP %s" % exc.code
+    except Exception:
+        result["error"] = "无法连接端口 %s（连接被拒绝或服务未启动）" % port_id
+    return result
+
+
+RUNNINGHUB_LLM_URL = "https://llm.runninghub.cn/v1"
+
+LLM_ENDPOINT_DEFAULTS = [
+    {"id": "lmstudio", "name": "LM Studio（本地）",
+     "base_url": "http://127.0.0.1:1234/v1", "kind": "openai", "builtin": True},
+    {"id": "runninghub", "name": "RunningHub 云端 LLM",
+     "base_url": RUNNINGHUB_LLM_URL, "kind": "openai", "builtin": True},
+    {"id": "comfyui", "name": "ComfyUI 本地 LLM（Qwen3-VL）",
+     "base_url": "", "kind": "comfyui", "builtin": True},
+]
+
+
+def _llm_endpoint_rows(settings):
+    """内置端点 + 用户新增端点；同 id 的配置覆盖内置默认值。"""
+    stored = {}
+    for row in (settings or {}).get("llm_endpoints") or []:
+        if isinstance(row, dict) and row.get("id"):
+            stored[str(row["id"])] = row
+    rows = []
+    for default in LLM_ENDPOINT_DEFAULTS:
+        row = copy.deepcopy(default)
+        row.update(copy.deepcopy(stored.pop(default["id"], {}) or {}))
+        row["id"] = default["id"]
+        row["builtin"] = True
+        row.setdefault("kind", default["kind"])
+        rows.append(row)
+    for row in stored.values():
+        row = copy.deepcopy(row)
+        row.setdefault("kind", "openai")
+        row["builtin"] = False
+        rows.append(row)
+    return rows
+
+
+def _find_llm_endpoint(data, endpoint_id):
+    endpoint_id = str(endpoint_id or "").strip()
+    if not endpoint_id:
+        return None
+    for row in _llm_endpoint_rows((data or {}).get("settings") or {}):
+        if str(row.get("id")) == endpoint_id:
+            return row
+    return None
+
+
+def _endpoint_api_key(row, base):
+    key = str((row or {}).get("api_key") or "")
+    if not key and (row or {}).get("id") == "runninghub":
+        key, _source = secrets.resolve_runninghub_key(base or {})
+    return key
+
+
+def _endpoint_public(row, base):
+    key = _endpoint_api_key(row, base)
+    return {
+        "id": row.get("id"),
+        "name": row.get("name") or row.get("id"),
+        "base_url": row.get("base_url") or "",
+        "kind": row.get("kind") or "openai",
+        "builtin": bool(row.get("builtin")),
+        "api_key_set": bool(key),
+        "api_key_masked": secrets.mask_secret(key),
+    }
+
+
+def _effective_llm_config(base, data=None):
+    """执行底座 LLM 的有效配置：按 endpoint_id 解析地址与 Key。"""
+    llm = copy.deepcopy((base or {}).get("llm") or {})
+    endpoint_id = str(llm.get("endpoint_id") or "").strip()
+    row = _find_llm_endpoint(data, endpoint_id) if (data and endpoint_id) else None
+    if row and (row.get("kind") or "openai") != "comfyui":
+        llm["endpoint_id"] = endpoint_id
+        llm["base_url"] = str(row.get("base_url") or "").strip()
+        llm["api_key"] = _endpoint_api_key(row, base)
+        llm["engine"] = "runninghub" if endpoint_id == "runninghub" else "lmstudio"
+        if endpoint_id == "runninghub" and not llm.get("model"):
+            llm["model"] = DEFAULT_ENHANCER_MODEL
+        return llm
+    engine = str(llm.get("engine") or "").strip().lower()
+    if engine not in ("runninghub", "lmstudio"):
+        engine = "runninghub" if "llm.runninghub.cn" in str(llm.get("base_url") or "") else "lmstudio"
+    llm["engine"] = engine
+    llm.setdefault("endpoint_id", "runninghub" if engine == "runninghub" else "lmstudio")
+    if engine == "runninghub":
+        llm["base_url"] = RUNNINGHUB_LLM_URL
+        key, _source = secrets.resolve_runninghub_key(base or {})
+        if key:
+            llm["api_key"] = key
+        if not llm.get("model"):
+            llm["model"] = DEFAULT_ENHANCER_MODEL
+    return llm
+
+
+def _quick_llm(base, data=None):
+    cfg = _effective_llm_config(base, data)
+    if not cfg.get("base_url"):
+        return {"configured": False, "ok": False, "error": "未配置 LLM 地址", "models": []}
+    client = llm_gateway.LLMClient(cfg, timeout=2.5)
+    started = time.time()
+    try:
+        models = client.list_models(timeout=2.5)
+        return {
+            "configured": True, "ok": True, "error": "",
+            "models": models[:50],
+            "latency_ms": int((time.time() - started) * 1000),
+        }
+    except llm_gateway.LLMError as exc:
+        return {"configured": True, "ok": False, "error": str(exc), "models": []}
+
+
+def _public_base(base):
+    out = copy.deepcopy(base or {})
+    comfy = out.setdefault("comfyui", {})
+    if comfy.get("dir"):
+        comfy["dir"] = paths.relative(paths.resolve(str(comfy["dir"])))
+    llm = out.setdefault("llm", {})
+    engine = str(llm.get("engine") or "").strip().lower()
+    if engine not in ("runninghub", "lmstudio"):
+        engine = "runninghub" if "llm.runninghub.cn" in str(llm.get("base_url") or "") else "lmstudio"
+    llm["engine"] = engine
+    llm["endpoint_id"] = str(llm.get("endpoint_id") or (
+        "runninghub" if engine == "runninghub" else "lmstudio"))
+    llm_key = llm.pop("api_key", "") or ""
+    llm["api_key_set"] = bool(llm_key)
+    llm["api_key_masked"] = secrets.mask_secret(llm_key)
+    search = llm.setdefault("search", {})
+    search_key = search.pop("api_key", "") or ""
+    search["api_key_set"] = bool(search_key)
+    search["api_key_masked"] = secrets.mask_secret(search_key)
+    rh = out.setdefault("runninghub", {})
+    status = secrets.runninghub_key_status({"runninghub": rh})
+    rh["api_key"] = ""
+    rh["api_key_set"] = status["configured"]
+    rh["api_key_masked"] = status["masked"]
+    rh["api_key_source"] = status["source"]
+    return out
+
+
+def _public_port(port, data):
+    out = copy.deepcopy(port)
+    client = out.setdefault("updream_client", {})
+    key = client.pop("api_key", "") or ""
+    client["api_key_set"] = bool(key)
+    client["api_key_masked"] = secrets.mask_secret(key)
+    out["bound"] = workflow_repo.port_workflows(out, data)
+    return out
+
+
+def _updream_cli_path(settings):
+    """updream CLI 路径：显式设置 > wan3 平台配置 > 自动探测默认安装位置/PATH。"""
+    settings = settings or {}
+    explicit = str(settings.get("updream_cli_path") or "").strip()
+    if explicit:
+        return paths.resolve(explicit)
+    wan3 = settings.get("updream_wan3")
+    if isinstance(wan3, dict):
+        path = str(wan3.get("cli") or "").strip()
+        if path:
+            return paths.resolve(path)
+    return cli_models.resolve_cli("")
+
+
+def _updream_cli_status(settings):
+    path = _updream_cli_path(settings)
+    configured = str((settings or {}).get("updream_cli_path") or "").strip()
+    return {"configured": configured, "path": path,
+            "exists": bool(path and os.path.exists(path))}
+
+
+def _json_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+# ---------------- CLI 模型映射冒烟校验 ----------------
+
+SMOKE_SYSTEM_PROMPT = """你是 UP-ComfyUI 的 CLI 模型映射校验器。
+你只做静态映射校验：不要生成、不要调用任何付费接口、不要建议实际出图出片。
+根据「注册表映射」和「CLI 实时元数据」判断该模型是否可以被调度。
+生成模式含义：t2i=文生图，i2i=图生图，t2v=文生视频，i2v=图生视频，firstlast=首尾帧，ref2v=参考生视频，video_edit=视频编辑。
+必须逐项检查：
+1. 端点/模型在实时元数据中存在，输出类型与注册 type 一致；
+2. 实时 task 与注册 generate_types 兼容；
+3. 实时 required 参数能被该模式的输入满足（文本/图片/视频/音频）；缺少必需素材或模式不支持时判失败；
+4. 注册 defaults 的 resolution / duration / aspect_ratio 在实时 options 或数值范围内；
+5. 注册的参考素材上限不低于实时必需输入数量；
+6. 已下架（Deprecated/已下架）直接判失败；
+7. 不确定时保守判失败。
+只输出一个 JSON 对象，不要 Markdown：
+{"pass": true 或 false, "confidence": 0 到 1, "summary": "不超过 80 字", "issues": ["问题"], "suggestions": ["建议"]}"""
+
+
+def _smoke_compact(model, live):
+    """压缩注册表与实时元数据，避免默认提示词等长文本占用上下文。"""
+    def short(value, limit=160):
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        return text[:limit]
+
+    registry = {
+        key: model.get(key) for key in (
+            "key", "platform", "type", "label", "cli_model", "generate_types",
+            "resolutions", "durations", "supports_audio", "max_reference_images",
+            "max_reference_videos", "max_reference_audios", "defaults", "enabled")
+        if model.get(key) not in (None, "", [], {})
+    }
+    if model.get("notes"):
+        registry["notes"] = short(model["notes"], 200)
+    live_summary = {
+        key: live.get(key) for key in (
+            "endpoint", "model", "name_cn", "name_en", "task", "output_type",
+            "category", "label", "type", "generate_types", "resolutions",
+            "durations", "max_reference_images", "max_reference_videos",
+            "max_reference_audios", "supports_audio", "defaults")
+        if live.get(key) not in (None, "", [], {})
+    }
+    params = []
+    for item in live.get("params") or []:
+        if not isinstance(item, dict):
+            continue
+        row = {key: item.get(key) for key in (
+            "key", "type", "required", "min", "max", "step", "maxItems")
+            if item.get(key) is not None}
+        options = item.get("options") or []
+        if options:
+            row["options"] = [str(value)[:60] for value in options[:30]]
+        if item.get("default") not in (None, ""):
+            row["default"] = short(item["default"], 120)
+        params.append(row)
+    if params:
+        live_summary["params"] = params[:40]
+    return registry, live_summary
+
+
+# ---------------- AI 诊断助手 ----------------
+
+DIAG_SYSTEM_PROMPT = """你是 UPdream ComfyUI 控制台内置的「AI 诊断助手」。
+你只能依据下面提供的健康快照和最近日志做判断，不要编造不存在的信息。
+回答要求：
+1. 先用一句话给出最可能的原因或结论；
+2. 再用编号列出排查/解决步骤，尽量具体到端口、路径、配置项；
+3. 如果信息不足，只追问一个最关键的问题；
+4. 需要重启或停止 ComfyUI / 端口时，提示用户点击页面上的快捷操作按钮（执行前会二次确认），不要声称你已经执行过操作；
+5. 不要输出任何密钥、Token；不要建议修改系统级文件；
+6. 用简体中文回答，保持简洁。"""
+
+_SECRET_PATTERNS = (
+    re.compile(r"sk-[A-Za-z0-9_\-]{6,}"),
+    re.compile(r"(Bearer\s+)[A-Za-z0-9_\-\.]{8,}", re.I),
+    re.compile(
+        r"((?:api[_-]?key|access[_-]?token|secret)\s*[\"']?\s*[:=]\s*[\"']?)"
+        r"[A-Za-z0-9_\-\.]{6,}", re.I),
+)
+
+
+def _diag_secret_values(base, data):
+    values = set()
+    llm = (base or {}).get("llm") or {}
+    if llm.get("api_key"):
+        values.add(str(llm["api_key"]))
+    for row in (data or {}).get("settings", {}).get("llm_endpoints") or []:
+        if isinstance(row, dict) and row.get("api_key"):
+            values.add(str(row["api_key"]))
+    try:
+        key, _source = secrets.resolve_runninghub_key(base or {})
+        if key:
+            values.add(str(key))
+    except Exception:
+        pass
+    return [value for value in values if len(value) >= 6]
+
+
+def _diag_redact(text, secret_values):
+    out = str(text or "")
+    for value in secret_values or []:
+        out = out.replace(value, "***")
+    out = _SECRET_PATTERNS[0].sub("sk-***", out)
+    out = _SECRET_PATTERNS[1].sub(lambda m: m.group(1) + "***", out)
+    out = _SECRET_PATTERNS[2].sub(lambda m: m.group(1) + "***", out)
+    return out
+
+
+def _diag_recent_logs(max_files=4, per_file_lines=80, limit_chars=12000):
+    """读取 data/logs 下最近的日志尾部，供诊断助手参考。"""
+    log_dir = port_process.LOG_DIR
+    if not os.path.isdir(log_dir):
+        return {"files": [], "text": ""}
+    entries = []
+    for name in os.listdir(log_dir):
+        path = os.path.join(log_dir, name)
+        if os.path.isfile(path) and name.lower().endswith(".log"):
+            try:
+                entries.append((os.path.getmtime(path), name, path))
+            except OSError:
+                continue
+    entries.sort(reverse=True)
+    chunks = []
+    used = []
+    for _mtime, name, path in entries[:max_files]:
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - 80000))
+                raw = fh.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        lines = raw.splitlines()[-per_file_lines:]
+        if not lines:
+            continue
+        chunks.append("### %s（最近 %d 行）\n%s" % (name, len(lines), "\n".join(lines)))
+        used.append(name)
+    text = "\n\n".join(chunks)
+    if len(text) > limit_chars:
+        text = "…（更早日志已省略）\n" + text[-limit_chars:]
+    return {"files": used, "text": text}
+
+
+class Console:
+    def __init__(self, store=None, migration=None):
+        self.store = store or config_store.ConfigStore()
+        self.migration = migration or {}
+        self.started_at = time.time()
+        # 由 admin_server 注入：停止 8010 控制台自身（终止服务时使用）
+        self.request_shutdown = None
+
+    # ---------------- 基础 ----------------
+
+    def health(self):
+        return {
+            "ok": True,
+            "name": "UpComfyUI 网关控制台",
+            "version": "2.0.0-p0",
+            "time": schema.now_iso(),
+            "uptime_s": int(time.time() - self.started_at),
+            "config_path": self.store.path,
+            "base_dir": paths.BASE_DIR,
+            "config_version": self.store.read().get("version", 1),
+        }
+
+    def system_comfyui(self):
+        """托盘「打开ComfyUI」：返回配置地址与运行状态。"""
+        try:
+            data = self.store.read()
+            base = data.get("base") or {}
+            url = str((base.get("comfyui") or {}).get("url") or "").strip().rstrip("/")
+            if not url:
+                return {"ok": False, "url": "", "running": False,
+                        "error": "未配置 ComfyUI 地址"}
+            probe = comfy_client.probe(url, 2.0)
+            return {"ok": True, "url": url, "running": bool(probe.get("ok"))}
+        except Exception as exc:
+            return {"ok": False, "url": "", "running": False, "error": str(exc)}
+
+    def free_comfyui_memory(self):
+        """托盘「清理ComfyUI显存占用」：调用 ComfyUI /free。"""
+        info = self.system_comfyui()
+        if not info.get("url"):
+            return {"ok": False, "error": info.get("error") or "未配置 ComfyUI 地址"}
+        if not info.get("running"):
+            return {"ok": False, "error": "ComfyUI 未运行，无法清理显存"}
+        try:
+            comfy_client.ComfyClient(info["url"], timeout=10).free_memory(10)
+            return {"ok": True, "url": info["url"], "message": "ComfyUI 显存已清理"}
+        except Exception as exc:
+            return {"ok": False, "error": "清理失败：%s" % exc}
+
+    def free_llm_memory(self):
+        """托盘「清理本地LLM显存占用」：卸载 LM Studio 已加载模型。"""
+        try:
+            data = self.store.read()
+            settings = data.get("settings") or {}
+            lm_cfg = dict(settings.get("prompt_enhancer_lmstudio") or {})
+            base_url = str(lm_cfg.get("base_url") or "").strip().rstrip("/")
+            # 「本地 LLM」只认本机地址，配置成云端时回落到 LM Studio 默认端口
+            if not re.match(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?",
+                            base_url, re.I):
+                base_url = "http://127.0.0.1:1234/v1"
+            api = base_url[:-3] if base_url.endswith("/v1") else base_url
+            try:
+                with urllib.request.urlopen(api + "/api/v0/models", timeout=3) as resp:
+                    payload = json.loads(resp.read().decode("utf-8", "replace"))
+            except Exception:
+                return {"ok": True, "skipped": True, "models": [],
+                        "message": "LM Studio 未运行，无需清理"}
+            loaded = []
+            for item in (payload or {}).get("data") or []:
+                state = str(item.get("state") or "").strip().lower()
+                mid = str(item.get("id") or "").strip()
+                if mid and state in ("loaded", "loading"):
+                    loaded.append(mid)
+            if not loaded:
+                return {"ok": True, "skipped": True, "models": [],
+                        "message": "没有已加载的本地模型"}
+            import prompt_enhancer as enhancer
+            if not enhancer._lms_exe(lm_cfg):
+                return {"ok": False, "models": loaded,
+                        "error": "未找到 lms 命令，请在设置中填写 LM Studio lms 路径"}
+            failures = []
+            for model in loaded:
+                rc, out = enhancer._lms_run(lm_cfg, ["unload", model], timeout=60)
+                if rc != 0:
+                    failures.append({"model": model, "error": (out or "")[:200]})
+            if failures:
+                return {"ok": False, "models": loaded, "failures": failures,
+                        "error": "有 %d 个模型卸载失败" % len(failures)}
+            return {"ok": True, "models": loaded,
+                    "message": "已清理 %d 个本地模型显存" % len(loaded)}
+        except Exception as exc:
+            return {"ok": False, "error": "清理失败：%s" % exc}
+
+    def snapshot(self):
+        data = self.store.read()
+        return {
+            "version": data.get("version", 1),
+            "base": _public_base(data.get("base")),
+            "ports": [_public_port(p, data) for p in data.get("ports") or []],
+            "templates": data.get("templates") or {},
+            "registry": data.get("registry") or {},
+            "migration": data.get("migration") or {},
+            "issues": schema.validate_config(data),
+            "workflow_count": len(data.get("workflows") or []),
+            "config_path": self.store.path,
+            "backup_exists": os.path.exists(self.store.backup_path),
+            "backup_path": self.store.backup_path,
+        }
+
+    def overview(self):
+        data = self.store.read()
+        base = data.get("base") or {}
+        ports = data.get("ports") or []
+        summaries = workflow_repo.list_summaries(data)
+        issues = schema.validate_config(data)
+        rh_status = secrets.runninghub_key_status(base)
+
+        port_probes = {}
+        comfy_probe = {}
+        llm_probe = {}
+        comfy_start = port_process.comfy_start_state(base.get("comfyui") or {})
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            futures = {}
+            for port in ports:
+                if port.get("enabled", True):
+                    futures[("port", str(port.get("id")))] = pool.submit(
+                        _probe_port, port.get("id"), 1.5)
+            futures[("comfy", "")] = pool.submit(
+                comfy_client.probe, (base.get("comfyui") or {}).get("url", ""), 2.0)
+            futures[("llm", "")] = pool.submit(_quick_llm, base, data)
+            for (kind, key), future in futures.items():
+                try:
+                    value = future.result()
+                except Exception as exc:
+                    value = {"ok": False, "error": str(exc)}
+                if kind == "port":
+                    port_probes[key] = value
+                elif kind == "comfy":
+                    comfy_probe = value
+                elif kind == "llm":
+                    llm_probe = value
+
+        comfy_probe["starting"] = bool(comfy_start.get("starting")) and not comfy_probe.get("ok")
+        comfy_probe["starting_elapsed_s"] = (
+            comfy_start.get("elapsed_s") if comfy_probe["starting"] else 0)
+        port_rows = []
+        warnings = list(issues)
+        for port in ports:
+            pid = str(port.get("id"))
+            probe = port_probes.get(pid, {"online": False, "error": "未启用"})
+            bound = workflow_repo.port_workflows(port, data)
+            backends = port.get("backends") or {}
+            cloud_cfg = {}
+            if bound["cloud"]["exists"]:
+                wf = workflow_repo.find(data, bound["cloud"]["id"])
+                entry = (data.get("registry") or {}).get(bound["cloud"]["id"]) or {}
+                cloud_cfg = workflow_repo.effective_cloud_config(wf, entry)
+            cloud_ready = bool(backends.get("cloud")) and bool(cloud_cfg.get("workflow_id"))
+            port_rows.append({
+                "id": pid,
+                "label": port.get("label", ""),
+                "enabled": port.get("enabled", True),
+                "type": port.get("type", "video"),
+                "protocol": port.get("protocol", ""),
+                "backends": {
+                    "local": bool(backends.get("local")),
+                    "cloud": bool(backends.get("cloud")),
+                    "cli": bool(backends.get("cli")),
+                },
+                "bound": bound,
+                "cloud_ready": cloud_ready and rh_status["configured"],
+                "online": probe.get("online", False),
+                "probe_error": probe.get("error", ""),
+                "runtime": probe.get("status") or {},
+                "enhancer": port.get("enhancer") or {},
+                "upscale": port.get("upscale") or {},
+                "interp": port.get("interp") or {},
+                "long_video": port.get("long_video") or {},
+                "updream_client": _public_port(port, data).get("updream_client") or {},
+            })
+            if backends.get("cloud") and not cloud_cfg.get("workflow_id"):
+                warnings.append({
+                    "level": "error", "code": "E_PORT_RH_ID",
+                    "message": "端口 %s 勾选云端，但绑定的云端工作流缺少 RunningHub 工作流 ID" % pid,
+                    "target": pid,
+                })
+            if backends.get("cloud") and not rh_status["configured"]:
+                warnings.append({
+                    "level": "warning", "code": "E_RH_KEY",
+                    "message": "端口 %s 勾选云端，但 RunningHub API Key 未配置" % pid,
+                    "target": pid,
+                })
+            if (backends.get("local") and not comfy_probe.get("ok")
+                    and not comfy_probe.get("starting")):
+                warnings.append({
+                    "level": "warning", "code": "E_COMFY_OFFLINE",
+                    "message": "端口 %s 勾选本地，但 ComfyUI 当前不可达" % pid,
+                    "target": pid,
+                })
+            if port.get("enabled", True) and not probe.get("online"):
+                warnings.append({
+                    "level": "info", "code": "E_PORT_OFFLINE",
+                    "message": "端口 %s 当前未监听（可能未启动）" % pid,
+                    "target": pid,
+                })
+
+        counts = {"total": len(summaries), "video": 0, "image": 0,
+                  "comfyui": 0, "runninghub": 0, "updream_cli": 0, "archived": 0,
+                  "missing_files": 0}
+        for item in summaries:
+            counts[item["type"]] = counts.get(item["type"], 0) + 1
+            counts[item["backend"]] = counts.get(item["backend"], 0) + 1
+            if item["archived"]:
+                counts["archived"] += 1
+            if not item["file_ok"]:
+                counts["missing_files"] += 1
+                warnings.append({
+                    "level": "error", "code": "E_WF_FILE",
+                    "message": "工作流「%s」的文件缺失" % item["name"],
+                    "target": item["id"],
+                })
+
+        seen = set()
+        deduped = []
+        for issue in warnings:
+            key = (issue.get("code"), issue.get("target"), issue.get("message"))
+            if key not in seen:
+                seen.add(key)
+                deduped.append(issue)
+
+        return {
+            "generated_at": schema.now_iso(),
+            "config": {
+                "version": data.get("version", 1),
+                "path": self.store.path,
+                "backup_exists": os.path.exists(self.store.backup_path),
+                "backup_path": self.store.backup_path,
+                "migration": data.get("migration") or {},
+                "port_count": len(ports),
+                "workflow_count": counts["total"],
+            },
+            "bases": {
+                "comfyui": comfy_probe,
+                "llm": llm_probe,
+                "runninghub": {
+                    "base_url": (base.get("runninghub") or {}).get("base_url", ""),
+                    "api_key": rh_status,
+                },
+            },
+            "ports": port_rows,
+            "workflows": counts,
+            "warnings": deduped,
+        }
+
+    # ---------------- 工作流 ----------------
+
+    def workflows(self, query):
+        data = self.store.read()
+        items = workflow_repo.list_summaries(data)
+        wf_type = (query.get("type") or [""])[0]
+        source = (query.get("source") or [""])[0]
+        keyword = (query.get("q") or [""])[0].strip().lower()
+        archived = (query.get("archived") or [""])[0]
+        out = []
+        for item in items:
+            if wf_type and item["type"] != wf_type:
+                continue
+            if source and item["backend"] != source:
+                continue
+            if archived == "0" and item["archived"]:
+                continue
+            if archived == "1" and not item["archived"]:
+                continue
+            if keyword and keyword not in (item["name"] + " " + item["id"]).lower():
+                continue
+            out.append(item)
+        return {"workflows": out, "total": len(out)}
+
+    def workflow_detail(self, workflow_id):
+        data = self.store.read()
+        wf = workflow_repo.find(data, workflow_id)
+        if not wf:
+            raise ApiError(404, "工作流不存在：%s" % workflow_id)
+        entry = (data.get("registry") or {}).get(workflow_id) or {}
+        summary = workflow_repo.summarize(wf, entry)
+        detail = {
+            "workflow": wf,
+            "registry": entry,
+            "summary": summary,
+            "ports": [p.get("id") for p in data.get("ports") or []
+                      if workflow_id in ((p.get("default_workflow") or {}).get("local"),
+                                         (p.get("default_workflow") or {}).get("cloud"))],
+            "file_inspect": None,
+        }
+        wf_file = wf.get("workflow_file")
+        if wf_file:
+            detail["file_inspect"] = self._inspect_workflow_file(wf_file)
+        node_options = {"": self._workflow_node_options(wf.get("workflow_file"))}
+        for name, variant in (wf.get("variants") or {}).items():
+            node_options[str(name)] = self._workflow_node_options(
+                (variant or {}).get("workflow_file"))
+        detail["node_options"] = node_options
+        return detail
+
+    def _workflow_node_options(self, rel_path):
+        """读取工作流文件里的节点与输入字段，供映射槽位下拉选择。"""
+        if not rel_path:
+            return []
+        absolute = paths.resolve(rel_path)
+        if not os.path.exists(absolute):
+            return []
+        if os.path.getsize(absolute) > 30 * 1024 * 1024:
+            return []
+        try:
+            with open(absolute, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return []
+        nodes = []
+        if isinstance(raw, dict) and isinstance(raw.get("nodes"), list):
+            for node in raw["nodes"]:
+                if not isinstance(node, dict):
+                    continue
+                nodes.append({
+                    "id": str(node.get("id") or ""),
+                    "class_type": str(node.get("type") or ""),
+                    "title": str(node.get("title") or node.get("type") or ""),
+                    "inputs": [],
+                })
+        elif isinstance(raw, dict):
+            for node_id, node in raw.items():
+                if not isinstance(node, dict) or not node.get("class_type"):
+                    continue
+                inputs = node.get("inputs") or {}
+                meta = node.get("_meta") or {}
+                nodes.append({
+                    "id": str(node_id),
+                    "class_type": str(node["class_type"]),
+                    "title": str(meta.get("title") or node["class_type"]),
+                    "inputs": [str(key) for key in inputs.keys()][:80],
+                })
+
+        def sort_key(node):
+            try:
+                return (0, int(node["id"]))
+            except (TypeError, ValueError):
+                return (1, node["id"])
+
+        nodes.sort(key=sort_key)
+        return nodes[:400]
+
+    def _inspect_workflow_file(self, rel_path):
+        absolute = paths.resolve(rel_path)
+        if not os.path.exists(absolute):
+            return {"ok": False, "error": "文件不存在：%s" % rel_path}
+        if os.path.getsize(absolute) > 30 * 1024 * 1024:
+            return {"ok": False, "error": "文件过大，暂不解析"}
+        try:
+            with open(absolute, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, json.JSONDecodeError) as exc:
+            return {"ok": False, "error": "JSON 解析失败：%s" % exc}
+        nodes = data.get("nodes") if isinstance(data, dict) else None
+        is_api_format = True
+        if isinstance(nodes, list):
+            is_api_format = False
+            count = len(nodes)
+        elif isinstance(data, dict):
+            count = len([k for k, v in data.items()
+                         if isinstance(v, dict) and "class_type" in v])
+        else:
+            count = 0
+        class_types = {}
+        if isinstance(data, dict) and is_api_format:
+            for node in data.values():
+                if isinstance(node, dict) and node.get("class_type"):
+                    cls = node["class_type"]
+                    class_types[cls] = class_types.get(cls, 0) + 1
+        return {
+            "ok": True,
+            "format": "api" if is_api_format else "ui",
+            "node_count": count,
+            "class_types": dict(sorted(class_types.items(), key=lambda kv: -kv[1])[:30]),
+            "size": os.path.getsize(absolute),
+        }
+
+    def rename_workflow(self, workflow_id, body):
+        name = (body.get("name") or "").strip()
+        if not name:
+            raise ApiError(400, "名称不能为空")
+        self.store.rename_workflow(workflow_id, name)
+        return {"ok": True, "id": workflow_id, "name": name}
+
+    def archive_workflow(self, workflow_id, body):
+        archived = bool(body.get("archived"))
+        self.store.set_workflow_flags(workflow_id, archived=archived)
+        return {"ok": True, "id": workflow_id, "archived": archived}
+
+    def delete_workflow(self, workflow_id):
+        data = self.store.read()
+        wf = workflow_repo.find(data, workflow_id)
+        if not wf:
+            raise ApiError(404, "工作流不存在：%s" % workflow_id)
+        used_by = []
+        for port in data.get("ports") or []:
+            default = port.get("default_workflow") or {}
+            if workflow_id in (default.get("local"), default.get("cloud"), default.get("cli")):
+                used_by.append(str(port.get("id")))
+        if used_by:
+            raise ApiError(400, "端口 %s 正在使用该工作流，请先在端口管理里解绑" % "、".join(used_by))
+        self.store.delete_workflow(workflow_id)
+        return {"ok": True, "id": workflow_id}
+
+    def repair_rtx(self):
+        """检查并部署 RTX 超分/补帧所需的节点、nvvfx 依赖与工作流。"""
+        return rtx_repair.repair(self.store.read())
+
+    # ---------------- 首次初始化 / 工作流探测 ----------------
+
+    def setup_status(self):
+        return setup_wizard.status(self.store)
+
+    def setup_apply(self, body):
+        return setup_wizard.apply(self.store, body)
+
+    def setup_launch(self, body):
+        return updream_client.launch(self.store.read().get("settings") or {},
+                                     (body or {}).get("path") or "")
+
+    def workflow_scan(self, body):
+        body = body or {}
+        return workflow_sync.scan(
+            import_new=bool(body.get("import", True)),
+            bind_ports=bool(body.get("bind_ports", True)),
+            sync_updream=bool(body.get("sync_updream", True)),
+            start_ports=bool(body.get("start_ports", True)),
+            use_llm=bool(body.get("use_llm", False)),
+            source=str(body.get("source") or "manual"))
+
+    def workflow_scan_status(self):
+        return workflow_sync.status()
+
+    def updream_configs(self):
+        settings = self.store.read().get("settings") or {}
+        return updream_client.list_api_configs(settings=settings)
+
+    def updream_status(self):
+        settings = self.store.read().get("settings") or {}
+        status = updream_client.status(settings)
+        status["cli"] = _updream_cli_status(settings)
+        return status
+
+    def longvideo_tasks(self):
+        return longvideo_queue.list_tasks()
+
+    def longvideo_submit(self, body):
+        body = body or {}
+        port_id = str(body.get("port") or "").strip()
+        data = self.store.read()
+        port = next((item for item in (data.get("ports") or [])
+                     if str(item.get("id")) == port_id), None)
+        if not port:
+            raise ApiError(400, "请选择运行端口")
+        if not port.get("enabled", True):
+            raise ApiError(400, "端口 %s 已停用" % port_id)
+        if (port.get("type") or "video") != "video":
+            raise ApiError(400, "端口 %s 不是视频端口" % port_id)
+        try:
+            duration = int(body.get("duration") or 5)
+        except (TypeError, ValueError):
+            duration = 5
+        duration = max(1, min(duration, 60))
+        try:
+            task = longvideo_queue.submit(
+                port_id, port.get("label") or "", body.get("prompt"), duration,
+                str(body.get("ratio") or "16:9"))
+        except ValueError as exc:
+            raise ApiError(400, str(exc))
+        return {"ok": True, "task": task}
+
+    def longvideo_cancel(self, task_id):
+        return {"ok": True, "task": longvideo_queue.cancel(task_id)}
+
+    def longvideo_clear(self):
+        return {"ok": True, "removed": longvideo_queue.clear_finished()}
+
+    def updream_detect(self, body=None):
+        if (body or {}).get("cli"):
+            return {"ok": True, "path": cli_models.resolve_cli("")}
+        settings = self.store.read().get("settings") or {}
+        return {"ok": True, "path": updream_client.detect_exe(settings)}
+
+    def save_updream_path(self, body):
+        body = body or {}
+        path = paths.store(str(body.get("path") or "").strip())
+        cli_path = paths.store(str(body.get("cli") or "").strip())
+
+        def mutator(data):
+            settings = data.setdefault("settings", {})
+            if "path" in body:
+                settings["updream_client_path"] = path
+            if "cli" in body:
+                settings["updream_cli_path"] = cli_path
+                wan3 = settings.get("updream_wan3")
+                if not isinstance(wan3, dict):
+                    wan3 = {}
+                wan3["cli"] = cli_path
+                settings["updream_wan3"] = wan3
+
+        self.store.mutate(mutator)
+        settings = self.store.read().get("settings") or {}
+        return {"ok": True, "path": path,
+                "exists": bool(path and os.path.isfile(paths.resolve(path))),
+                "cli": _updream_cli_status(settings),
+                "status": updream_client.status(settings)}
+
+    def import_updream(self):
+        """只新增端口对应的 Updream API 配置，已存在的跳过，完成后重启客户端。"""
+        data = self.store.read()
+        settings = data.get("settings") or {}
+        result = updream_client.import_ports(data.get("ports") or [], settings=settings)
+        if result.get("ok"):
+            result["client"] = updream_client.restart_client(settings)
+        return result
+
+    def reset_updream(self):
+        """清空 Updream 全部 API 配置，再按当前端口重建，完成后重启客户端。"""
+        data = self.store.read()
+        settings = data.get("settings") or {}
+        result = updream_client.reset_ports(data.get("ports") or [], settings=settings)
+        if result.get("ok"):
+            result["client"] = updream_client.restart_client(settings)
+        return result
+
+    def update_workflow_backends(self, workflow_id, body):
+        """局部更新工作流 backend 元数据（工作流库页用）。"""
+        def mutator(data):
+            registry = data.setdefault("registry", {}).setdefault(workflow_id, {})
+            backends = registry.setdefault("backends", {})
+            if "local_enabled" in body:
+                backends.setdefault("local", {})["enabled"] = bool(body["local_enabled"])
+            if "cloud_enabled" in body:
+                backends.setdefault("cloud", {})["enabled"] = bool(body["cloud_enabled"])
+            if "runninghub_workflow_id" in body:
+                backends.setdefault("cloud", {})["runninghub_workflow_id"] = str(
+                    body.get("runninghub_workflow_id") or "").strip()
+            if "endpoint_type" in body:
+                backends.setdefault("cloud", {})["endpoint_type"] = str(
+                    body.get("endpoint_type") or "workflow").strip()
+            if "instance_type" in body:
+                backends.setdefault("cloud", {})["instance_type"] = str(
+                    body.get("instance_type") or "default").strip()
+            registry["updated_at"] = schema.now_iso()
+            return copy.deepcopy(registry)
+        result = self.store.mutate(mutator)
+        return {"ok": True, "registry": result}
+
+    def update_workflow_capabilities(self, workflow_id, body):
+        """手动覆盖工作流能力：参考素材上限、长视频与编辑开关。"""
+        body = body or {}
+        data = self.store.read()
+        wf = workflow_repo.find(data, workflow_id)
+        if not wf:
+            raise ApiError(404, "工作流不存在：%s" % workflow_id)
+
+        def num(field):
+            try:
+                return max(0, min(99, int(body.get(field) or 0)))
+            except (TypeError, ValueError):
+                raise ApiError(400, "%s 必须是 0-99 的整数" % field)
+
+        def mutator(data):
+            registry = data.setdefault("registry", {}).setdefault(workflow_id, {})
+            caps = registry.setdefault("capabilities", {})
+            for field in ("max_images", "max_audios", "max_videos"):
+                if field in body:
+                    caps[field] = num(field)
+            for field in ("long_video", "edit"):
+                if field in body:
+                    caps[field] = bool(body[field])
+            if (wf.get("type") or "video") == "image":
+                caps["long_video"] = False
+            registry["updated_at"] = schema.now_iso()
+            return copy.deepcopy(registry)
+
+        registry = self.store.mutate(mutator)
+        return {"ok": True, "registry": registry,
+                "capabilities": registry.get("capabilities") or {}}
+
+    def update_workflow_mapping(self, workflow_id, body):
+        """手动替换基础映射或某个变体的映射槽位。"""
+        body = body or {}
+        scope = str(body.get("scope") or "").strip()
+        mapping = body.get("mapping")
+        if not isinstance(mapping, dict):
+            raise ApiError(400, "mapping 必须是 JSON 对象")
+        data = self.store.read()
+        wf = workflow_repo.find(data, workflow_id)
+        if not wf:
+            raise ApiError(404, "工作流不存在：%s" % workflow_id)
+        if scope and not (wf.get("variants") or {}).get(scope):
+            raise ApiError(400, "工作流变体不存在：%s" % scope)
+        clean = {}
+        for key, value in mapping.items():
+            if not isinstance(key, str) or not key:
+                continue
+            if value is None:
+                continue
+            clean[key] = value.strip() if isinstance(value, str) else value
+        old_auto = schema.workflow_capabilities(wf)
+
+        def mutator(data):
+            target = workflow_repo.find(data, workflow_id)
+            if scope:
+                target["variants"][scope]["mapping"] = clean
+            else:
+                target["mapping"] = clean
+            registry = data.setdefault("registry", {}).setdefault(workflow_id, {})
+            current = registry.get("capabilities") or {}
+            cap_keys = ("max_images", "max_audios", "max_videos", "long_video", "edit")
+            if not current or all(current.get(k) == old_auto.get(k) for k in cap_keys):
+                registry["capabilities"] = schema.workflow_capabilities(target)
+            registry.pop("capabilities_manual", None)
+            registry["updated_at"] = schema.now_iso()
+            return {"mapping": copy.deepcopy(clean),
+                    "capabilities": copy.deepcopy(registry.get("capabilities") or {})}
+
+        result = self.store.mutate(mutator)
+        return {"ok": True, **result}
+
+    # ---------------- 导入向导 ----------------
+
+    def _import_payload(self, body):
+        raw = (body or {}).get("workflow")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ApiError(400, "工作流 JSON 解析失败：%s" % exc)
+        if not isinstance(raw, dict):
+            raise ApiError(400, "缺少 workflow（ComfyUI API 格式 JSON 对象）")
+        return raw
+
+    def _import_context(self):
+        data = self.store.read()
+        base = data.get("base") or {}
+        comfy_url = ((base.get("comfyui") or {}).get("url") or "").strip()
+        return data, comfy_url, _effective_llm_config(base, data)
+
+    def import_analyze(self, body):
+        """上传后第一步：解析、分类、规则+LLM 映射、静态校验。"""
+        raw = self._import_payload(body)
+        _data, comfy_url, llm_cfg = self._import_context()
+        use_llm = bool((body or {}).get("use_llm", True))
+        llm_available = bool(llm_cfg.get("base_url") and llm_cfg.get("model"))
+        if use_llm and not llm_available:
+            use_llm = False
+        report = workflow_import.analyze(
+            raw, (body or {}).get("media_type") or "", comfy_url,
+            llm_config=llm_cfg, use_llm=use_llm)
+        return {"ok": True, "report": report, "llm_available": llm_available}
+
+    def import_validate(self, body):
+        """静态校验 + 可选实跑；返回问题列表与是否可发布。"""
+        body = body or {}
+        raw = self._import_payload(body)
+        data, comfy_url, _llm = self._import_context()
+        source = str(body.get("source") or "comfyui").strip()
+        if source != "runninghub" and not comfy_url:
+            return {"ok": True, "ready": False, "live": None, "mapping": {},
+                    "media_type": "", "issues": [workflow_import.issue(
+                        "E_NO_COMFY", "未配置 ComfyUI 地址",
+                        {"hint_extra": "在「运行状态」填写 ComfyUI 地址并保存"})]}
+        nodes, node_err = workflow_import.normalize_nodes(raw)
+        if node_err:
+            return {"ok": True, "ready": False, "live": None, "mapping": {},
+                    "media_type": "", "issues": [node_err]}
+        media_type = body.get("media_type") or ""
+        if not media_type:
+            media_type, _evidence = workflow_import.classify(nodes)
+        if not media_type:
+            err = workflow_import.issue("E_NOT_WORKFLOW", "无法判断图片/视频类型")
+            return {"ok": True, "ready": False, "live": None, "mapping": {},
+                    "media_type": "", "issues": [err]}
+        mapping = body.get("mapping")
+        confidence = {}
+        if not isinstance(mapping, dict) or not mapping:
+            mapping, confidence, _extras = workflow_import.extract_slots(nodes, media_type)
+        missing = workflow_import.mapping_review(mapping, media_type)
+        issues = []
+        if missing:
+            issues.append(workflow_import.issue(
+                "E_MAPPING_FAILED",
+                "有 %d 个必填槽位需要确认：%s" % (
+                    len(missing), "、".join(m["slot"] for m in missing)),
+                missing))
+        live = None
+        if source == "runninghub":
+            if not str(body.get("runninghub_workflow_id") or "").strip():
+                issues.append(workflow_import.issue(
+                    "E_NO_CLOUD", "缺少 RunningHub 工作流 ID",
+                    {"hint_extra": "在导入表单填写云端工作流 ID 后再校验"}))
+            key_status = secrets.runninghub_key_status(data.get("base"))
+            if not key_status.get("configured"):
+                issues.append(workflow_import.issue(
+                    "E_NO_CLOUD", "未配置 RunningHub API Key",
+                    {"hint_extra": "到「运行状态 → RunningHub」填写 Key 并保存"}))
+        else:
+            object_info, fetch_err = workflow_import.fetch_object_info(comfy_url)
+            if fetch_err:
+                issues.append(fetch_err)
+            else:
+                issues.extend(workflow_import.validate_static(nodes, object_info))
+            if body.get("live"):
+                probe = workflow_import.build_live_probe(nodes)
+                try:
+                    timeout = int(body.get("timeout") or 300)
+                except (TypeError, ValueError):
+                    timeout = 300
+                live = workflow_import.run_live(comfy_url, probe, timeout=max(30, timeout))
+                if not live.get("ok") and live.get("error"):
+                    issues.append(live["error"])
+        ready = not any(i.get("code") in workflow_import.ERROR_CATALOG for i in issues)
+        return {"ok": True, "ready": ready, "issues": issues, "live": live,
+                "mapping": mapping, "confidence": confidence,
+                "media_type": media_type, "missing": missing}
+
+    def import_publish(self, body):
+        """发布入库：保存 API 工作流文件，写入 workflows 与 registry。"""
+        body = body or {}
+        raw = self._import_payload(body)
+        data, _comfy_url, _llm = self._import_context()
+        nodes, node_err = workflow_import.normalize_nodes(raw)
+        if node_err:
+            raise ApiError(400, node_err.get("message"))
+        media_type = body.get("media_type") or ""
+        if not media_type:
+            media_type, _evidence = workflow_import.classify(nodes)
+        if not media_type:
+            raise ApiError(400, "无法判断生成类型，请先手动选择图片/视频")
+        mapping = body.get("mapping")
+        if not isinstance(mapping, dict) or not mapping:
+            raise ApiError(400, "缺少 mapping：请先在导入向导里完成映射")
+        if not mapping.get("prompt_node"):
+            raise ApiError(400, "mapping 缺少 prompt_node，无法接收 UPdream 提示词")
+        wid = str(body.get("id") or "").strip() or ("imported_%s" % uuid.uuid4().hex[:8])
+        if not re.match(r"^[A-Za-z0-9_-]{1,64}$", wid):
+            raise ApiError(400, "工作流 id 只能包含字母、数字、下划线和短横线")
+        existing = workflow_repo.find(data, wid)
+        if existing and not body.get("overwrite"):
+            raise ApiError(409, "工作流 id 已存在：%s；勾选覆盖或换一个 id" % wid)
+        filename = workflow_import.safe_filename(wid)
+        rel_path = "workflows/" + filename
+        absolute = os.path.join(paths.BASE_DIR, "workflows", filename)
+        os.makedirs(os.path.dirname(absolute), exist_ok=True)
+        try:
+            with open(absolute, "w", encoding="utf-8") as f:
+                json.dump(raw, f, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            raise ApiError(500, "保存工作流文件失败：%s" % exc)
+
+        entry = workflow_import.build_workflow_entry(
+            {"media_type": media_type, "mapping": mapping},
+            body.get("name") or "", wid, rel_path,
+            tags=body.get("tags") or ["imported"],
+            backend="runninghub" if body.get("source") == "runninghub" else "comfyui")
+        if entry.get("backend") == "runninghub":
+            rh_id = str(body.get("runninghub_workflow_id") or "").strip()
+            if not rh_id:
+                raise ApiError(400, "RunningHub 导入必须填写云端工作流 ID")
+            entry["workflow_id"] = rh_id
+            entry["endpoint_type"] = str(body.get("endpoint_type") or "workflow")
+            entry["instance_type"] = str(body.get("instance_type") or "default")
+        entry["description"] = str(body.get("description") or entry["description"])
+        if body.get("max_megapixels") not in (None, ""):
+            try:
+                entry["max_megapixels"] = float(body["max_megapixels"])
+            except (TypeError, ValueError):
+                pass
+        validation = {
+            "static": str(body.get("static_status") or "untested"),
+            "live": str(body.get("live_status") or "untested"),
+            "checked_at": schema.now_iso(),
+        }
+        tags = list(body.get("tags") or ["imported"])
+
+        def mutator(config):
+            workflows = config.setdefault("workflows", [])
+            for index, item in enumerate(workflows):
+                if item.get("id") == wid:
+                    workflows[index] = entry
+                    break
+            else:
+                workflows.append(entry)
+            registry = config.setdefault("registry", {})
+            reg = schema.workflow_registry_entry(entry)
+            reg["archived"] = False
+            reg["status"] = "published"
+            reg["tags"] = tags
+            if entry.get("backend") == "runninghub":
+                reg["source"] = "runninghub"
+                reg["backends"]["local"]["enabled"] = False
+                cloud = reg["backends"].setdefault("cloud", {})
+                cloud["enabled"] = True
+                cloud["runninghub_workflow_id"] = entry.get("workflow_id") or ""
+                cloud["endpoint_type"] = entry.get("endpoint_type") or "workflow"
+                cloud["instance_type"] = entry.get("instance_type") or "default"
+                cloud["validation"] = validation
+            else:
+                reg["backends"]["local"]["validation"] = validation
+            registry[wid] = reg
+            return {"entry": copy.deepcopy(entry), "registry": copy.deepcopy(reg)}
+
+        result = self.store.mutate(mutator)
+        return {"ok": True, "workflow": result["entry"],
+                "registry": result["registry"], "file": rel_path}
+
+    # ---------------- CLI 模型 ----------------
+
+    def cli_list(self):
+        data = self.store.read()
+        bound_keys = []
+        for port in data.get("ports") or []:
+            key = str((port.get("cli_model") or {}).get("model") or "").strip()
+            if key and key not in bound_keys:
+                bound_keys.append(key)
+        return {"ok": True, "registry": cli_models.load_registry(),
+                "platforms": cli_models.platform_list(),
+                "auth": cli_models.auth_status(),
+                "bound_keys": bound_keys}
+
+    def cli_probe(self, body):
+        body = body or {}
+        result = cli_models.probe(body.get("cli") or "")
+        added = []
+        if result.get("ok") and body.get("merge", True):
+            added, _registry = cli_models.merge_probe(result.get("models") or [])
+        return {"ok": True, "probe": result, "added": added,
+                "registry": cli_models.load_registry()}
+
+    def cli_update(self, body):
+        body = body or {}
+        key = str(body.get("key") or "").strip()
+        if not key:
+            raise ApiError(400, "缺少模型 key")
+        patch = {k: v for k, v in body.items() if k != "key"}
+        if body.get("create"):
+            try:
+                model, registry = cli_models.upsert_model({"key": key, **patch})
+            except ValueError as exc:
+                raise ApiError(400, str(exc))
+            return {"ok": True, "model": model, "registry": registry,
+                    "created": True}
+        model, registry = cli_models.update_model(key, patch)
+        if not model:
+            raise ApiError(404, "模型不存在：%s" % key)
+        return {"ok": True, "model": model, "registry": registry}
+
+    def cli_delete(self, key):
+        key = str(key or "").strip()
+        if not key:
+            raise ApiError(400, "缺少模型 key")
+        data = self.store.read()
+        used_by = [str(port.get("id")) for port in data.get("ports") or []
+                   if (port.get("cli_model") or {}).get("model") == key]
+        if used_by:
+            raise ApiError(400, "端口 %s 正在使用该 CLI 模型，请先在端口管理里解绑" % "、".join(used_by))
+        model, registry = cli_models.delete_model(key)
+        if not model:
+            raise ApiError(404, "模型不存在：%s" % key)
+        return {"ok": True, "key": key, "registry": registry}
+
+    def cli_platform_save(self, body):
+        try:
+            platform = cli_models.save_platform_config(body)
+        except ValueError as exc:
+            raise ApiError(400, str(exc))
+        return {"ok": True, "platform": platform,
+                "platforms": cli_models.platform_list()}
+
+    def cli_platform_probe(self, body):
+        body = body or {}
+        result = cli_models.probe_platform(body)
+        candidates = result.get("candidates") or []
+        platform_id = str(body.get("id") or "updream")
+        added = []
+        if body.get("merge") and candidates:
+            added, _registry = cli_models.merge_probe(
+                candidates, platform=platform_id,
+                enabled=(platform_id in ("jimeng", "runninghub")))
+        elif body.get("register") and candidates:
+            for item in candidates:
+                item = dict(item)
+                item["platform"] = platform_id
+                item["enabled"] = False
+                defaults = dict(item.get("defaults") or {})
+                defaults.setdefault("resolution", (item.get("resolutions") or ["720p"])[0])
+                defaults.setdefault("duration", (item.get("durations") or [5])[0] or 5)
+                defaults.setdefault("aspect_ratio", "16:9")
+                item["defaults"] = defaults
+                item.setdefault("params", {})
+                try:
+                    model, _registry = cli_models.upsert_model(item)
+                    added.append(model)
+                except ValueError:
+                    continue
+        return {"ok": True, "probe": result, "added": added,
+                "registry": cli_models.load_registry(),
+                "platforms": cli_models.platform_list()}
+
+    def _save_cli_smoke(self, key, result):
+        passed = bool(result.get("pass"))
+        smoke = {
+            "ok": passed,
+            "at": schema.now_iso(),
+            "method": "llm-mapping",
+            "summary": str(result.get("summary") or "")[:300],
+            "issues": [str(item)[:300] for item in (result.get("issues") or [])][:10],
+            "confidence": result.get("confidence"),
+        }
+        model, _registry = cli_models.update_model(key, {"usable": passed, "smoke": smoke})
+        return model
+
+    def cli_model_smoke(self, body):
+        """LLM 静态映射冒烟校验：不生成、不扣费，通过后标记为可用。"""
+        key = str((body or {}).get("key") or "").strip()
+        if not key:
+            raise ApiError(400, "缺少模型 key")
+        model = cli_models.get_model(key)
+        if not model:
+            raise ApiError(404, "模型不存在：%s" % key)
+        live, cli_error = cli_models.smoke_metadata(key)
+        if live is None:
+            result = {
+                "pass": False, "confidence": 0,
+                "summary": cli_error or "CLI 实时元数据读取失败",
+                "issues": [cli_error or "CLI 实时元数据读取失败"],
+                "suggestions": [],
+            }
+            model = self._save_cli_smoke(key, result)
+            return {"ok": True, "passed": False, "model": model, "result": result}
+        data = self.store.read()
+        llm = _effective_llm_config(data.get("base") or {}, data)
+        if not llm.get("base_url"):
+            raise ApiError(400, "未配置 LLM 地址：请先在「运行环境」里配置 LLM")
+        if not llm.get("model"):
+            raise ApiError(400, "未配置 LLM 模型名：请先在「运行环境」里配置 LLM")
+        registry_summary, live_summary = _smoke_compact(model, live)
+        client = llm_gateway.LLMClient(llm, timeout=90)
+        try:
+            reply = client.chat_json([
+                {"role": "system", "content": SMOKE_SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps({
+                    "platform": model.get("platform") or "updream",
+                    "registry_mapping": registry_summary,
+                    "cli_live_metadata": live_summary,
+                }, ensure_ascii=False)},
+            ], timeout=90)
+        except llm_gateway.LLMError as exc:
+            raise ApiError(502, "LLM 映射校验失败：%s" % exc)
+        if not isinstance(reply, dict):
+            raise ApiError(502, "LLM 未返回 JSON 对象，无法判定映射")
+        passed = reply.get("pass", reply.get("passed"))
+        if isinstance(passed, str):
+            passed = passed.strip().lower() in ("true", "yes", "pass", "1")
+        else:
+            passed = bool(passed)
+        try:
+            confidence = max(0.0, min(1.0, float(reply.get("confidence") or 0)))
+        except (TypeError, ValueError):
+            confidence = 0.0
+        issues = reply.get("issues") or []
+        if isinstance(issues, str):
+            issues = [issues]
+        result = {
+            "pass": passed,
+            "confidence": confidence,
+            "summary": str(reply.get("summary") or ("映射校验通过" if passed else "映射校验未通过")),
+            "issues": [str(item) for item in issues][:10],
+            "suggestions": [str(item) for item in (reply.get("suggestions") or [])][:10],
+        }
+        model = self._save_cli_smoke(key, result)
+        return {"ok": True, "passed": passed, "model": model, "result": result}
+
+    # ---------------- 导出 / 导入（生成底座整体迁移） ----------------
+
+    def _workflow_export_item(self, wf):
+        item = {"workflow": copy.deepcopy(wf), "file": None, "files": []}
+        candidates = []
+        rel = wf.get("workflow_file") or ""
+        if rel:
+            candidates.append(("", rel))
+        for variant_name, variant in (wf.get("variants") or {}).items():
+            if not isinstance(variant, dict):
+                continue
+            for key in ("workflow_file", "workflow_file_fast"):
+                vrel = variant.get(key) or ""
+                if vrel:
+                    candidates.append((variant_name, vrel))
+        seen = set()
+        for variant_name, rel_path in candidates:
+            if rel_path in seen:
+                continue
+            seen.add(rel_path)
+            absolute = paths.resolve(rel_path)
+            if not os.path.isfile(absolute):
+                continue
+            with open(absolute, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+            payload = {"path": rel_path, "name": os.path.basename(rel_path), "content": content}
+            if variant_name:
+                payload["variant"] = variant_name
+            item["files"].append(payload)
+            if not variant_name and rel_path == rel:
+                item["file"] = {"name": os.path.basename(rel_path), "content": content}
+        return item
+
+    def export_workflow(self, workflow_id):
+        data = self.store.read()
+        wf = workflow_repo.find(data, workflow_id)
+        if not wf:
+            raise ApiError(404, "工作流不存在：%s" % workflow_id)
+        return {"version": 1, "kind": "workflow",
+                "exported_at": schema.now_iso(),
+                "source": wf.get("backend") or "comfyui",
+                **self._workflow_export_item(wf)}
+
+    def export_cli(self, key):
+        registry = cli_models.load_registry()
+        model = next((item for item in registry.get("models") or []
+                      if item.get("key") == key), None)
+        if not model:
+            raise ApiError(404, "CLI 模型不存在：%s" % key)
+        platform = cli_models.get_platform_config(model.get("platform") or "updream") or {}
+        pid = platform.get("id") or model.get("platform") or "updream"
+        cli_path = str(platform.get("cli") or "")
+        if not cli_path:
+            if pid == "jimeng":
+                cli_path = cli_models.resolve_jimeng_cli("")
+            elif pid == "runninghub":
+                cli_path = cli_models.resolve_rh_cli("")
+            else:
+                cli_path = cli_models.resolve_cli("")
+        return {"version": 1, "kind": "cli-model", "exported_at": schema.now_iso(),
+                "platform": platform, "model": copy.deepcopy(model),
+                "command": {
+                    "cli": cli_path,
+                    "probe": "%s model list" % (cli_path or "<cli>"),
+                    "model_arg": model.get("cli_model") or key,
+                    "generate": "%s generate --model %s" % (
+                        cli_path or "<cli>",
+                        model.get("cli_model") or key),
+                }}
+
+    def export_bundle(self, include=""):
+        data = self.store.read()
+        sections = {part.strip() for part in str(include or "").split(",") if part.strip()}
+
+        def selected(key):
+            return not sections or key in sections
+
+        def template_item(item):
+            if not isinstance(item, dict):
+                return item
+            payload = copy.deepcopy(item)
+            rel = str(payload.get("file") or "").strip()
+            if rel:
+                try:
+                    with open(paths.resolve(rel), "r", encoding="utf-8") as fh:
+                        payload["content"] = fh.read()
+                except OSError:
+                    pass
+            return payload
+
+        tpl = data.get("templates") or {}
+        bundle = {"version": 1, "kind": "generation-base-bundle",
+                  "exported_at": schema.now_iso()}
+        if selected("workflows"):
+            bundle["workflows"] = [self._workflow_export_item(wf)
+                                   for wf in data.get("workflows") or []]
+            bundle["registry"] = copy.deepcopy(data.get("registry") or [])
+        if selected("ports"):
+            bundle["ports"] = copy.deepcopy(data.get("ports") or [])
+        if selected("templates"):
+            bundle["templates"] = {
+                "prompt": [template_item(item) for item in (tpl.get("prompt") or [])],
+                "upscale": [template_item(item) for item in (tpl.get("upscale") or [])],
+                "interp": [template_item(item) for item in (tpl.get("interp") or [])],
+                "long_video": template_item(tpl.get("long_video") or {}),
+            }
+        if selected("cli"):
+            bundle["cli"] = {
+                "platforms": cli_models.load_platform_configs(),
+                "models": cli_models.load_registry().get("models") or [],
+            }
+        return bundle
+
+    def import_bundle(self, body):
+        body = body or {}
+        bundle = body.get("bundle")
+        if not isinstance(bundle, dict):
+            raise ApiError(400, "导入内容不是有效的 JSON")
+        overwrite = bool(body.get("overwrite"))
+        workflows = bundle.get("workflows") or []
+        registry_bundle = bundle.get("registry") or {}
+        if isinstance(registry_bundle, dict):
+            registry_rows = []
+            for rid, row in registry_bundle.items():
+                if isinstance(row, dict):
+                    payload = copy.deepcopy(row)
+                    payload["id"] = str(payload.get("id") or rid)
+                    registry_rows.append(payload)
+        elif isinstance(registry_bundle, list):
+            registry_rows = registry_bundle
+        else:
+            registry_rows = []
+        cli_bundle = bundle.get("cli") or {}
+        imported = {"workflows": 0, "skipped": 0, "registry": 0, "skipped_registry": 0,
+                    "cli_models": 0, "cli_platforms": 0,
+                    "ports": 0, "skipped_ports": 0,
+                    "templates": 0, "skipped_templates": 0}
+        prepared = []
+        os.makedirs(os.path.join(paths.BASE_DIR, "workflows"), exist_ok=True)
+        existing_ids = {str(item.get("id")) for item in
+                        (self.store.read().get("workflows") or [])}
+        for item in workflows:
+            wf = copy.deepcopy(item.get("workflow") or {})
+            wid = str(wf.get("id") or "").strip()
+            if not wid:
+                imported["skipped"] += 1
+                continue
+            if wid in existing_ids and not overwrite:
+                imported["skipped"] += 1
+                continue
+            file_info = item.get("file") or {}
+            content = file_info.get("content")
+            rel = wf.get("workflow_file") or ""
+            if content:
+                filename = workflow_import.safe_filename(wid) + ".json"
+                rel = "workflows/" + filename
+                with open(os.path.join(paths.BASE_DIR, rel), "w",
+                          encoding="utf-8") as f:
+                    f.write(content)
+            wf["workflow_file"] = rel
+            original_rel = str((item.get("workflow") or {}).get("workflow_file") or "")
+            for file_item in item.get("files") or []:
+                if not isinstance(file_item, dict):
+                    continue
+                file_path = str(file_item.get("path") or "").strip().replace("\\", "/")
+                content = file_item.get("content")
+                if not file_path or content is None or file_path == original_rel:
+                    continue
+                if file_path.startswith("/") or ".." in file_path.split("/") or ":" in file_path:
+                    continue
+                absolute = paths.resolve(file_path)
+                os.makedirs(os.path.dirname(absolute), exist_ok=True)
+                with open(absolute, "w", encoding="utf-8") as f:
+                    f.write(content)
+            prepared.append(wf)
+
+        def write_template_file(item):
+            content = item.pop("content", None)
+            rel = str(item.get("file") or "").strip().replace("\\", "/")
+            if content is None or not rel:
+                return
+            if rel.startswith("/") or ".." in rel.split("/") or ":" in rel:
+                return
+            absolute = paths.resolve(rel)
+            parent = os.path.dirname(absolute)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(absolute, "w", encoding="utf-8") as fh:
+                fh.write(content)
+
+        templates_bundle = bundle.get("templates") or {}
+        if not isinstance(templates_bundle, dict):
+            templates_bundle = {}
+        prepared_templates = {}
+        for kind in ("prompt", "upscale", "interp"):
+            items = templates_bundle.get(kind) or []
+            if isinstance(items, dict):
+                items = [items]
+            rows = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                payload = copy.deepcopy(item)
+                write_template_file(payload)
+                rows.append(payload)
+            prepared_templates[kind] = rows
+        long_video_item = templates_bundle.get("long_video")
+        if isinstance(long_video_item, dict) and long_video_item:
+            long_video_item = copy.deepcopy(long_video_item)
+            write_template_file(long_video_item)
+        else:
+            long_video_item = None
+        ports_bundle = bundle.get("ports") or []
+        if not isinstance(ports_bundle, list):
+            ports_bundle = []
+
+        def mutator(config):
+            entries = config.setdefault("workflows", [])
+            for wf in prepared:
+                exists = any(str(item.get("id")) == str(wf.get("id")) for item in entries)
+                if exists and not overwrite:
+                    imported["skipped"] += 1
+                    continue
+                entries = [item for item in entries
+                           if str(item.get("id")) != str(wf.get("id"))]
+                entries.append(wf)
+                imported["workflows"] += 1
+            config["workflows"] = entries
+            registry = config.setdefault("registry", {})
+            if not isinstance(registry, dict):
+                registry = {}
+            for row in registry_rows:
+                rid = str(row.get("id") or "").strip()
+                if not rid:
+                    continue
+                if rid in registry and not overwrite:
+                    imported["skipped_registry"] += 1
+                    continue
+                payload = copy.deepcopy(row)
+                payload.pop("id", None)
+                registry[rid] = payload
+                imported["registry"] += 1
+            config["registry"] = registry
+            ports = config.setdefault("ports", [])
+            if not isinstance(ports, list):
+                ports = []
+            for port in ports_bundle:
+                if not isinstance(port, dict):
+                    continue
+                pid = str(port.get("id") or "").strip()
+                if not pid:
+                    continue
+                exists = any(str(item.get("id")) == pid for item in ports)
+                if exists and not overwrite:
+                    imported["skipped_ports"] += 1
+                    continue
+                ports = [item for item in ports if str(item.get("id")) != pid]
+                ports.append(copy.deepcopy(port))
+                imported["ports"] += 1
+            config["ports"] = ports
+            templates = config.setdefault("templates", {})
+            if not isinstance(templates, dict):
+                templates = {}
+            for kind in ("prompt", "upscale", "interp"):
+                current = templates.get(kind) or []
+                if isinstance(current, dict):
+                    current = [current]
+                for tpl in prepared_templates.get(kind) or []:
+                    tid = str(tpl.get("id") or "").strip()
+                    if not tid:
+                        continue
+                    exists = any(str(item.get("id")) == tid for item in current)
+                    if exists and not overwrite:
+                        imported["skipped_templates"] += 1
+                        continue
+                    current = [item for item in current if str(item.get("id")) != tid]
+                    current.append(tpl)
+                    imported["templates"] += 1
+                templates[kind] = current
+            if long_video_item and long_video_item.get("id"):
+                current_lv = templates.get("long_video")
+                exists = (isinstance(current_lv, dict)
+                          and str(current_lv.get("id")) == str(long_video_item.get("id")))
+                if exists and not overwrite:
+                    imported["skipped_templates"] += 1
+                else:
+                    templates["long_video"] = long_video_item
+                    imported["templates"] += 1
+            config["templates"] = templates
+            return {}
+
+        self.store.mutate(mutator)
+        for platform in cli_bundle.get("platforms") or []:
+            try:
+                cli_models.save_platform_config(platform)
+                imported["cli_platforms"] += 1
+            except ValueError:
+                continue
+        cli_registry = cli_models.load_registry()
+        existing_keys = {item.get("key") for item in cli_registry.get("models") or []}
+        for item in cli_bundle.get("models") or []:
+            key = item.get("key")
+            if not key or (key in existing_keys and not overwrite):
+                continue
+            try:
+                cli_models.upsert_model(item, registry=cli_registry)
+                imported["cli_models"] += 1
+            except ValueError:
+                continue
+        return {"ok": True, "imported": imported}
+
+    # ---------------- 模型迁移 ----------------
+
+    def migrate_scan(self, body):
+        body = body or {}
+        old_root = body.get("old_dir") or ""
+        new_root = body.get("new_dir") or ""
+        if not new_root:
+            data = self.store.read()
+            new_root = ((data.get("base") or {}).get("comfyui") or {}).get("dir") or ""
+        old_scan = model_migrate.scan(old_root)
+        new_scan = model_migrate.scan(new_root) if new_root else {
+            "ok": False, "error": "未填写新 ComfyUI 目录", "categories": []}
+        plan = model_migrate.build_plan(old_root, new_root,
+                                        body.get("categories") or None)
+        return {"ok": True, "old": old_scan, "new": new_scan, "plan": plan}
+
+    def migrate_apply(self, body):
+        body = body or {}
+        categories = body.get("categories") or []
+        if not categories:
+            raise ApiError(400, "请至少选择一个模型目录")
+        result = model_migrate.apply_plan(
+            body.get("old_dir") or "", body.get("new_dir") or "",
+            categories, mode=body.get("mode") or "junction",
+            backup=bool(body.get("backup", True)))
+        return {"ok": True, "result": result,
+                "manifests": model_migrate.manifest_list()}
+
+    def migrate_manifests(self):
+        return {"ok": True, "manifests": model_migrate.manifest_list()}
+
+    def migrate_rollback(self, body):
+        batch_id = str((body or {}).get("id") or "").strip()
+        if not batch_id:
+            raise ApiError(400, "缺少批次 id")
+        result = model_migrate.rollback(batch_id)
+        result["manifests"] = model_migrate.manifest_list()
+        return result
+
+    # ---------------- 端口 ----------------
+
+    def ports(self):
+        data = self.store.read()
+        summaries = workflow_repo.list_summaries(data)
+        options = {
+            "workflows": [{
+                "id": s["id"], "name": s["name"], "type": s["type"],
+                "generate_type": s["generate_type"],
+                "backend": s["backend"], "archived": s["archived"],
+            } for s in summaries if not s["archived"]],
+            "protocols": [
+                {"id": key, "label": value["label"], "type": value["type"]}
+                for key, value in schema.PORT_PROTOCOLS.items()
+            ],
+            "templates": {
+                kind: [{"id": t.get("id"), "name": t.get("name", ""),
+                        "media": t.get("media", "both"), "builtin": t.get("builtin", False)}
+                       for t in items]
+                for kind, items in (data.get("templates") or {}).items()
+            },
+            "cli_platforms": cli_models.platform_list(),
+            "upscale_models": upscale_schema.model_list(),
+        }
+        return {
+            "ports": [_public_port(p, data) for p in data.get("ports") or []],
+            "options": options,
+            "runninghub_key": secrets.runninghub_key_status(data.get("base")),
+        }
+
+    def save_port(self, body):
+        data = self.store.read()
+        port_id = str(body.get("id") or "").strip()
+        original_id = str(body.get("original_id") or "").strip()
+        if not port_id:
+            raise ApiError(400, "端口号不能为空")
+        try:
+            port_num = int(port_id)
+        except ValueError:
+            raise ApiError(400, "端口号必须是数字")
+        if port_num < 1024 or port_num > 65535:
+            raise ApiError(400, "端口号超出范围")
+        if port_id in schema.RESERVED_PORTS:
+            raise ApiError(400, "端口 %s 保留给控制台" % port_id)
+        lookup_id = original_id or port_id
+        if lookup_id != port_id and any(str(p.get("id")) == port_id
+                                        for p in data.get("ports") or []):
+            raise ApiError(409, "端口 %s 已存在" % port_id)
+        existing = next((p for p in data.get("ports") or []
+                         if str(p.get("id")) == lookup_id), None)
+        merged = copy.deepcopy(existing or {})
+        merged.update({
+            "id": port_id,
+            "label": (body.get("label") or (existing or {}).get("label")
+                      or ("端口 %s" % port_id)).strip(),
+            "enabled": bool(body.get("enabled", True)),
+            "type": body.get("type") or (existing or {}).get("type") or "video",
+        })
+        protocol = body.get("protocol") or merged.get("protocol")
+        if protocol not in schema.PORT_PROTOCOLS:
+            raise ApiError(400, "未知协议：%s" % protocol)
+        merged["protocol"] = protocol
+        expected_type = schema.PORT_PROTOCOLS[protocol]["type"]
+        if merged["type"] != expected_type:
+            raise ApiError(400, "协议 %s 只能用于 %s 端口" % (protocol, expected_type))
+
+        backends = merged.get("backends") or {}
+        incoming_backends = body.get("backends") or {}
+        backends.update({
+            "local": bool(incoming_backends.get("local", backends.get("local"))),
+            "cloud": bool(incoming_backends.get("cloud", backends.get("cloud"))),
+            "cli": bool(incoming_backends.get("cli", backends.get("cli"))),
+            "local_concurrency": max(1, _json_int(
+                incoming_backends.get("local_concurrency",
+                                      backends.get("local_concurrency", 1)), 1)),
+        })
+        merged["backends"] = backends
+
+        defaults = merged.get("default_workflow") or {}
+        incoming_defaults = body.get("default_workflow") or {}
+        defaults.update({
+            "local": str(incoming_defaults.get("local", defaults.get("local")) or "").strip(),
+            "cloud": str(incoming_defaults.get("cloud", defaults.get("cloud")) or "").strip(),
+            "cli": str(incoming_defaults.get("cli", defaults.get("cli")) or "").strip(),
+        })
+        kind_labels = {"local": "本地", "cloud": "云端", "cli": "CLI"}
+        for kind, expected_backend in (("local", "comfyui"), ("cloud", "runninghub"),
+                                       ("cli", "updream_cli")):
+            wid = defaults.get(kind)
+            if wid:
+                wf = workflow_repo.find(data, wid)
+                if not wf:
+                    raise ApiError(400, "工作流不存在：%s" % wid)
+                if wf.get("type", "video") != merged["type"]:
+                    raise ApiError(400, "工作流 %s 的类型与端口不一致" % wid)
+                if wf.get("backend") != expected_backend:
+                    raise ApiError(400, "端口%s只能绑定 %s 工作流：%s"
+                                   % (kind_labels[kind], expected_backend, wid))
+        merged["default_workflow"] = defaults
+
+        templates = data.get("templates") or {}
+        refs = {
+            "prompt": ("enhancer", "template"),
+            "upscale": ("upscale", "template"),
+            "interp": ("interp", "template"),
+            "long_video": ("long_video", "template"),
+        }
+        for kind, (section, field) in refs.items():
+            ref = (merged.get(section) or {}).get(field)
+            ids = {t.get("id") for t in templates.get(kind) or []}
+            if ref and ref not in ids:
+                raise ApiError(400, "%s 模板不存在：%s" % (kind, ref))
+
+        for section in ("enhancer", "upscale", "interp", "long_video", "cli_model"):
+            if isinstance(body.get(section), dict):
+                target = merged.setdefault(section, {})
+                target.update(copy.deepcopy(body[section]))
+        client = merged.setdefault("updream_client", {})
+        incoming_client = body.get("updream_client") or {}
+        for key in ("api_base", "model_name", "endpoint_id", "notes"):
+            if key in incoming_client:
+                client[key] = str(incoming_client.get(key) or "")
+        api_key = incoming_client.get("api_key")
+        if api_key == "__CLEAR__":
+            client["api_key"] = ""
+        elif api_key:
+            client["api_key"] = str(api_key).strip()
+        client.setdefault("api_base", "http://127.0.0.1:%s" % port_id)
+        if lookup_id != port_id and client.get("api_base") in (
+                "", "http://127.0.0.1:%s" % lookup_id, "http://localhost:%s" % lookup_id):
+            client["api_base"] = "http://127.0.0.1:%s" % port_id
+
+        schema._normalize_port(merged, data.get("workflows") or [])
+        merged["updated_at"] = schema.now_iso()
+
+        def mutator(config):
+            ports = config.setdefault("ports", [])
+            replaced = False
+            for index, item in enumerate(ports):
+                if str(item.get("id")) == lookup_id:
+                    ports[index] = merged
+                    replaced = True
+                    break
+            if not replaced:
+                merged.setdefault("created_at", schema.now_iso())
+                ports.append(merged)
+            settings = config.setdefault("settings", {})
+            mapping = settings.setdefault("port_workflows", {})
+            if lookup_id != port_id:
+                old_value = mapping.pop(lookup_id, None)
+                if old_value and not mapping.get(port_id):
+                    mapping[port_id] = old_value
+            if backends.get("cloud") and not backends.get("local") and defaults.get("cloud"):
+                mapping[port_id] = defaults["cloud"]
+            elif backends.get("local") and not backends.get("cloud") and defaults.get("local"):
+                mapping[port_id] = defaults["local"]
+            elif not backends.get("local") and not backends.get("cloud") and not backends.get("cli"):
+                mapping.pop(port_id, None)
+            return copy.deepcopy(merged)
+        self.store.mutate(mutator)
+        return {"ok": True, "port": _public_port(merged, self.store.read())}
+
+    def delete_port(self, port_id):
+        if str(port_id) in schema.RESERVED_PORTS:
+            raise ApiError(400, "端口 %s 保留给控制台" % port_id)
+        removed = self.store.delete_port(port_id)
+        if not removed:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+
+        def mutator(config):
+            mapping = (config.get("settings") or {}).get("port_workflows") or {}
+            mapping.pop(str(port_id), None)
+        self.store.mutate(mutator)
+        return {"ok": True, "removed": removed}
+
+    def reorder_ports(self, ids):
+        wanted = [str(item).strip() for item in (ids or []) if str(item).strip()]
+        if not wanted:
+            raise ApiError(400, "ids 不能为空")
+
+        def mutator(config):
+            ports = config.get("ports") or []
+            by_id = {str(item.get("id")): item for item in ports}
+            ordered = []
+            for port_id in wanted:
+                item = by_id.pop(port_id, None)
+                if item is not None:
+                    ordered.append(item)
+            ordered.extend(by_id.values())
+            config["ports"] = ordered
+            return {"count": len(ordered)}
+        result = self.store.mutate(mutator) or {}
+        return {"ok": True, "count": result.get("count", 0),
+                "ports": [str(item.get("id")) for item in self.store.list_ports()]}
+
+    # ---------------- 底座 ----------------
+
+    def save_base(self, section, body):
+        if section not in ("comfyui", "llm", "runninghub"):
+            raise ApiError(404, "未知底座：%s" % section)
+        values = copy.deepcopy(body or {})
+        if section in ("llm", "runninghub"):
+            if values.get("api_key") == "__CLEAR__":
+                values["api_key"] = ""
+            elif not values.get("api_key"):
+                values.pop("api_key", None)
+        search = values.get("search")
+        if isinstance(search, dict):
+            if search.get("api_key") == "__CLEAR__":
+                search["api_key"] = ""
+            elif not search.get("api_key"):
+                search.pop("api_key", None)
+
+        allowed = {
+            "comfyui": ("url", "dir", "wait", "host", "port"),
+            "llm": ("endpoint_id", "engine", "base_url", "api_key", "model", "temperature", "max_tokens",
+                    "timeout", "search"),
+            "runninghub": ("base_url", "api_key", "api_key_env", "keys_file", "keys_name"),
+        }[section]
+        values = {k: v for k, v in values.items() if k in allowed}
+        if section == "comfyui" and values.get("dir"):
+            values["dir"] = paths.store(str(values["dir"]).strip())
+
+        endpoint_row = None
+        if section == "llm" and values.get("endpoint_id"):
+            endpoint_row = _find_llm_endpoint(self.store.read(), values["endpoint_id"])
+            if not endpoint_row:
+                raise ApiError(404, "LLM 端点不存在：%s" % values["endpoint_id"])
+            if (endpoint_row.get("kind") or "openai") == "comfyui":
+                raise ApiError(400, "执行底座 LLM 不支持 ComfyUI 端点")
+
+        def mutator(config):
+            if section == "llm" and endpoint_row:
+                values["base_url"] = str(endpoint_row.get("base_url") or "")
+                values["api_key"] = ""
+                values.pop("engine", None)
+            target = config.setdefault("base", {}).setdefault(section, {})
+            for key, value in values.items():
+                if isinstance(value, dict) and isinstance(target.get(key), dict):
+                    target[key].update(value)
+                else:
+                    target[key] = value
+            settings = config.setdefault("settings", {})
+            if section == "comfyui":
+                if "url" in values:
+                    settings["comfyui_url"] = values["url"]
+                if "dir" in values:
+                    settings["comfyui_dir"] = values["dir"]
+                if "wait" in values:
+                    settings["comfyui_wait"] = _json_int(values["wait"], 900)
+                if "host" in values:
+                    settings["comfyui_host"] = values["host"]
+                if "port" in values:
+                    settings["comfyui_port"] = _json_int(values["port"], 8188)
+            elif section == "runninghub":
+                if "base_url" in values:
+                    settings["runninghub_url"] = values["base_url"]
+            return _public_base(config.get("base"))
+        base = self.store.mutate(mutator)
+        seeded = None
+        if section == "runninghub":
+            # 密钥保存后立即补齐内置云端工作流，无需再手动导入
+            try:
+                seeded = cloud_seed.ensure_builtins(self.store)
+            except Exception:
+                seeded = None
+        return {"ok": True, "base": base, "cloud_seed": seeded}
+
+    # ---------------- 目录选择 ----------------
+
+    @staticmethod
+    def _windows_drives():
+        drives = []
+        for code in range(ord("A"), ord("Z") + 1):
+            root = chr(code) + ":\\"
+            if os.path.isdir(root):
+                drives.append({"name": root, "path": root,
+                               "launcher": os.path.isfile(os.path.join(root, "run_nvidia_gpu.bat"))})
+        return drives
+
+    def fs_dirs(self, path):
+        """列出本机目录，供 ComfyUI 安装目录选择器使用。"""
+        raw = str(path or "").strip().strip('"').strip("'")
+        if not raw:
+            if os.name == "nt":
+                return {"current": "", "parent": "", "launcher": False,
+                        "entries": self._windows_drives()}
+            raw = "/"
+        if re.match(r"^[A-Za-z]:$", raw):
+            raw += "\\"
+        current = paths.resolve(raw)
+        if not os.path.isdir(current):
+            raise ApiError(400, "目录不存在：%s" % current)
+        launcher = os.path.isfile(os.path.join(current, "run_nvidia_gpu.bat"))
+        trimmed = current.rstrip("\\/")
+        if os.name == "nt" and len(trimmed) <= 2:
+            parent = ""
+        else:
+            parent = os.path.dirname(trimmed)
+        try:
+            names = os.listdir(current)
+        except OSError as exc:
+            raise ApiError(400, "无法读取目录：%s" % exc)
+        entries = []
+        for name in names:
+            if name.startswith("."):
+                continue
+            full = os.path.join(current, name)
+            try:
+                if not os.path.isdir(full):
+                    continue
+            except OSError:
+                continue
+            entries.append({
+                "name": name,
+                "path": full,
+                "launcher": os.path.isfile(os.path.join(full, "run_nvidia_gpu.bat")),
+            })
+        entries.sort(key=lambda item: (not item["launcher"], item["name"].lower()))
+        return {"current": current, "parent": parent, "launcher": launcher, "entries": entries}
+
+    def comfyui_validate_dir(self, body):
+        """校验 ComfyUI 安装目录：必须包含 run_nvidia_gpu.bat。"""
+        raw = str((body or {}).get("path") or "").strip().strip('"').strip("'") \
+            or "ComfyUI_windows_portable"
+        target = paths.resolve(raw)
+        launcher_file = os.path.join(target, "run_nvidia_gpu.bat")
+        main_file = os.path.join(target, "ComfyUI", "main.py")
+        exists = os.path.isdir(target)
+        launcher = os.path.isfile(launcher_file)
+        main_py = os.path.isfile(main_file)
+        checks = [
+            {"name": "目录存在", "ok": exists, "detail": target},
+            {"name": "run_nvidia_gpu.bat", "ok": launcher,
+             "detail": launcher_file if launcher else "未找到启动文件"},
+        ]
+        if main_py:
+            checks.append({"name": "ComfyUI/main.py", "ok": True, "detail": main_file})
+        ok = exists and launcher
+        return {
+            "ok": ok,
+            "path": raw,
+            "absolute": target,
+            "launcher": launcher,
+            "main_py": main_py,
+            "checks": checks,
+            "error": "" if ok else ("目录不存在" if not exists else "缺少 run_nvidia_gpu.bat"),
+        }
+
+    # ---------------- 模板 ----------------
+
+    def templates(self):
+        data = self.store.read()
+        out = {}
+        for kind, items in (data.get("templates") or {}).items():
+            rows = []
+            for tpl in items:
+                row = copy.deepcopy(tpl)
+                if row.get("file"):
+                    absolute = paths.resolve(row["file"])
+                    row["file_exists"] = os.path.exists(absolute)
+                    row["file_size"] = os.path.getsize(absolute) \
+                        if os.path.exists(absolute) else 0
+                rows.append(row)
+            out[kind] = rows
+        return {"templates": out}
+
+    def _template(self, kind, template_id):
+        data = self.store.read()
+        for tpl in (data.get("templates") or {}).get(kind) or []:
+            if tpl.get("id") == template_id:
+                return tpl
+        raise ApiError(404, "模板不存在：%s/%s" % (kind, template_id))
+
+    def template_content(self, kind, template_id):
+        tpl = self._template(kind, template_id)
+        if tpl.get("file"):
+            absolute = paths.resolve(tpl["file"])
+            try:
+                with open(absolute, "r", encoding="utf-8") as f:
+                    content = f.read()
+            except OSError as exc:
+                raise ApiError(400, "模板文件读取失败：%s" % exc)
+            return {"kind": kind, "id": template_id, "type": "file",
+                    "file": tpl["file"], "content": content}
+        return {"kind": kind, "id": template_id, "type": "json",
+                "content": tpl.get("params") or {}, "local": tpl.get("local"),
+                "cloud": tpl.get("cloud")}
+
+    def save_template_content(self, kind, template_id, body):
+        tpl = self._template(kind, template_id)
+        content = body.get("content")
+        if tpl.get("file"):
+            if not isinstance(content, str):
+                raise ApiError(400, "content 必须是字符串")
+            absolute = paths.resolve(tpl["file"])
+            base_dir = os.path.abspath(paths.BASE_DIR)
+            if not os.path.abspath(absolute).startswith(base_dir):
+                raise ApiError(400, "模板路径越界")
+            if len(content.encode("utf-8")) > 2 * 1024 * 1024:
+                raise ApiError(400, "模板内容超过 2MB")
+            backup_dir = os.path.join(paths.DATA_DIR, "template_backups", kind)
+            os.makedirs(backup_dir, exist_ok=True)
+            if os.path.exists(absolute):
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                shutil.copy2(absolute, os.path.join(
+                    backup_dir, "%s_%s.md" % (template_id, stamp)))
+            os.makedirs(os.path.dirname(absolute), exist_ok=True)
+            tmp = absolute + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(content)
+            os.replace(tmp, absolute)
+            return {"ok": True, "kind": kind, "id": template_id,
+                    "length": len(content), "file": tpl["file"]}
+        if not isinstance(content, dict):
+            raise ApiError(400, "JSON 模板的 content 必须是对象")
+        self.store.update_template(kind, template_id, {"params": content})
+        return {"ok": True, "kind": kind, "id": template_id}
+
+    def save_template(self, kind, template_id, body):
+        if kind not in ("prompt", "upscale", "interp", "long_video"):
+            raise ApiError(404, "未知模板类型：%s" % kind)
+        tpl = self.store.update_template(kind, template_id, body)
+        return {"ok": True, "template": tpl}
+
+    def create_template(self, kind, body):
+        if kind not in ("prompt", "upscale", "interp", "long_video"):
+            raise ApiError(404, "未知模板类型：%s" % kind)
+        template_id = (body.get("id") or "").strip()
+        if not template_id or not all(c.isalnum() or c in "_-" for c in template_id):
+            raise ApiError(400, "模板 id 只能包含字母、数字、下划线和短横线")
+        data = self.store.read()
+        existing = (data.get("templates") or {}).get(kind) or []
+        if any(t.get("id") == template_id for t in existing):
+            raise ApiError(400, "模板已存在：%s" % template_id)
+        if kind in ("prompt", "long_video"):
+            source = (body.get("source_file") or "").strip()
+            if source and not os.path.exists(paths.resolve(source)):
+                raise ApiError(400, "源文件不存在：%s" % source)
+            target_rel = os.path.join("data", "templates", kind, template_id + ".md")
+            target_abs = paths.resolve(target_rel)
+            os.makedirs(os.path.dirname(target_abs), exist_ok=True)
+            if source:
+                shutil.copy2(paths.resolve(source), target_abs)
+            else:
+                with open(target_abs, "w", encoding="utf-8") as f:
+                    f.write("")
+            body = dict(body)
+            body["file"] = target_rel.replace("\\", "/")
+        tpl = self.store.update_template(kind, template_id, body)
+        return {"ok": True, "template": tpl}
+
+    def delete_template(self, kind, template_id):
+        tpl = self._template(kind, template_id)
+        if tpl.get("builtin"):
+            raise ApiError(400, "内置模板不可删除，可改名或改内容")
+        data = self.store.read()
+        for port in data.get("ports") or []:
+            refs = {
+                "prompt": (port.get("enhancer") or {}).get("template"),
+                "upscale": (port.get("upscale") or {}).get("template"),
+                "interp": (port.get("interp") or {}).get("template"),
+                "long_video": (port.get("long_video") or {}).get("template"),
+            }
+            if refs.get(kind) == template_id:
+                raise ApiError(400, "端口 %s 正在使用该模板" % port.get("id"))
+        self.store.delete_template(kind, template_id)
+        return {"ok": True}
+
+    # ---------------- 即时测试 ----------------
+
+    def test_comfyui(self, body):
+        data = self.store.read()
+        configured = (data.get("base") or {}).get("comfyui") or {}
+        url = (body.get("url") or configured.get("url") or "").strip()
+        if not url:
+            raise ApiError(400, "请填写 ComfyUI 地址")
+        return comfy_client.probe(url, timeout=float(body.get("timeout") or 4))
+
+    def test_llm(self, body):
+        data = self.store.read()
+        base = data.get("base") or {}
+        config = _effective_llm_config(base, data)
+        endpoint_id = str((body or {}).get("endpoint_id") or "").strip()
+        if endpoint_id:
+            row = _find_llm_endpoint(data, endpoint_id)
+            if row and (row.get("kind") or "openai") != "comfyui":
+                config["endpoint_id"] = endpoint_id
+                config["base_url"] = str(row.get("base_url") or "").strip()
+                config["api_key"] = _endpoint_api_key(row, base)
+                config["engine"] = "runninghub" if endpoint_id == "runninghub" else "lmstudio"
+        engine = str((body or {}).get("engine") or config.get("engine") or "").strip().lower()
+        if engine == "runninghub" and not endpoint_id:
+            config["base_url"] = RUNNINGHUB_LLM_URL
+            key, _source = secrets.resolve_runninghub_key(base)
+            if key:
+                config["api_key"] = key
+        if body.get("base_url"):
+            config["base_url"] = body["base_url"]
+        if body.get("model"):
+            config["model"] = body["model"]
+        api_key = body.get("api_key")
+        if api_key == "__CLEAR__":
+            config["api_key"] = ""
+        elif api_key:
+            config["api_key"] = api_key
+        if not config.get("base_url"):
+            raise ApiError(400, "请填写 LLM 地址")
+        return llm_gateway.test(config, timeout=float(body.get("timeout") or 8))
+
+    def test_enhancer(self, body):
+        """提示词优化 LLM 连通性：云端 / LM Studio / ComfyUI 三种引擎。"""
+        body = body or {}
+        engine = str(body.get("engine") or "lmstudio").strip().lower()
+        data = self.store.read()
+        base = data.get("base") or {}
+        settings = data.get("settings") or {}
+        timeout = float(body.get("timeout") or 10)
+        endpoint_id = str(body.get("endpoint_id") or "").strip()
+        if endpoint_id:
+            row = _find_llm_endpoint(data, endpoint_id)
+            if not row:
+                raise ApiError(404, "LLM 端点不存在：%s" % endpoint_id)
+            lm_cfg = body.get("lmstudio") or {}
+            model = str(body.get("model") or lm_cfg.get("model") or "").strip()
+            return self._test_endpoint_row(row, base, model=model, timeout=timeout)
+        if engine == "comfyui":
+            url = str(((base.get("comfyui") or {}).get("url") or "")).rstrip("/")
+            if not url:
+                return {"ok": False, "mode": "comfyui", "error": "未配置 ComfyUI 地址", "models": []}
+            started = time.time()
+            try:
+                _http_json(url + "/system_stats", timeout)
+                return {"ok": True, "mode": "comfyui", "models": [],
+                        "latency_ms": int((time.time() - started) * 1000), "error": ""}
+            except Exception as exc:
+                return {"ok": False, "mode": "comfyui", "error": str(exc), "models": []}
+        if engine == "runninghub":
+            model = str(body.get("cloud_model") or
+                        ((settings.get("prompt_enhancer_cloud") or {}).get("model")) or
+                        DEFAULT_ENHANCER_MODEL)
+            key, _source = secrets.resolve_runninghub_key(base)
+            if not key:
+                return {"ok": False, "mode": "runninghub", "models": [],
+                        "error": "未配置 RunningHub Key：在运行状态页填写 RunningHub Key，或设置环境变量"}
+            cfg = {"base_url": RUNNINGHUB_LLM_URL, "api_key": key,
+                   "model": model, "timeout": timeout}
+            return llm_gateway.test(cfg, timeout=timeout)
+        lm = body.get("lmstudio") or {}
+        cfg = {
+            "base_url": str(lm.get("base_url") or "").strip(),
+            "api_key": str(lm.get("api_key") or "").strip() or "lm-studio",
+            "model": str(lm.get("model") or "").strip(),
+            "timeout": timeout,
+        }
+        if not cfg["base_url"]:
+            return {"ok": False, "mode": "lmstudio", "error": "请填写 LM Studio 服务地址", "models": []}
+        return llm_gateway.test(cfg, timeout=timeout)
+
+    def probe_port(self, body):
+        port_id = str(body.get("id") or "").strip()
+        if not port_id:
+            raise ApiError(400, "缺少端口号")
+        return _probe_port(port_id, float(body.get("timeout") or 3.0))
+
+    # ---------------- LLM（执行底座 / 提示词优化，分开配置） ----------------
+
+    # ---------------- LLM 端点（OpenAI 兼容，两处 LLM 共用） ----------------
+
+    def llm_endpoints(self):
+        data = self.store.read()
+        base = data.get("base") or {}
+        rows = [_endpoint_public(row, base)
+                for row in _llm_endpoint_rows(data.get("settings") or {})]
+        return {"ok": True, "endpoints": rows}
+
+    def _test_endpoint_row(self, row, base, model="", timeout=12):
+        if (row.get("kind") or "openai") == "comfyui":
+            comfy_url = str(((base or {}).get("comfyui") or {}).get("url") or "").rstrip("/")
+            if not comfy_url:
+                return {"ok": False, "mode": "comfyui", "models": [], "error": "未配置 ComfyUI 地址"}
+            started = time.time()
+            try:
+                _http_json(comfy_url + "/system_stats", timeout)
+                return {"ok": True, "mode": "comfyui", "models": [],
+                        "latency_ms": int((time.time() - started) * 1000), "error": ""}
+            except Exception as exc:
+                return {"ok": False, "mode": "comfyui", "error": str(exc), "models": []}
+        cfg = {
+            "base_url": str(row.get("base_url") or "").strip(),
+            "api_key": _endpoint_api_key(row, base) or "lm-studio",
+            "model": str(model or "").strip(),
+            "timeout": timeout,
+        }
+        if not cfg["base_url"]:
+            return {"ok": False, "mode": "openai", "error": "请填写 Base URL", "models": []}
+        return llm_gateway.test(cfg, timeout=timeout)
+
+    def save_llm_endpoint(self, body):
+        body = body or {}
+        data = self.store.read()
+        base = data.get("base") or {}
+        endpoint_id = str(body.get("id") or "").strip()
+        name = str(body.get("name") or "").strip()
+        base_url = str(body.get("base_url") or "").strip()
+        kind = str(body.get("kind") or "openai").strip().lower()
+        if kind not in ("openai", "comfyui"):
+            raise ApiError(400, "未知端点类型：%s" % kind)
+        api_key = body.get("api_key")
+        existing = _find_llm_endpoint(data, endpoint_id) if endpoint_id else None
+        if not endpoint_id:
+            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+            if not slug:
+                slug = "ep-" + uuid.uuid4().hex[:8]
+            used = {str(r.get("id")) for r in _llm_endpoint_rows(data.get("settings") or {})}
+            endpoint_id = slug
+            index = 2
+            while endpoint_id in used:
+                endpoint_id = "%s-%d" % (slug, index)
+                index += 1
+        if not name:
+            name = endpoint_id
+        if kind != "comfyui" and not base_url:
+            raise ApiError(400, "请填写 Base URL")
+        candidate = {
+            "id": endpoint_id,
+            "name": name,
+            "base_url": base_url,
+            "kind": kind,
+            "api_key": (api_key if isinstance(api_key, str) and api_key and api_key != "__CLEAR__"
+                        else str((existing or {}).get("api_key") or "")),
+        }
+        test_result = None
+        if body.get("verify"):
+            test_result = self._test_endpoint_row(
+                candidate, base, model=body.get("model") or "",
+                timeout=float(body.get("timeout") or 12))
+            if not test_result.get("ok"):
+                return {"ok": False, "error": test_result.get("error") or "连接测试失败",
+                        "test": test_result}
+
+        def mutator(config):
+            settings = config.setdefault("settings", {})
+            rows = settings.setdefault("llm_endpoints", [])
+            target = None
+            for item in rows:
+                if isinstance(item, dict) and str(item.get("id")) == endpoint_id:
+                    target = item
+                    break
+            if target is None:
+                target = {"id": endpoint_id}
+                rows.append(target)
+            target["name"] = name
+            target["kind"] = kind
+            if kind != "comfyui":
+                target["base_url"] = base_url
+            if api_key == "__CLEAR__":
+                target["api_key"] = ""
+            elif isinstance(api_key, str) and api_key.strip():
+                target["api_key"] = api_key.strip()
+            if endpoint_id == "runninghub":
+                rh = config.setdefault("base", {}).setdefault("runninghub", {})
+                if api_key == "__CLEAR__":
+                    rh["api_key"] = ""
+                elif isinstance(api_key, str) and api_key.strip():
+                    rh["api_key"] = api_key.strip()
+
+        self.store.mutate(mutator)
+        data = self.store.read()
+        base = data.get("base") or {}
+        rows = [_endpoint_public(row, base)
+                for row in _llm_endpoint_rows(data.get("settings") or {})]
+        return {"ok": True, "id": endpoint_id, "test": test_result, "endpoints": rows}
+
+    def _enhancer_public(self):
+        data = self.store.read()
+        settings = data.get("settings") or {}
+        lm = dict(settings.get("prompt_enhancer_lmstudio") or {})
+        cloud = dict(settings.get("prompt_enhancer_cloud") or {})
+        engine = str(settings.get("prompt_enhancer_engine") or "runninghub")
+        endpoint_id = str(lm.get("endpoint_id") or "")
+        if not endpoint_id:
+            if engine == "comfyui":
+                endpoint_id = "comfyui"
+            elif "llm.runninghub.cn" in str(lm.get("base_url") or ""):
+                endpoint_id = "runninghub"
+            else:
+                endpoint_id = "lmstudio"
+        return {
+            "engine": engine,
+            "endpoint_id": endpoint_id,
+            "cloud_model": cloud.get("model") or DEFAULT_ENHANCER_MODEL,
+            "lmstudio": {
+                "base_url": lm.get("base_url") or "http://127.0.0.1:1234/v1",
+                "model": lm.get("model") or "",
+                "temperature": lm.get("temperature"),
+                "max_tokens": lm.get("max_tokens"),
+                "timeout": lm.get("timeout"),
+                "unload_after": bool(lm.get("unload_after", True)),
+                "load_before": bool(lm.get("load_before", True)),
+                "api_key_set": bool(lm.get("api_key")),
+                "api_key_masked": secrets.mask_secret(lm.get("api_key") or ""),
+            },
+            "engines": ENHANCER_ENGINES,
+            "models": ENHANCER_MODELS,
+        }
+
+    def llm_info(self):
+        base = self.store.read().get("base") or {}
+        return {"ok": True, "base_llm": _public_base(base).get("llm") or {},
+                "enhancer": self._enhancer_public()}
+
+    def llm_models(self, body):
+        """查询 OpenAI 兼容 /v1/models，用于执行底座与提示词优化的模型下拉。"""
+        body = body or {}
+        data = self.store.read()
+        endpoint_id = str(body.get("endpoint_id") or "").strip()
+        if endpoint_id:
+            row = _find_llm_endpoint(data, endpoint_id)
+            if not row:
+                raise ApiError(404, "LLM 端点不存在：%s" % endpoint_id)
+            if (row.get("kind") or "openai") == "comfyui":
+                return {"ok": False, "models": [], "error": "ComfyUI 本地引擎没有模型列表"}
+            base_url = str(row.get("base_url") or "").strip().rstrip("/")
+            api_key = _endpoint_api_key(row, data.get("base") or {})
+        else:
+            base_url = str(body.get("base_url") or "").strip().rstrip("/")
+            api_key = str(body.get("api_key") or "").strip()
+            if not api_key and body.get("use_base_llm"):
+                api_key = str(((data.get("base") or {}).get("llm") or {}).get("api_key") or "")
+        if not base_url:
+            raise ApiError(400, "缺少 base_url")
+        url = base_url + "/models"
+        request = urllib.request.Request(url)
+        if api_key:
+            request.add_header("Authorization", "Bearer " + api_key)
+        try:
+            with urllib.request.urlopen(request, timeout=8) as response:
+                payload = json.loads(response.read().decode("utf-8", "replace") or "{}")
+        except urllib.error.HTTPError as exc:
+            return {"ok": False, "models": [],
+                    "error": "LLM 返回 HTTP %s，请检查地址、模型与 Key" % exc.code}
+        except (urllib.error.URLError, ValueError, OSError):
+            return {"ok": False, "models": [],
+                    "error": "无法连接 LLM（%s），请检查地址与网络" % base_url}
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        models = []
+        for item in rows or []:
+            if isinstance(item, dict) and item.get("id"):
+                models.append(str(item["id"]))
+            elif isinstance(item, str):
+                models.append(item)
+        return {"ok": True, "models": sorted(set(models))}
+
+    def save_enhancer(self, body):
+        body = body or {}
+        data = self.store.read()
+        endpoint_id = str(body.get("endpoint_id") or "").strip()
+        row = _find_llm_endpoint(data, endpoint_id) if endpoint_id else None
+        if endpoint_id and not row:
+            raise ApiError(404, "LLM 端点不存在：%s" % endpoint_id)
+        lm = body.get("lmstudio") or {}
+        if endpoint_id:
+            engine = "comfyui" if (row.get("kind") or "openai") == "comfyui" else "lmstudio"
+        else:
+            engine = str(body.get("engine") or "lmstudio").strip().lower()
+            if engine not in ("runninghub", "lmstudio", "comfyui"):
+                raise ApiError(400, "未知提示词优化引擎：%s" % engine)
+        cloud_model = str(body.get("cloud_model") or "").strip()
+        if cloud_model and cloud_model not in [m["id"] for m in ENHANCER_MODELS]:
+            raise ApiError(400, "不支持的云端提示词优化模型：%s" % cloud_model)
+
+        def mutator(config):
+            settings = config.setdefault("settings", {})
+            settings["prompt_enhancer_engine"] = engine
+            local = settings.setdefault("prompt_enhancer_local", {})
+            local["llm"] = engine
+            if cloud_model:
+                cloud = settings.setdefault("prompt_enhancer_cloud", {})
+                cloud["model"] = cloud_model
+            target = settings.setdefault("prompt_enhancer_lmstudio", {})
+            if endpoint_id:
+                target["endpoint_id"] = endpoint_id
+            if row and (row.get("kind") or "openai") == "openai":
+                target["base_url"] = str(row.get("base_url") or "").strip()
+                target["api_key"] = _endpoint_api_key(row, config.get("base") or {}) or "lm-studio"
+            else:
+                for key in ("base_url", "model"):
+                    if key in lm:
+                        target[key] = str(lm.get(key) or "").strip()
+            if "model" in lm:
+                target["model"] = str(lm.get("model") or "").strip()
+            for key in ("temperature", "max_tokens", "timeout"):
+                if key not in lm:
+                    continue
+                value = lm.get(key)
+                if value is None or str(value).strip() == "":
+                    target[key] = None
+                    continue
+                try:
+                    target[key] = float(value) if key == "temperature" else int(value)
+                except (TypeError, ValueError):
+                    pass
+            for key in ("unload_after", "load_before"):
+                if key in lm:
+                    target[key] = bool(lm[key])
+            api_key = lm.get("api_key")
+            if not endpoint_id:
+                if api_key == "__CLEAR__":
+                    target["api_key"] = ""
+                elif api_key:
+                    target["api_key"] = str(api_key).strip()
+                target.setdefault("api_key", "lm-studio")
+            return {"engine": engine}
+
+        self.store.mutate(mutator)
+        return {"ok": True, "enhancer": self._enhancer_public()}
+
+    # ---------------- 设置（超分 / 插帧参数） ----------------
+
+    def settings_get(self):
+        data = self.store.read()
+        settings = data.get("settings") or {}
+        policy = settings.get("output_policy") or {}
+        cloud = settings.get("cloud_upscale") or {}
+        return {
+            "ok": True,
+            "models": upscale_schema.model_list(),
+            "current": settings.get("local_upscale") or policy.get("upscale") or "rtx",
+            "params": settings.get("local_upscale_params") or policy.get("upscale_params") or {},
+            "cloud": {
+                "instance_type": cloud.get("instance_type") or "default",
+                "endpoint_type": cloud.get("endpoint_type") or "workflow",
+                "workflow_ids": cloud.get("workflow_ids") or dict(upscale_schema.CLOUD_DEFAULTS),
+            },
+            "interp": {
+                "templates": [t for t in (data.get("templates") or {}).get("interp") or []],
+                "enabled": bool((settings.get("output_policy") or {}).get("interp_enabled")),
+            },
+        }
+
+    def save_upscale(self, body):
+        body = body or {}
+        model_id = str(body.get("model") or "").strip()
+        if model_id not in upscale_schema.MODEL_MAP:
+            raise ApiError(400, "未知超分模型：%s" % model_id)
+        params = upscale_schema.sanitize(model_id, body.get("params") or {})
+        cloud_ids = body.get("cloud_workflow_ids")
+        instance_type = str(body.get("instance_type") or "default")
+        select_current = body.get("select_current", True)
+
+        def mutator(config):
+            settings = config.setdefault("settings", {})
+            policy = settings.setdefault("output_policy", {})
+            if select_current:
+                policy["upscale"] = model_id
+            all_params = policy.get("upscale_params") or {}
+            all_params[model_id] = params
+            policy["upscale_params"] = all_params
+            if select_current:
+                settings["local_upscale"] = model_id
+            local_params = settings.get("local_upscale_params") or {}
+            local_params[model_id] = params
+            settings["local_upscale_params"] = local_params
+            if isinstance(cloud_ids, dict):
+                cloud = settings.setdefault("cloud_upscale", {})
+                merged = dict(cloud.get("workflow_ids") or {})
+                for key, value in cloud_ids.items():
+                    if str(key) in upscale_schema.CLOUD_DEFAULTS:
+                        merged[str(key)] = str(value or "").strip()
+                cloud["workflow_ids"] = merged
+                cloud["instance_type"] = instance_type or cloud.get("instance_type") or "default"
+            return {"model": model_id, "params": params}
+
+        result = self.store.mutate(mutator)
+        return {"ok": True, **result, "settings": self.settings_get()}
+
+    # ---------------- 进程管理（诊断页） ----------------
+
+    def process_port(self, port_id, action):
+        data = self.store.read()
+        port = next((p for p in data.get("ports") or []
+                     if str(p.get("id")) == str(port_id)), None)
+        if not port:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        if str(port_id) in schema.RESERVED_PORTS:
+            raise ApiError(400, "控制台端口不允许在此重启")
+        if action == "stop":
+            return port_process.stop_port(port_id)
+        if action == "start":
+            return port_process.start_port(port_id)
+        if action == "restart":
+            return port_process.restart_port(port_id)
+        raise ApiError(400, "未知操作：%s" % action)
+
+    def process_comfyui(self, action):
+        data = self.store.read()
+        comfy = (data.get("base") or {}).get("comfyui") or {}
+        if action == "stop":
+            return port_process.stop_comfyui(comfy)
+        if action == "start":
+            return port_process.start_comfyui(comfy)
+        if action == "restart":
+            return port_process.restart_comfyui(comfy)
+        raise ApiError(400, "未知操作：%s" % action)
+
+    def process_stop_all(self):
+        data = self.store.read()
+        port_ids = [str(p.get("id")) for p in (data.get("ports") or [])
+                    if str(p.get("id")) not in schema.RESERVED_PORTS]
+        results = []
+        stopped = 0
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            futures = {pid: pool.submit(port_process.stop_port, pid) for pid in port_ids}
+            for pid, future in futures.items():
+                try:
+                    result = future.result()
+                    stopped += 1 if result.get("stopped") else 0
+                    results.append({"id": pid, **result})
+                except Exception as exc:
+                    results.append({"id": pid, "ok": False, "message": str(exc)})
+        comfy = (data.get("base") or {}).get("comfyui") or {}
+        try:
+            result = port_process.stop_comfyui(comfy)
+            stopped += 1 if result.get("stopped") else 0
+            results.append({"id": "comfyui", **result})
+        except Exception as exc:
+            results.append({"id": "comfyui", "ok": False, "message": str(exc)})
+
+        # 最后关闭 8010 控制台自身：延迟执行，先让本次响应返回前端
+        console_shutdown = False
+        if callable(self.request_shutdown):
+            try:
+                self.request_shutdown()
+                console_shutdown = True
+                results.append({"id": "console", "ok": True, "stopped": True,
+                                "message": "8010 控制台正在关闭"})
+            except Exception as exc:
+                results.append({"id": "console", "ok": False, "message": str(exc)})
+
+        message = "已停止 %d 个业务服务" % stopped
+        if console_shutdown:
+            message += "，8010 控制台正在关闭"
+        return {"ok": True, "stopped": stopped, "console_shutdown": console_shutdown,
+                "results": results, "message": message}
+
+    def process_restart_all(self):
+        data = self.store.read()
+        port_ids = [str(p.get("id")) for p in (data.get("ports") or [])
+                    if str(p.get("id")) not in schema.RESERVED_PORTS]
+        results = []
+        restarted = 0
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            futures = {pid: pool.submit(port_process.restart_port, pid) for pid in port_ids}
+            for pid, future in futures.items():
+                try:
+                    result = future.result()
+                    restarted += 1 if result.get("ok") else 0
+                    results.append({"id": pid, **result})
+                except Exception as exc:
+                    results.append({"id": pid, "ok": False, "message": str(exc)})
+        comfy = (data.get("base") or {}).get("comfyui") or {}
+        try:
+            result = port_process.restart_comfyui(comfy)
+            restarted += 1 if result.get("ok") else 0
+            results.append({"id": "comfyui", **result})
+        except Exception as exc:
+            results.append({"id": "comfyui", "ok": False, "message": str(exc)})
+        return {"ok": True, "restarted": restarted, "results": results,
+                "message": "已重启 %d 个端口/ComfyUI 进程" % restarted}
+
+    # ---------------- 诊断 ----------------
+
+    def port_status(self):
+        data = self.store.read()
+        port_rows = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            futures = {str(p.get("id")): pool.submit(_probe_port, p.get("id"), 1.2)
+                       for p in data.get("ports") or [] if p.get("enabled", True)}
+            for pid, future in futures.items():
+                try:
+                    value = future.result()
+                except Exception as exc:
+                    value = {"online": False, "error": str(exc), "status": None}
+                port_rows.append({"id": pid, **value})
+        listeners = port_process.listeners_snapshot()
+        for row in port_rows:
+            try:
+                pid = listeners.get(int(row["id"]))
+            except (TypeError, ValueError):
+                pid = None
+            row["pid"] = pid
+            row["occupied"] = bool(pid)
+        return {"generated_at": schema.now_iso(),
+                "ports": sorted(port_rows, key=lambda r: r["id"])}
+
+    def console_index(self):
+        data = self.store.read()
+        base = data.get("base") or {}
+        rows = [{
+            "key": "comfy", "name": "ComfyUI", "kind": "comfy",
+            "port": port_process._comfy_port(base),
+            "path": port_process.COMFY_LOG,
+        }]
+        for port in data.get("ports") or []:
+            pid = str(port.get("id"))
+            rows.append({
+                "key": pid,
+                "name": (port.get("label") or "").strip() or ("端口 " + pid),
+                "kind": "port", "port": pid,
+                "path": os.path.join(port_process.LOG_DIR, "port-%s.log" % pid),
+            })
+        rows.append({
+            "key": "proxy", "name": "代理调试日志（全部端口混合）", "kind": "proxy",
+            "port": None, "path": port_process.PROXY_LOG,
+        })
+        for row in rows:
+            row.update(port_process.log_meta(row["path"]))
+        return {"targets": rows}
+
+    def console_log(self, target, lines=300):
+        data = self.store.read()
+        base = data.get("base") or {}
+        target = str(target or "comfy")
+        if target == "comfy":
+            path = port_process.COMFY_LOG
+            name = "ComfyUI"
+        elif target == "proxy":
+            path = port_process.PROXY_LOG
+            name = "代理调试日志（全部端口混合）"
+        else:
+            ports = {str(port.get("id")): port for port in data.get("ports") or []}
+            port = ports.get(target)
+            if not port:
+                raise ValueError("未知控制台：%s" % target)
+            path = os.path.join(port_process.LOG_DIR, "port-%s.log" % target)
+            name = (port.get("label") or "").strip() or ("端口 " + target)
+        meta = port_process.log_meta(path)
+        return {
+            "ok": True, "target": target, "name": name, "path": path,
+            "exists": meta["exists"], "size": meta["size"],
+            "updated_at": meta["updated_at"],
+            "text": port_process.read_log_tail(path, lines),
+        }
+
+    def diagnostics(self):
+        data = self.store.read()
+        base = data.get("base") or {}
+        comfy = comfy_client.probe((base.get("comfyui") or {}).get("url", ""), 3.0)
+        comfy_start = port_process.comfy_start_state(base.get("comfyui") or {})
+        comfy["starting"] = bool(comfy_start.get("starting")) and not comfy.get("ok")
+        comfy["starting_elapsed_s"] = (
+            comfy_start.get("elapsed_s") if comfy["starting"] else 0)
+        if comfy["starting"] and comfy_start.get("pid"):
+            comfy["starting_pid"] = comfy_start.get("pid")
+        llm = llm_gateway.test(_effective_llm_config(base, data), timeout=6)
+        rh = secrets.runninghub_key_status(base)
+        port_rows = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            futures = {str(p.get("id")): pool.submit(_probe_port, p.get("id"), 1.2)
+                       for p in data.get("ports") or [] if p.get("enabled", True)}
+            for pid, future in futures.items():
+                try:
+                    value = future.result()
+                except Exception as exc:
+                    value = {"online": False, "error": str(exc), "status": None}
+                port_rows.append({"id": pid, **value})
+        listeners = port_process.listeners_snapshot()
+        for row in port_rows:
+            try:
+                pid = listeners.get(int(row["id"]))
+            except (TypeError, ValueError):
+                pid = None
+            row["pid"] = pid
+            row["occupied"] = bool(pid)
+        comfy_port = port_process._comfy_port((base.get("comfyui") or {}))
+        comfy_pid = listeners.get(comfy_port)
+        comfy_dir = paths.resolve((base.get("comfyui") or {}).get("dir") or "")
+        cli_status = _updream_cli_status(data.get("settings") or {})
+        return {
+            "generated_at": schema.now_iso(),
+            "comfyui": comfy,
+            "comfyui_process": {"pid": comfy_pid, "port": comfy_port,
+                                "occupied": bool(comfy_pid),
+                                "starting": bool(comfy.get("starting"))},
+            "llm": llm,
+            "runninghub": rh,
+            "ports": sorted(port_rows, key=lambda r: r["id"]),
+            "config": {
+                "version": data.get("version", 1),
+                "path": self.store.path,
+                "backup_exists": os.path.exists(self.store.backup_path),
+                "backup_path": self.store.backup_path,
+                "issues": schema.validate_config(data),
+            },
+            "comfyui_dir": {
+                "configured": bool(comfy_dir),
+                "path": paths.relative(comfy_dir),
+                "exists": bool(comfy_dir) and os.path.isdir(comfy_dir),
+                "models_dir": bool(comfy_dir) and os.path.isdir(
+                    os.path.join(comfy_dir, "ComfyUI", "models")),
+            },
+            "cli": cli_status,
+        }
+
+    def _diag_snapshot(self):
+        """诊断助手的轻量快照：不做 LLM 连通性测试，避免重复等待。"""
+        data = self.store.read()
+        base = data.get("base") or {}
+        comfy_base = base.get("comfyui") or {}
+        comfy = comfy_client.probe(comfy_base.get("url", ""), 3.0)
+        comfy_start = port_process.comfy_start_state(comfy_base)
+        comfy["starting"] = bool(comfy_start.get("starting")) and not comfy.get("ok")
+        comfy["starting_elapsed_s"] = (
+            comfy_start.get("elapsed_s") if comfy["starting"] else 0)
+        enabled = [p for p in data.get("ports") or [] if p.get("enabled", True)]
+        port_rows = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            futures = {str(p.get("id")): pool.submit(_probe_port, p.get("id"), 1.0)
+                       for p in enabled}
+            for pid, future in futures.items():
+                try:
+                    value = future.result()
+                except Exception as exc:
+                    value = {"online": False, "error": str(exc), "status": None}
+                port_rows.append({"id": pid, **value})
+        listeners = port_process.listeners_snapshot()
+        ports = []
+        for row in sorted(port_rows, key=lambda r: r["id"]):
+            try:
+                pid = listeners.get(int(row["id"]))
+            except (TypeError, ValueError):
+                pid = None
+            status = row.get("status") or {}
+            ports.append({
+                "id": row["id"],
+                "online": bool(row.get("online")),
+                "pid": pid,
+                "occupied": bool(pid),
+                "active_workflow": status.get("active_workflow") or "",
+                "backend": status.get("backend") or "",
+                "error": row.get("error") or "",
+            })
+        comfy_port = port_process._comfy_port(comfy_base)
+        comfy_pid = listeners.get(comfy_port)
+        llm = _effective_llm_config(base, data)
+        comfy_dir = paths.resolve(comfy_base.get("dir") or "")
+        cli_status = _updream_cli_status(data.get("settings") or {})
+        snapshot = {
+            "generated_at": schema.now_iso(),
+            "comfyui": {
+                "ok": bool(comfy.get("ok")),
+                "url": comfy.get("url") or comfy_base.get("url") or "",
+                "version": comfy.get("version") or "",
+                "queue_running": comfy.get("queue_running"),
+                "queue_pending": comfy.get("queue_pending"),
+                "latency_ms": comfy.get("latency_ms"),
+                "error": comfy.get("error") or "",
+                "starting": bool(comfy.get("starting")),
+                "starting_elapsed_s": comfy.get("starting_elapsed_s") or 0,
+            },
+            "comfyui_process": {"pid": comfy_pid, "port": comfy_port,
+                                "occupied": bool(comfy_pid),
+                                "starting": bool(comfy.get("starting"))},
+            "llm": {
+                "engine": llm.get("engine"),
+                "base_url": llm.get("base_url") or "",
+                "model": llm.get("model") or "",
+                "configured": bool(llm.get("base_url") and llm.get("model")),
+            },
+            "runninghub": secrets.runninghub_key_status(base),
+            "ports": ports,
+            "comfyui_dir": {
+                "path": paths.relative(comfy_dir),
+                "exists": bool(comfy_dir) and os.path.isdir(comfy_dir),
+                "models_dir": bool(comfy_dir) and os.path.isdir(
+                    os.path.join(comfy_dir, "ComfyUI", "models")),
+            },
+            "cli": cli_status,
+            "config_issues": schema.validate_config(data),
+        }
+        return snapshot, data, base, llm
+
+    def diag_chat(self, body):
+        """对话式诊断：附带健康快照与最近日志（脱敏），由用户确认后再执行修复动作。"""
+        body = body or {}
+        messages = []
+        for item in (body.get("messages") or [])[-8:]:
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role") or "").strip()
+            content = str(item.get("content") or "").strip()
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": content[:4000]})
+        while messages and messages[0]["role"] != "user":
+            messages.pop(0)
+        if not messages:
+            raise ApiError(400, "请输入问题后再发送")
+        snapshot, data, base, llm = self._diag_snapshot()
+        if not llm.get("base_url"):
+            raise ApiError(400, "未配置运行环境 LLM：请先在「运行状态」里选择端点并填写地址")
+        if not llm.get("model"):
+            raise ApiError(400, "未配置 LLM 模型名：请在「运行状态」里填写模型")
+        include_logs = body.get("include_logs", True) is not False
+        secret_values = _diag_secret_values(base, data)
+        logs = {"files": [], "text": ""}
+        if include_logs:
+            logs = _diag_recent_logs()
+            logs["text"] = _diag_redact(logs["text"], secret_values)
+        system_parts = [
+            DIAG_SYSTEM_PROMPT,
+            "\n【健康快照】\n" + _diag_redact(
+                json.dumps(snapshot, ensure_ascii=False, indent=2), secret_values),
+        ]
+        if logs["text"]:
+            system_parts.append("\n【最近日志】\n" + logs["text"])
+        else:
+            system_parts.append("\n【最近日志】当前没有读取到日志文件。")
+        client = llm_gateway.LLMClient(llm, timeout=120)
+        try:
+            reply = client.chat(
+                [{"role": "system", "content": "\n".join(system_parts)}] + messages,
+                temperature=0.3, max_tokens=1500, timeout=120)
+        except llm_gateway.LLMError as exc:
+            raise ApiError(502, str(exc))
+        return {
+            "ok": True,
+            "reply": (reply or "").strip(),
+            "logs_included": bool(logs["text"]),
+            "log_files": logs["files"],
+            "generated_at": schema.now_iso(),
+        }

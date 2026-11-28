@@ -1,0 +1,403 @@
+{
+  "version": 1,
+  "description": "配置 RunningHub Key 后自动补齐的内置云端工作流与端口",
+  "cloud_upscale": {
+    "instance_type": "default",
+    "endpoint_type": "workflow",
+    "workflow_ids": {
+      "rtx_sr": "2125809405848543233",
+      "rtx_interp": "2125807912625983490",
+      "rtx_sr_interp": "2125808450830684161",
+      "seedvr2": "2125811076163002369",
+      "relayvsr": "2125807146414731265"
+    }
+  },
+  "workflows": [
+    {
+      "id": "runninghub_speed_h3_v2",
+      "name": "MinimaxH3 标准 25步（（约0.12元/s))",
+      "backend": "runninghub",
+      "type": "video",
+      "variant_group": "cloud_h3",
+      "variant": "standard",
+      "description": "RunningHub 工作流 2125816369013936129：MiniMax H3 标准 25 步（9 图 + 3 音频，空槽自动跳过）。",
+      "workflow_id": "2125816369013936129",
+      "endpoint_type": "workflow",
+      "instance_type": "default",
+      "auto_instance": true,
+      "instance_map": {
+        "480p": "default",
+        "1080p": "ultra"
+      },
+      "mapping": {
+        "prompt_node": "230",
+        "prompt_field": "prompt",
+        "resolution_node": "115",
+        "resolution_ratio_field": "aspect_ratio",
+        "ratio_labels": "comfy",
+        "resolution_mp_field": "megapixels",
+        "default_megapixels": 1.0,
+        "resolution_mp_map": {
+          "480p": 0.4,
+          "480": 0.4,
+          "720p": 0.88,
+          "720": 0.88
+        },
+        "duration_node": "230",
+        "duration_field": "length",
+        "seed_node": "129",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "231",
+          "232",
+          "233",
+          "234",
+          "235",
+          "236",
+          "237",
+          "238",
+          "239"
+        ],
+        "ref_video_nodes": [],
+        "ref_audio_nodes": [
+          "247",
+          "248",
+          "249"
+        ]
+      },
+      "workflow_file": ""
+    },
+    {
+      "id": "runninghub_gptimage2_lowcost",
+      "name": "GPT-Image-2 低价版 (0.1元/每张)",
+      "backend": "runninghub",
+      "type": "image",
+      "description": "RunningHub GPT-Image-2 低价渠道版图生图",
+      "workflow_id": "2105871601991512065",
+      "endpoint_type": "ai-app",
+      "instance_type": "default",
+      "mapping": {
+        "prompt_node": "11",
+        "prompt_field": "prompt",
+        "resolution_node": "11",
+        "resolution_ratio_field": "aspectRatio",
+        "resolution_field": "resolution",
+        "default_resolution": "2k",
+        "ref_image_nodes": [
+          "24",
+          "25",
+          "26",
+          "27",
+          "28",
+          "29",
+          "30",
+          "31",
+          "32",
+          "33"
+        ],
+        "ref_video_nodes": [],
+        "ref_audio_nodes": []
+      },
+      "workflow_file": ""
+    },
+    {
+      "id": "runninghub_pika_h3_flex_ref2va",
+      "name": "MinimaxH3 Pika H3 Flex  6步（约0.05元/s)",
+      "backend": "runninghub",
+      "type": "video",
+      "variant_group": "cloud_h3",
+      "variant": "pika_ref2va",
+      "description": "RunningHub 工作流 2125814040906784770：Pika H3 Flex 参考生视频（ref2va int8 + pika LoRA + int8 视频 VAE，24fps，最多 9 图 + 3 音频，空槽自动跳过）。",
+      "workflow_id": "2125814040906784770",
+      "endpoint_type": "workflow",
+      "instance_type": "default",
+      "min_image_slots": 2,
+      "mapping": {
+        "prompt_node": "138",
+        "prompt_field": "value",
+        "resolution_node": "115",
+        "resolution_ratio_field": "aspect_ratio",
+        "ratio_labels": "comfy",
+        "resolution_mp_field": "megapixels",
+        "default_megapixels": 0.98,
+        "resolution_mp_map": {
+          "480p": 0.4,
+          "480": 0.4,
+          "720p": 0.88,
+          "720": 0.88
+        },
+        "duration_node": "132",
+        "duration_field": "value",
+        "duration_unit": "seconds",
+        "ref_image_nodes": [
+          "149",
+          "150",
+          "153",
+          "154",
+          "155",
+          "156",
+          "157",
+          "158",
+          "159"
+        ],
+        "ref_video_nodes": [],
+        "ref_audio_nodes": [
+          "160",
+          "161",
+          "162"
+        ]
+      },
+      "workflow_file": ""
+    },
+    {
+      "id": "runninghub_h3_ultrafast4v80",
+      "name": "MinimaxH3 UltraFast v80 5步（约0.05元/s)",
+      "backend": "runninghub",
+      "type": "video",
+      "variant_group": "cloud_h3",
+      "variant": "ultrafast4v80",
+      "description": "RunningHub 工作流 2125816920111927297：社区 UltraFastest True4 v80（Spectrum + 4步 LoRA + 0.2MP + RTX 2x 超分），9 图 + 3 音频，空槽自动跳过。",
+      "workflow_id": "2125816920111927297",
+      "endpoint_type": "workflow",
+      "instance_type": "default",
+      "skip_upscale": true,
+      "mapping": {
+        "prompt_node": "5708",
+        "prompt_field": "value",
+        "resolution_node": "5707",
+        "resolution_ratio_field": "aspect_ratio",
+        "ratio_labels": "comfy",
+        "resolution_mp_field": "megapixels",
+        "default_megapixels": 0.98,
+        "duration_node": "5709",
+        "duration_field": "value",
+        "duration_unit": "seconds",
+        "ref_image_nodes": [
+          "5483",
+          "5484",
+          "5630",
+          "5652",
+          "5653",
+          "5654",
+          "5486",
+          "5488",
+          "5489"
+        ],
+        "ref_video_nodes": [],
+        "ref_audio_nodes": [
+          "247",
+          "248",
+          "249"
+        ],
+        "resolution_mp_map": {
+          "480p": 0.4,
+          "480": 0.4,
+          "720p": 0.88,
+          "720": 0.88
+        }
+      },
+      "workflow_file": ""
+    },
+    {
+      "id": "runninghub_pika_taomate",
+      "name": "MinimaxH3 Pika一采6步+TaoMate3二采3步（约0.05元/s)",
+      "backend": "runninghub",
+      "type": "video",
+      "variant_group": "cloud_h3",
+      "variant": "pika_taomate",
+      "description": "Pika 双遍云端版：一采 6 步 + TaoMate3 二采 3 步，按 updream 分辨率自动选 480P / 720P；使用 RunningHub 工作流 2125814586610900993（9 图 + 3 音频，空槽自动跳过）。",
+      "workflow_id": "2125814586610900993",
+      "endpoint_type": "workflow",
+      "instance_type": "default",
+      "min_image_slots": 2,
+      "mapping": {
+        "prompt_node": "138",
+        "prompt_field": "value",
+        "resolution_node": "880",
+        "resolution_ratio_field": "aspect_ratio",
+        "ratio_labels": "comfy",
+        "resolution_mp_field": "megapixels",
+        "duration_node": "132",
+        "duration_field": "value",
+        "duration_unit": "seconds",
+        "seed_node": "129",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "149",
+          "150",
+          "153",
+          "154",
+          "155",
+          "156",
+          "157",
+          "158",
+          "159"
+        ],
+        "ref_video_nodes": [],
+        "ref_audio_nodes": [
+          "160",
+          "161",
+          "162"
+        ],
+        "postprocess": {
+          "post_source_node": "307",
+          "final_resize_node": "901"
+        },
+        "secondary_resolution_node": "881",
+        "secondary_megapixels_ratio": 0.385
+      },
+      "resolution_tiers": {
+        "480p": {
+          "fixed_megapixels": 0.4,
+          "fixed_short_side": 480
+        },
+        "default": {
+          "fixed_megapixels": 0.88,
+          "fixed_short_side": 720
+        }
+      },
+      "default_megapixels": 0.88,
+      "workflow_file": ""
+    }
+  ],
+  "ports": [
+    {
+      "id": "8000",
+      "label": "[云端] MinimaxH3 标准 25步",
+      "enabled": true,
+      "type": "video",
+      "protocol": "seedance_async",
+      "backends": {
+        "local": false,
+        "cloud": true,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "",
+        "cloud": "runninghub_speed_h3_v2",
+        "cli": ""
+      },
+      "cli_model": {
+        "type": "video",
+        "model": ""
+      },
+      "enhancer": {
+        "enabled": true,
+        "template": "video_seedance_1126"
+      },
+      "upscale": {
+        "template": "rtx"
+      },
+      "interp": {
+        "template": "rtx_2x"
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8000",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      }
+    },
+    {
+      "id": "8002",
+      "label": "[云端] GPT-Image-2 低价版 (0.1元/每张)",
+      "enabled": true,
+      "type": "image",
+      "protocol": "openai_images",
+      "backends": {
+        "local": false,
+        "cloud": true,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "",
+        "cloud": "runninghub_gptimage2_lowcost",
+        "cli": ""
+      },
+      "cli_model": {
+        "type": "image",
+        "model": ""
+      },
+      "enhancer": {
+        "enabled": false,
+        "template": "image_default"
+      },
+      "upscale": {
+        "template": "off"
+      },
+      "interp": {
+        "template": "off"
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8002",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      }
+    },
+    {
+      "id": "8022",
+      "label": "[云端] MinimaxH3 Pika H3 Flex  6步",
+      "enabled": true,
+      "type": "video",
+      "protocol": "seedance_async",
+      "backends": {
+        "local": false,
+        "cloud": true,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "",
+        "cloud": "runninghub_pika_h3_flex_ref2va",
+        "cli": ""
+      },
+      "enhancer": {
+        "enabled": true,
+        "template": "video_seedance_1126"
+      },
+      "upscale": {
+        "template": "rtx"
+      },
+      "interp": {
+        "template": "rtx_2x"
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "cli_model": {
+        "type": "video",
+        "model": ""
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8022",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      }
+    }
+  ]
+}

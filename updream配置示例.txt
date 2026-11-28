@@ -1,0 +1,39 @@
+updream 端口配置示例（地址只填到端口，不带 /v1 等路径；建完在生成页选中对应渠道）
+
+配置名称：云端视频
+协议类型：Seedance(火山方舟)
+生成类型：video
+api-key：填入 RunningHub 的 key
+API 地址：http://127.0.0.1:8000
+模型：Seedance 2.5
+Endpoint ID：sed2
+
+配置名称：云端图片
+协议类型：OpenAI Images API
+生成类型：image
+api-key：填入 RunningHub 的 key
+API 地址：http://127.0.0.1:8002
+模型：GPT Image 2
+Endpoint ID：留空
+
+配置名称：本地视频
+协议类型：Seedance(火山方舟)
+生成类型：video
+api-key：任意非空
+API 地址：http://127.0.0.1:8006
+模型：Seedance 2.5
+Endpoint ID：sed2
+
+配置名称：本地图片
+协议类型：OpenAI Images API
+生成类型：image
+api-key：任意非空
+API 地址：http://127.0.0.1:8004
+模型：GPT Image 2
+Endpoint ID：留空
+
+其余端口按同样规则另建渠道，只改「API 地址」里的端口号：
+  云端视频：8022
+  本地视频：8008
+  本地图片：8012 / 8014 / 8016 / 8020
+实际端口与绑定工作流以 8010 控制台的「端口管理」为准。

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "updream-comfyui": {
+      "command": "<项目根>\\ComfyUI_windows_portable\\python_embeded\\python.exe",
+      "args": ["<项目根>\\mcp_server.py"],
+      "env": {
+        "RUNNINGHUB_API_KEY": "<向用户索取，勿写入任何文件>"
+      }
+    }
+  }
+}

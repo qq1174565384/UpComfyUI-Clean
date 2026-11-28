@@ -1,0 +1,53 @@
+# ===== ComfyUI 运行时（体积巨大，不入库）=====
+ComfyUI_windows_portable/
+
+# ===== 内置 Python 运行时（构建产物，不入库）=====
+runtime/
+
+# ===== 运行数据 / 日志 =====
+logs/
+data/*
+!data/templates/
+data/templates/*
+!data/templates/builtin_cloud.json
+workflow_scan_state.json
+prompt_cache.json
+smoke_report.json
+workflows.json
+workflows.v1.bak.json
+workflows.json.bak_*
+workflows.json.lock
+*.log
+
+# ===== 工作流运行时文件（仅保留内置默认工作流）=====
+workflows/*
+!workflows/workflow_prompt_qwen3vl_api.json
+
+# ===== 密钥与个人配置 =====
+.rh_api_key
+mcp_config.json
+.env
+.env.*
+*.key
+*.pem
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# ===== 编辑器 / 系统 =====
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== 临时产物 =====
+*.tmp
+*.bak
+
+# ===== 纯净版仓库不携带个人规则历史（运行时自动重建）=====
+rules_history/

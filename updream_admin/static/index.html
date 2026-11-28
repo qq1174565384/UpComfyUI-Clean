@@ -1,0 +1,75 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UpComfyUI · 创作控制台</title>
+  <meta name="theme-color" content="#0b0a17">
+  <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon-portal.png?v=20261128z1805">
+  <link rel="icon" type="image/x-icon" href="/static/favicon-portal.ico?v=20261128z1805">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon-portal.png?v=20261128z1805">
+  <link rel="stylesheet" href="/static/style.css?v=20261128z144">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img class="brand-mark" src="/static/updream-icon-portal.png?v=20261128z1805" alt="UpComfyUI">
+        <div>
+          <div class="brand-title">UpComfyUI</div>
+          <div class="brand-sub">创作控制台</div>
+        </div>
+      </div>
+      <nav id="nav" class="nav">
+        <button class="nav-group" id="nav-group-env" type="button">
+          <span class="nav-idx">01</span>环境配置<span class="chev">▾</span>
+        </button>
+        <div class="nav-sub" id="nav-sub-env">
+          <button class="nav-item sub" data-route="bases">运行状态</button>
+          <button class="nav-item sub" data-route="workflows">ComfyUI 工作流库</button>
+          <button class="nav-item sub" data-route="rh-workflows">RunningHub 工作流库</button>
+          <button class="nav-item sub" data-route="cli">CLI 库</button>
+          <button class="nav-item sub" data-route="ports">端口管理</button>
+          <button class="nav-item sub" data-route="backup">备份迁移</button>
+          <button class="nav-item sub" data-route="help">帮助</button>
+          <button class="nav-item sub" data-route="diagnostics">诊断</button>
+          <button class="nav-item sub" data-route="consoles">控制台</button>
+        </div>
+        <button class="nav-item" data-route="longvideo"><span class="nav-idx">02</span>长视频</button>
+      </nav>
+      <div class="side-foot">
+        <a class="side-link" href="https://space.bilibili.com/147981408" target="_blank" rel="noopener noreferrer" title="Bilibili 个人主页">
+          <img class="side-link-avatar" src="/static/brand.jpg?v=20261127z2" alt="我的头像">
+          <span class="side-link-text">
+            <span class="side-link-title">我的主页</span>
+            <span class="side-link-sub">Bilibili</span>
+          </span>
+          <span class="side-link-arrow">↗</span>
+        </a>
+        <button class="theme-toggle" id="theme-toggle" type="button">
+          <span id="theme-label">暗色主题</span>
+        </button>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">总览</h1>
+          <p id="page-sub">端口状态、运行状态与配置健康度</p>
+        </div>
+        <div class="top-actions">
+          <span class="status-dot" id="health-dot"></span>
+          <span class="health-text" id="health-text">连接中</span>
+          <button class="btn ghost" id="btn-refresh">刷新</button>
+        </div>
+      </header>
+      <section id="view" class="view">
+        <div class="loading">加载中…</div>
+      </section>
+    </main>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root"></div>
+  <script src="/static/app.js?v=20261128z144"></script>
+</body>
+</html>

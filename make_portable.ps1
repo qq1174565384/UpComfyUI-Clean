@@ -1,0 +1,113 @@
+﻿# 生成可迁移的便携包：复制本项目（含自带 Python 运行时），排除 ComfyUI。
+# 用法：
+#   powershell -ExecutionPolicy Bypass -File .\make_portable.ps1
+#   powershell -ExecutionPolicy Bypass -File .\make_portable.ps1 -Dest D:\UpComfyUI_portable
+#   powershell -ExecutionPolicy Bypass -File .\make_portable.ps1 -Clean -Dest D:\UpComfyUI_v0.1.2
+#
+# -Clean 会生成不含个人配置的干净包：workflows.json 重置为空白配置，
+# 并清掉日志、备份、缓存、临时文件、输出与个人密钥/扫描状态。
+
+param(
+    [string]$Dest = "",
+    [switch]$Clean
+)
+
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $Dest) {
+    $Dest = Join-Path (Split-Path -Parent $Root) "UpComfyUI_portable"
+}
+
+Write-Host "==============================" -ForegroundColor Cyan
+Write-Host " UpComfyUI 便携包（自带 Python，不含 ComfyUI）" -ForegroundColor Cyan
+Write-Host " 源: $Root" -ForegroundColor Cyan
+Write-Host " 目标: $Dest" -ForegroundColor Cyan
+if ($Clean) { Write-Host " 模式: 干净包（不带个人配置）" -ForegroundColor Cyan }
+Write-Host "==============================" -ForegroundColor Cyan
+
+# 目标目录正在运行时不覆盖，避免替换运行中的程序或清掉正在使用的配置
+$running = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Dest, [System.StringComparison]::OrdinalIgnoreCase)
+}
+if ($running) {
+    $ids = ($running | ForEach-Object { $_.ProcessId }) -join ", "
+    throw "目标目录正在运行（PID: $ids），请先停止该实例再打包：$Dest"
+}
+
+if (-not (Test-Path (Join-Path $Root "UpComfyUI.exe"))) {
+    throw "未找到 UpComfyUI.exe，请先运行 build_launcher.bat"
+}
+if (-not (Test-Path (Join-Path $Root "runtime\python\python.exe"))) {
+    throw "未找到 runtime\python\python.exe，请先构建自带 Python 运行时"
+}
+
+$excludeDirs = @(
+    ".git",
+    "ComfyUI_windows_portable",
+    "__pycache__",
+    "data\logs",
+    "data\config_backups",
+    "data\template_backups",
+    "data\temp",
+    "data\cache",
+    "data\outputs",
+    "data\workflow_need_api",
+    "data\workflow_inbox"
+)
+$excludeFiles = @("*.log", "*.pyc", "workflows.json.lock", ".rh_api_key", "prompt_cache.json",
+    "workflows.v1.bak.json", "workflows.json.bak_*", "workflow_scan_state.json",
+    "smoke_report.json", "mcp_config.json", "comfyui_start.json")
+
+New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+$rcArgs = @($Root, $Dest, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/R:2", "/W:2")
+foreach ($dir in $excludeDirs) { $rcArgs += @("/XD", (Join-Path $Root $dir)) }
+foreach ($file in $excludeFiles) { $rcArgs += @("/XF", $file) }
+
+& robocopy @rcArgs
+$code = $LASTEXITCODE
+if ($code -ge 8) { throw "复制失败（robocopy 返回 $code）" }
+
+$dataDir = Join-Path $Dest "data"
+foreach ($sub in @("logs", "config_backups", "template_backups", "temp", "cache", "outputs",
+        "templates", "workflow_need_api", "workflow_inbox")) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $dataDir $sub) | Out-Null
+}
+
+if ($Clean) {
+    # 个人运行时数据不属于发行包
+    foreach ($name in @("cli_models.json", "cli_platforms.json", "workflow_scan_state.json",
+            "comfyui_start.json")) {
+        $path = Join-Path $dataDir $name
+        if (Test-Path $path) { Remove-Item $path -Force }
+    }
+    # 提示词规则历史与个人模板属于运行数据，首次启动会自动重建
+    $rulesHistory = Join-Path $Dest "rules_history"
+    if (Test-Path $rulesHistory) { Remove-Item $rulesHistory -Recurse -Force }
+    $userTemplates = Join-Path $dataDir "templates\prompt"
+    if (Test-Path $userTemplates) { Remove-Item $userTemplates -Recurse -Force }
+    # 工作流仅保留内置提示词优化工作流，其余为扫描/同步生成
+    $wfDir = Join-Path $Dest "workflows"
+    if (Test-Path $wfDir) {
+        Get-ChildItem -LiteralPath $wfDir -File -Force |
+            Where-Object { $_.Name -ne "workflow_prompt_qwen3vl_api.json" } |
+            Remove-Item -Force
+    }
+    $py = Join-Path $Dest "runtime\python\python.exe"
+    $script = "import json, sys; sys.path.insert(0, r'$Dest'); " +
+        "from updream_core import schema; " +
+        "d = schema.build_empty_config({'portable_isolated': True}); " +
+        "d['settings'] = {'portable_isolated': True, 'setup_done': False, " +
+        "'auto_scan_on_start': False, 'prompt_enhancer_cloud': " +
+        "{'api_key_env': '', 'keys_file': '', 'keys_name': ''}}; " +
+        "json.dump(d, open(r'$Dest\workflows.json', 'w', encoding='utf-8'), " +
+        "ensure_ascii=False, indent=2)"
+    & $py -c $script
+    if ($LASTEXITCODE -ne 0) { throw "生成空白 workflows.json 失败" }
+}
+
+Write-Host ""
+Write-Host "[OK] 便携包已生成：$Dest" -ForegroundColor Green
+Write-Host "下一步：" -ForegroundColor White
+Write-Host "  1. 把整个目录复制到目标设备（路径可含中文/空格）；"
+Write-Host "  2. 双击 UpComfyUI.exe，无需安装 Python；"
+Write-Host "  3. 首次打开在「运行状态」配置 ComfyUI、RunningHub Key 与 LLM；保存 Key 后会自动补齐云端工作流，本地工作流在「工作流」页扫描导入。"
