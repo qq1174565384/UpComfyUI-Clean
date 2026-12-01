@@ -3635,3 +3635,21 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
 .ports-page .port-table td.port-drag-cell { padding-right: 0; }
 /* 端口列表头与端口号对齐（避开拖动钮） */
 .ports-page .port-table thead th:first-child { padding-left: 31px; }
+
+/* 端口表：窄屏保持稳定列宽并横向滚动，避免列被压缩后内容重叠 */
+@media (max-width: 1679px) {
+  .ports-page .port-table { min-width: 1160px; }
+  .ports-page .port-table .col-port { width: 96px; }
+  .ports-page .port-table .col-model { width: 104px; }
+  .ports-page .port-table .col-prompt { width: 176px; }
+  .ports-page .port-table .col-backend { width: 118px; }
+  .ports-page .port-table .col-workflow { width: auto; }
+  .ports-page .port-table .col-up,
+  .ports-page .port-table .col-interp { width: 92px; }
+  .ports-page .port-table .col-name { width: 128px; }
+  .ports-page .port-table .col-enable { width: 34px; }
+  .ports-page .port-table .col-actions { width: 116px; }
+}
+.ports-page .port-table select,
+.ports-page .port-table input[type="text"] { max-width: 100%; min-width: 0; }
+.ports-page .port-table .port-wf { width: 100%; }
