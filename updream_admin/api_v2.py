@@ -6,17 +6,19 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlencode
 
-from updream_core import (cli_models, cloud_seed, comfy_client, config_store, llm_gateway,
-                          longvideo_queue, model_migrate, paths, port_process,
-                          rtx_repair, schema, secrets, setup_wizard, upscale_schema,
-                          updream_client, workflow_import, workflow_repo, workflow_sync)
+from updream_core import (adapters, cli_models, cloud_seed, comfy_client, config_store,
+                          llm_gateway, longvideo_queue, model_migrate, paths, pipeline,
+                          pipeline_store, port_process, rtx_repair, schema, secrets,
+                          setup_wizard, upscale_schema, updream_client, workflow_import,
+                          workflow_repo, workflow_sync)
 
 
 class ApiError(Exception):
@@ -24,6 +26,9 @@ class ApiError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+_UPDREAM_MODEL_LOCK = threading.Lock()
 
 
 # 提示词优化 LLM 的引擎与云端模型（与执行底座 LLM 完全独立）
@@ -154,21 +159,43 @@ def _effective_llm_config(base, data=None):
     return llm
 
 
+def _probe_llm_chat(cfg, timeout=8.0):
+    """真实对话探测：/models 不校验 Key，必须发一次最小对话才能确认可用。"""
+    try:
+        client = llm_gateway.LLMClient(
+            cfg, timeout=max(5.0, min(float(timeout or 8), 30.0)))
+        client.chat([{"role": "user", "content": "只回复两个字母：OK"}], max_tokens=64)
+        return True, ""
+    except Exception as exc:  # noqa: BLE001 - 诊断接口需要回传所有错误
+        return False, str(exc)[:400]
+
+
 def _quick_llm(base, data=None):
     cfg = _effective_llm_config(base, data)
+    context = {"base_url": str(cfg.get("base_url") or ""),
+               "model": str(cfg.get("model") or "")}
     if not cfg.get("base_url"):
-        return {"configured": False, "ok": False, "error": "未配置 LLM 地址", "models": []}
+        return {"configured": False, "ok": False, "error": "未配置 LLM 地址",
+                "models": [], **context}
     client = llm_gateway.LLMClient(cfg, timeout=2.5)
     started = time.time()
     try:
         models = client.list_models(timeout=2.5)
-        return {
-            "configured": True, "ok": True, "error": "",
-            "models": models[:50],
-            "latency_ms": int((time.time() - started) * 1000),
-        }
     except llm_gateway.LLMError as exc:
-        return {"configured": True, "ok": False, "error": str(exc), "models": []}
+        return {"configured": True, "ok": False, "error": str(exc),
+                "models": [], **context}
+    passed, chat_error = _probe_llm_chat(cfg, 8)
+    latency = int((time.time() - started) * 1000)
+    if not passed:
+        return {"configured": True, "ok": False,
+                "error": "对话测试失败：%s" % chat_error,
+                "models": models[:50], "latency_ms": latency, **context}
+    return {
+        "configured": True, "ok": True, "error": "",
+        "models": models[:50],
+        "latency_ms": latency,
+        **context,
+    }
 
 
 def _public_base(base):
@@ -896,11 +923,39 @@ class Console:
                 "cli": _updream_cli_status(settings),
                 "status": updream_client.status(settings)}
 
+    def _ports_with_updream_model(self, data):
+        """给端口副本注入其绑定的 UPdream 模型，用于同步 Updream 的 API 配置。
+
+        provider / model / endpoint_id 都跟模型条目走：模型 key 即 Updream 的
+        model 名（也是 endpoint_id）。端口自己配了 updream_client 的字段优先。
+        """
+        template_file = self._load_interface_json(
+            "mapping_templates.json", {"version": 0, "models": {}, "selected_models": {}})
+        models = template_file.get("models") or {}
+        selected = template_file.get("selected_models") or {}
+        out = []
+        for port in data.get("ports") or []:
+            item = dict(port)
+            picked = adapters.select_updream_model(port, models, selected)
+            key = str(picked.get("key") or "")
+            model = picked.get("model") or {}
+            if key:
+                client = dict(item.get("updream_client") or {})
+                if model.get("provider"):
+                    client["provider"] = str(model["provider"])
+                client["model_name"] = client.get("model_name") or key
+                client["endpoint_id"] = client.get("endpoint_id") or \
+                    str(model.get("endpoint_id") or key)
+                item["updream_client"] = client
+            out.append(item)
+        return out
+
     def import_updream(self):
         """只新增端口对应的 Updream API 配置，已存在的跳过，完成后重启客户端。"""
         data = self.store.read()
         settings = data.get("settings") or {}
-        result = updream_client.import_ports(data.get("ports") or [], settings=settings)
+        result = updream_client.import_ports(
+            self._ports_with_updream_model(data), settings=settings)
         if result.get("ok"):
             result["client"] = updream_client.restart_client(settings)
         return result
@@ -909,7 +964,8 @@ class Console:
         """清空 Updream 全部 API 配置，再按当前端口重建，完成后重启客户端。"""
         data = self.store.read()
         settings = data.get("settings") or {}
-        result = updream_client.reset_ports(data.get("ports") or [], settings=settings)
+        result = updream_client.reset_ports(
+            self._ports_with_updream_model(data), settings=settings)
         if result.get("ok"):
             result["client"] = updream_client.restart_client(settings)
         return result
@@ -1009,6 +1065,847 @@ class Console:
 
         result = self.store.mutate(mutator)
         return {"ok": True, **result}
+
+    # ---------------- 端口映射设置（接口标准中间层） ----------------
+
+    @staticmethod
+    def _load_interface_json(filename, default):
+        try:
+            with open(os.path.join(paths.DATA_DIR, filename), "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return default
+
+    @staticmethod
+    def _node_sort_key(node_id):
+        text = str(node_id or "")
+        return (0, int(text)) if text.isdigit() else (1, text)
+
+    @staticmethod
+    def _mapping_pairs(mapping):
+        """把 legacy mapping 反解为标准槽位展示信息。"""
+        detected = {}
+        pairs = {
+            "prompt": ("prompt_node", "prompt_field"),
+            "negative_prompt": ("negative_prompt_node", "negative_prompt_field"),
+            "duration": ("duration_node", "duration_field"),
+            "seed": ("seed_node", "seed_field"),
+            "save": ("save_node", None),
+        }
+        for slot, (node_key, field_key) in pairs.items():
+            node_id = str(mapping.get(node_key) or "").strip()
+            if not node_id:
+                continue
+            item = {"node": node_id}
+            field = str(mapping.get(field_key) or "").strip() if field_key else ""
+            if field:
+                item["field"] = field
+            detected[slot] = item
+        resolution_node = str(mapping.get("resolution_node") or "").strip()
+        if resolution_node:
+            item = {"node": resolution_node}
+            if mapping.get("resolution_field"):
+                item["field"] = str(mapping["resolution_field"])
+            if mapping.get("resolution_ratio_field"):
+                item["ratio_field"] = str(mapping["resolution_ratio_field"])
+            detected["resolution"] = item
+        dimension_node = str(mapping.get("dimension_node") or "").strip()
+        if dimension_node:
+            detected["size"] = {
+                "node": dimension_node,
+                "width_field": str(mapping.get("width_field") or "width"),
+                "height_field": str(mapping.get("height_field") or "height"),
+            }
+        megapixels_node = str(mapping.get("megapixels_node") or "").strip()
+        if megapixels_node:
+            detected["megapixels"] = {
+                "node": megapixels_node,
+                "field": str(mapping.get("megapixels_field") or ""),
+            }
+        for slot, key in (("reference_images", "ref_image_nodes"),
+                          ("reference_videos", "ref_video_nodes"),
+                          ("reference_audios", "ref_audio_nodes")):
+            nodes = [str(item) for item in (mapping.get(key) or []) if str(item)]
+            if nodes:
+                detected[slot] = {"nodes": nodes}
+        return detected
+
+    @classmethod
+    def _workflow_nodes_payload(cls, nodes):
+        payload = []
+        for node_id in sorted(nodes, key=cls._node_sort_key):
+            node = nodes[node_id]
+            fields = []
+            for name, value in node.get("inputs", {}).items():
+                if isinstance(value, (str, int, float, bool)):
+                    fields.append({"name": name, "kind": "literal",
+                                   "value": str(value)[:160]})
+                elif isinstance(value, list) and len(value) == 2:
+                    fields.append({"name": name, "kind": "link",
+                                   "value": "→ %s" % value[0],
+                                   "linked_to": str(value[0])})
+            payload.append({
+                "id": node_id,
+                "class_type": node.get("class_type") or "",
+                "title": node.get("title") or "",
+                "fields": fields,
+            })
+        return payload
+
+    @staticmethod
+    def _port_workflow_candidates(port, data):
+        """端口可用的工作流/CLI 候选，按本地 > 云端 > CLI 排序。"""
+        return adapters.build_candidates(data, port)
+
+    def _rh_app_nodes(self, data, wf):
+        """读取 RunningHub AI 应用暴露的输入节点；失败返回 (节点, 告警)。"""
+        base = data.get("base") or {}
+        settings = data.get("settings") or {}
+        rh_base = str(settings.get("runninghub_url") or base.get("runninghub_url")
+                      or "https://www.runninghub.cn").strip()
+        app_id = str(wf.get("workflow_id") or "").strip()
+        api_key, _source = secrets.resolve_runninghub_key(base)
+        if not app_id:
+            return [], "工作流缺少 RunningHub workflow_id，无法读取节点"
+        if not api_key:
+            return [], "未配置 RunningHub API Key，无法读取节点，请手动填写 nodeId/field"
+        url = (rh_base.rstrip("/") + "/api/webapp/apiCallDemo?"
+               + urlencode({"apiKey": api_key, "webappId": app_id}))
+        try:
+            payload = _http_json(url, 15)
+        except Exception as exc:
+            return [], "读取 RunningHub 应用节点失败：%s" % exc
+        items = ((payload or {}).get("data") or {}).get("nodeInfoList") or []
+        grouped = {}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            node_id = str(item.get("nodeId") or "").strip()
+            if not node_id:
+                continue
+            node = grouped.setdefault(node_id, {
+                "id": node_id,
+                "class_type": str(item.get("nodeType") or "RunningHub"),
+                "title": str(item.get("nodeName") or ""),
+                "fields": [],
+            })
+            field_name = str(item.get("fieldName") or "").strip()
+            if not field_name:
+                continue
+            node["fields"].append({
+                "name": field_name,
+                "kind": "literal",
+                "value": str(item.get("fieldValue") or "")[:200],
+                "description": str(item.get("description") or "")[:200],
+            })
+        nodes = [grouped[key] for key in sorted(grouped, key=self._node_sort_key)]
+        if not nodes:
+            return [], "RunningHub 未返回可编辑节点，请手动填写 nodeId/field"
+        return nodes, ""
+
+    @classmethod
+    def _mapping_node_fields(cls, mapping):
+        """当前映射里每个节点对应的可写字段，用于补全云端未暴露的节点。"""
+        fields = {}
+
+        def add(node_key, field_key, default_field=""):
+            node = str(mapping.get(node_key) or "").strip()
+            if not node:
+                return
+            field = str(mapping.get(field_key) or default_field).strip() if field_key else default_field
+            if field:
+                fields.setdefault(node, []).append(field)
+
+        add("prompt_node", "prompt_field")
+        add("negative_prompt_node", "negative_prompt_field")
+        add("resolution_node", "resolution_field")
+        add("resolution_node", "resolution_ratio_field")
+        add("dimension_node", "width_field", "width")
+        add("dimension_node", "height_field", "height")
+        add("megapixels_node", "megapixels_field", "megapixels")
+        add("duration_node", "duration_field", "length")
+        add("seed_node", "seed_field", "seed")
+        add("first_frame_node", None, "image")
+        add("last_frame_node", None, "image")
+        add("mask_node", None, "mask")
+        for key, default in (("ref_image_nodes", "image"),
+                             ("ref_video_nodes", "video"),
+                             ("ref_audio_nodes", "audio")):
+            for node in mapping.get(key) or []:
+                node_id = str(node or "").strip()
+                if node_id:
+                    fields.setdefault(node_id, []).append(default)
+        return fields
+
+    @classmethod
+    def _augment_capability_nodes(cls, capabilities, mapping):
+        nodes = capabilities.get("nodes") or []
+        by_id = {str(node.get("id")): node for node in nodes}
+        for node_id, names in cls._mapping_node_fields(mapping).items():
+            node = by_id.get(node_id)
+            if node is None:
+                node = {"id": node_id, "class_type": "当前映射", "title": "", "fields": []}
+                nodes.append(node)
+                by_id[node_id] = node
+            existing = {str(field.get("name")) for field in node.get("fields") or []}
+            for name in names:
+                if name and name not in existing:
+                    node["fields"].append({"name": name, "kind": "literal",
+                                           "value": "（当前映射）"})
+                    existing.add(name)
+        capabilities["nodes"] = sorted(
+            nodes, key=lambda node: cls._node_sort_key(node.get("id")))
+
+    @staticmethod
+    def _cli_mapping_payload(profile, port):
+        """CLI 模型：标准槽位 -> --param 参数名的默认值与端口覆盖。"""
+        model_mapping, port_mapping, effective = adapters.cli_mappings(profile, port)
+        defaults = profile.get("defaults") or {}
+        params = [
+            {"slot": "prompt", "param": "prompt", "flag": "--prompt",
+             "label": "提示词", "kind": "text", "fixed": True},
+            {"slot": "reference_images",
+             "param": effective.get("reference_images") or "ref_images",
+             "flag": "--param", "label": "参考图", "kind": "media_list"},
+            {"slot": "reference_videos",
+             "param": effective.get("reference_videos") or "ref_videos",
+             "flag": "--param", "label": "参考视频", "kind": "media_list"},
+            {"slot": "reference_audios",
+             "param": effective.get("reference_audios") or "ref_audios",
+             "flag": "--param", "label": "参考音频", "kind": "media_list"},
+            {"slot": "seed", "param": effective.get("seed") or "seed",
+             "flag": "--param", "label": "种子", "kind": "number"},
+            {"slot": "ratio", "param": effective.get("ratio") or "aspect_ratio",
+             "flag": "--param", "label": "画面比例", "kind": "enum",
+             "default": defaults.get("aspect_ratio")},
+            {"slot": "resolution", "param": effective.get("resolution") or "resolution",
+             "flag": "--param", "label": "分辨率", "kind": "enum",
+             "values": profile.get("resolutions") or [],
+             "default": defaults.get("resolution")},
+            {"slot": "duration", "param": effective.get("duration") or "duration",
+             "flag": "--param", "label": "时长（秒）", "kind": "number",
+             "values": profile.get("durations") or [],
+             "default": defaults.get("duration")},
+            {"slot": "generate_type",
+             "param": effective.get("generate_type") or "generate_type",
+             "flag": "--param", "label": "生成类型", "kind": "enum",
+             "values": profile.get("generate_types") or []},
+        ]
+        for name, value in (profile.get("params") or {}).items():
+            params.append({"slot": "", "param": str(name), "flag": "--param",
+                           "label": str(name), "kind": "extra", "default": value})
+        # 端口已绑定但不在固定/扩展列表里的参数，补一张卡，保证连接可见、可清除
+        seen = {item["param"] for item in params}
+        for slot, param in effective.items():
+            if slot == "prompt" or param in seen:
+                continue
+            params.append({"slot": slot, "param": param, "flag": "--param",
+                           "label": "端口绑定", "kind": "extra", "default": ""})
+            seen.add(param)
+        return model_mapping, port_mapping, effective, params
+
+    @staticmethod
+    def _write_interface_json(filename, payload):
+        absolute = os.path.join(paths.DATA_DIR, filename)
+        tmp = absolute + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp, absolute)
+
+    @classmethod
+    def _standard_slots_for(cls, standards, media_type):
+        media = (standards.get("media") or {}).get(media_type) or {}
+        return [slot for slot in media.get("slots") or []
+                if str(slot.get("key") or "").strip()
+                and str(slot.get("key")) != "model"]
+
+    @classmethod
+    def _updream_models_payload(cls):
+        """UPdream 模型、参数与模型级标准映射（传入管理页使用）。"""
+        standards = cls._load_interface_json(
+            "interface_standards.json", {"version": 0, "media": {}})
+        template_file = cls._load_interface_json(
+            "mapping_templates.json", {"version": 0, "templates": [], "models": {}})
+        standards_out = {media: {"slots": cls._standard_slots_for(standards, media)}
+                         for media in ("video", "image")}
+        selected_store = template_file.get("selected_models") or {}
+        stored_maps = template_file.get("model_mappings") or {}
+        models = []
+        for key, item in (template_file.get("models") or {}).items():
+            if not isinstance(item, dict):
+                continue
+            media = "image" if item.get("type") == "image" else "video"
+            slots = standards_out[media]["slots"]
+            slot_by_key = {str(slot.get("key")): slot for slot in slots}
+            params = []
+            for entry in item.get("params") or []:
+                # 兼容两种写法：字符串（与标准槽位同名时自动取中文名）
+                # 或对象 {param,label,type,required,hint,values}（厂商字段名自带元数据）
+                if isinstance(entry, dict):
+                    name = str(entry.get("param") or "").strip()
+                    slot = slot_by_key.get(name) or {}
+                    if not name:
+                        continue
+                    params.append({
+                        "param": name,
+                        "label": entry.get("label") or slot.get("label") or name,
+                        "type": entry.get("type") or slot.get("type") or "text",
+                        "required": bool(entry["required"]) if "required" in entry
+                        else bool(slot.get("required")),
+                        "hint": entry.get("hint") or slot.get("hint") or "",
+                        "values": list(entry.get("values") or slot.get("values") or []),
+                        "standard": entry.get("standard") or (name if name in slot_by_key else ""),
+                    })
+                    continue
+                name = str(entry).strip()
+                if not name:
+                    continue
+                slot = slot_by_key.get(name) or {}
+                params.append({
+                    "param": name,
+                    "label": slot.get("label") or name,
+                    "type": slot.get("type") or "text",
+                    "required": bool(slot.get("required")),
+                    "hint": slot.get("hint") or "",
+                    "values": list(slot.get("values") or []),
+                    "standard": name if name in slot_by_key else "",
+                })
+            param_names = [param["param"] for param in params]
+            raw_map = stored_maps.get(key) if isinstance(stored_maps.get(key), dict) else {}
+            if not raw_map:
+                raw_map = {name: name for name in param_names if name in slot_by_key}
+            mapping = {
+                str(slot): str(param) for slot, param in raw_map.items()
+                if str(slot) in slot_by_key and str(param) in param_names
+            }
+            models.append({
+                "key": str(key),
+                "label": item.get("label") or str(key),
+                "type": media,
+                "provider": str(item.get("provider") or ""),
+                "params": params,
+                "mapping": mapping,
+            })
+        selected = {}
+        for media in ("video", "image"):
+            valid = [m["key"] for m in models if m["type"] == media]
+            pick = str(selected_store.get(media) or "")
+            if pick not in valid:
+                pick = valid[0] if valid else ""
+            selected[media] = pick
+        return {"models": models, "selected": selected, "standards": standards_out}
+
+    def updream_models(self):
+        return self._updream_models_payload()
+
+    def save_updream_model_mapping(self, body):
+        body = body or {}
+        model_key = str(body.get("model") or "").strip()
+        payload = self._updream_models_payload()
+        model = next((item for item in payload["models"] if item["key"] == model_key), None)
+        if not model:
+            raise ApiError(404, "UPdream 模型不存在：%s" % model_key)
+        raw_mapping = body.get("mapping")
+        if not isinstance(raw_mapping, dict):
+            raise ApiError(400, "mapping 必须是 JSON 对象")
+        valid_slots = {str(slot.get("key")) for slot in payload["standards"][model["type"]]["slots"]}
+        valid_params = {param["param"] for param in model["params"]}
+        clean = {}
+        for slot, param in raw_mapping.items():
+            slot = str(slot).strip()
+            param = str(param).strip()
+            if slot and param and slot in valid_slots and param in valid_params:
+                clean[slot] = param
+        with _UPDREAM_MODEL_LOCK:
+            template_file = self._load_interface_json(
+                "mapping_templates.json", {"version": 0, "templates": [], "models": {}})
+            template_file.setdefault("model_mappings", {})[model_key] = clean
+            template_file.setdefault("selected_models", {})[model["type"]] = model_key
+            template_file["updated_at"] = schema.now_iso()
+            self._write_interface_json("mapping_templates.json", template_file)
+        return {"ok": True, "model": model_key, "type": model["type"], "mapping": clean}
+
+    def mapping_catalog(self, query):
+        """端口映射设置页所需的全量上下文。"""
+        port_id = str((query.get("port") or [""])[0] or "").strip()
+        if not port_id:
+            raise ApiError(400, "缺少 port 参数")
+        data = self.store.read()
+        port = next((p for p in data.get("ports") or []
+                     if str(p.get("id")) == port_id), None)
+        if not port:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        standards = self._load_interface_json(
+            "interface_standards.json", {"version": 0, "media": {}})
+        template_file = self._load_interface_json(
+            "mapping_templates.json", {"version": 0, "templates": [], "models": {}})
+        warnings = []
+        if not (standards.get("media") or {}):
+            warnings.append("未找到 data/interface_standards.json 或内容为空")
+
+        media_type = "image" if port.get("type") == "image" else "video"
+        standards_media = (standards.get("media") or {}).get(media_type) or {}
+        standard_slots = [slot for slot in standards_media.get("slots") or []
+                          if str(slot.get("key") or "").strip()]
+        slot_by_key = {str(slot.get("key")): slot for slot in standard_slots}
+        template_models = template_file.get("models") or {}
+        selected_models = template_file.get("selected_models") or {}
+        picked = adapters.select_updream_model(port, template_models, selected_models)
+        updream_model_key = picked["key"]
+        updream_model = picked["model"]
+        media_models = [(str(key), item or {}) for key, item in template_models.items()
+                        if (item or {}).get("type") == media_type]
+        port_updream_binding = str(port.get("updream_model") or "").strip()
+        if port_updream_binding and picked["source"] != "port":
+            warnings.append("端口绑定的 UPdream 模型 %s 不存在或类型不是%s，已回退到 %s"
+                            % (port_updream_binding,
+                               "图片" if media_type == "image" else "视频",
+                               updream_model_key or "（无可用模型）"))
+        # params 既支持字符串，也支持 {param,label,type,...} 元数据对象；
+        # 统一抽取参数名，避免把字典字符串当成参数名导致映射被全部过滤。
+        updream_param_names = []
+        param_meta = {}
+        for entry in updream_model.get("params") or []:
+            if isinstance(entry, dict):
+                name = str(entry.get("param") or "").strip()
+                if name:
+                    updream_param_names.append(name)
+                    param_meta[name] = entry
+            else:
+                name = str(entry or "").strip()
+                if name:
+                    updream_param_names.append(name)
+        updream_params = []
+        for name in updream_param_names:
+            slot = slot_by_key.get(name) or {}
+            meta = param_meta.get(name) or {}
+            updream_params.append({
+                "param": name,
+                "label": meta.get("label") or slot.get("label") or name,
+                "type": meta.get("type") or slot.get("type") or "text",
+                "required": (bool(meta["required"]) if "required" in meta
+                             else bool(slot.get("required"))),
+                "hint": meta.get("hint") or slot.get("hint") or "",
+                "values": list(meta.get("values") or slot.get("values") or []),
+                "standard": meta.get("standard") or (name if name in slot_by_key else ""),
+            })
+        stored_model_maps = template_file.get("model_mappings") or {}
+        stored_model_map = stored_model_maps.get(updream_model_key) \
+            if isinstance(stored_model_maps.get(updream_model_key), dict) else {}
+        if stored_model_map:
+            updream_model_mapping = {
+                slot: param for slot, param in
+                schema.clean_updream_mapping(stored_model_map).items()
+                if slot in slot_by_key and param in updream_param_names
+            }
+        else:
+            updream_model_mapping = {name: name for name in updream_param_names
+                                     if name in slot_by_key}
+        updream_port_mapping = {
+            slot: param for slot, param in
+            schema.clean_updream_mapping(port.get("updream_mapping") or {}).items()
+            if slot in slot_by_key and param in updream_param_names
+        }
+        claimed_params = set(updream_port_mapping.values())
+        updream_mapping = {
+            slot: param for slot, param in updream_model_mapping.items()
+            if param not in claimed_params or slot in updream_port_mapping
+        }
+        updream_mapping.update(updream_port_mapping)
+
+        candidates = self._port_workflow_candidates(port, data)
+        requested = str((query.get("workflow") or [""])[0] or "").strip()
+        chosen = adapters.select_candidate(candidates, requested)
+
+        wf = None
+        mode = "none"
+        model = None
+        workflow_public = None
+        cli_model_mapping = {}
+        cli_port_mapping = {}
+        cli_mapping = {}
+        capabilities = {"nodes": [], "detected": {}, "media": {},
+                        "save_node": "", "auto": {}, "cli_params": [],
+                        "cli_models": []}
+        if chosen:
+            mode = chosen["mode"]
+            if chosen["kind"] == "cli":
+                model = cli_models.get_model(chosen["id"]) or {}
+                cli_model_mapping, cli_port_mapping, cli_mapping, cli_params = \
+                    self._cli_mapping_payload(model, port)
+                capabilities["cli_params"] = cli_params
+                registry = cli_models.load_registry()
+                current_model = str((port.get("cli_model") or {}).get("model") or "")
+                capabilities["cli_models"] = [
+                    {"key": item.get("key"),
+                     "label": item.get("label") or item.get("key"),
+                     "type": item.get("type") or "video",
+                     "enabled": bool(item.get("enabled")),
+                     "cli_model": item.get("cli_model") or item.get("key")}
+                    for item in registry.get("models") or []
+                    if (item.get("type") or "video") == (port.get("type") or "video")
+                    and ((item.get("platform") or "updream") == "updream"
+                         or item.get("key") == current_model)
+                ]
+            else:
+                wf = workflow_repo.find(data, chosen["id"]) or {}
+                workflow_public = {
+                    "id": wf.get("id"),
+                    "name": wf.get("name") or wf.get("id"),
+                    "type": wf.get("type") or port.get("type") or "video",
+                    "backend": wf.get("backend") or chosen["backend"],
+                    "endpoint_type": wf.get("endpoint_type") or "",
+                    "workflow_id": wf.get("workflow_id") or "",
+                    "workflow_file": wf.get("workflow_file") or "",
+                    "source": chosen["kind"],
+                }
+                media_type = wf.get("type") or port.get("type") or "video"
+                if chosen["kind"] == "local":
+                    workflow_file = str(wf.get("workflow_file") or "").strip()
+                    variant_files = []
+                    if not workflow_file and isinstance(wf.get("variants"), dict):
+                        for variant in (wf.get("variants") or {}).values():
+                            rel = str((variant or {}).get("workflow_file") or "").strip()
+                            if rel and rel not in variant_files:
+                                variant_files.append(rel)
+                    files = [workflow_file] if workflow_file else variant_files
+                    if not files:
+                        warnings.append("本地工作流未配置 workflow_file，无法自动识别节点")
+                    else:
+                        merged_nodes = {}
+                        merged_auto = {}
+                        merged_media = {"images": [], "videos": [], "audios": [], "roles": {}}
+                        best_confidence = 0
+                        save_node = ""
+                        loaded_any = False
+                        for rel in files:
+                            absolute = paths.resolve(rel)
+                            try:
+                                with open(absolute, "r", encoding="utf-8") as f:
+                                    raw = json.load(f)
+                            except (OSError, json.JSONDecodeError) as exc:
+                                warnings.append("读取工作流文件失败：%s（%s）" % (rel, exc))
+                                continue
+                            nodes, node_error = workflow_import.normalize_nodes(raw)
+                            if node_error:
+                                warnings.append(node_error.get("message") or "工作流格式无法解析")
+                                continue
+                            if not nodes:
+                                continue
+                            loaded_any = True
+                            merged_nodes.update(nodes)
+                            auto_mapping, confidence, extra = \
+                                workflow_import.extract_slots(nodes, media_type)
+                            for key, value in (auto_mapping or {}).items():
+                                if value and not merged_auto.get(key):
+                                    merged_auto[key] = value
+                            if confidence and not best_confidence:
+                                best_confidence = confidence
+                            for key in ("images", "videos", "audios"):
+                                for item in extra.get(key) or []:
+                                    if item not in merged_media[key]:
+                                        merged_media[key].append(item)
+                            for key, value in (extra.get("roles") or {}).items():
+                                merged_media["roles"].setdefault(key, value)
+                            save_node = save_node or (extra.get("save_node") or "")
+                        if loaded_any:
+                            capabilities["nodes"] = self._workflow_nodes_payload(merged_nodes)
+                            capabilities["auto"] = {
+                                "mapping": merged_auto,
+                                "confidence": best_confidence,
+                            }
+                            capabilities["media"] = merged_media
+                            capabilities["save_node"] = save_node
+                elif chosen["kind"] == "cloud":
+                    if (wf.get("endpoint_type") or "") == "ai-app":
+                        nodes, warning = self._rh_app_nodes(data, wf)
+                        capabilities["nodes"] = nodes
+                        if warning:
+                            warnings.append(warning)
+                    else:
+                        warnings.append("该云端工作流不是 AI 应用，无法读取输入节点，请手动填写 nodeId/field")
+
+        wf_mapping = adapters.workflow_mapping(wf)
+        port_mapping = adapters.port_mapping(port)
+        effective = adapters.effective_mapping(wf, port_mapping)
+        if chosen and chosen["kind"] == "cli":
+            extension = adapters.extension_capability(standards, {}, "cli", model or {})
+        else:
+            extension = adapters.extension_capability(
+                standards, effective,
+                backend=(workflow_public or {}).get("backend") or "")
+        detected = self._mapping_pairs(effective)
+        capabilities["detected"] = detected
+        self._augment_capability_nodes(capabilities, effective)
+        stored_ignored = schema.clean_ignored_fields(port.get("ignored_fields") or {})
+        ignored_fields = list(stored_ignored.get(chosen["value"], [])) if chosen else []
+
+        return {
+            "port": {
+                "id": str(port.get("id")),
+                "label": port.get("label") or "",
+                "type": port.get("type") or "video",
+                "protocol": port.get("protocol") or "",
+            },
+            "workflow": workflow_public,
+            "protocol_model": (schema.PORT_PROTOCOLS.get(port.get("protocol"))
+                               or {}).get("model") or "",
+            "updream_model": {
+                "key": updream_model_key,
+                "label": updream_model.get("label") or updream_model_key,
+                "type": media_type,
+                "source": picked["source"],
+                "port_binding": port_updream_binding,
+            },
+            "updream_model_options": [
+                {"key": key, "label": item.get("label") or key,
+                 "type": str(item.get("type") or media_type)}
+                for key, item in media_models
+            ],
+            "updream_params": updream_params,
+            "updream_model_mapping": updream_model_mapping,
+            "updream_port_mapping": updream_port_mapping,
+            "updream_mapping": updream_mapping,
+            "extension": extension,
+            "mode": mode,
+            "candidates": candidates,
+            "selected": chosen["value"] if chosen else "",
+            "standards": standards,
+            "transform_plugins": schema.TRANSFORM_PLUGINS,
+            "templates": template_file.get("templates") or [],
+            "template_models": template_file.get("models") or {},
+            "model": model,
+            "capabilities": capabilities,
+            "mapping": effective,
+            "workflow_mapping": wf_mapping,
+            "port_mapping": port_mapping,
+            "cli_mapping": cli_mapping,
+            "cli_model_mapping": cli_model_mapping,
+            "cli_port_mapping": cli_port_mapping,
+            "ignored_fields": ignored_fields,
+            "warnings": warnings,
+        }
+
+    def mapping_cli_capabilities(self, query):
+        """只读探测端口绑定 CLI 模型的完整能力与参数候选。"""
+        port_id = str((query.get("port") or [""])[0] or "").strip()
+        if not port_id:
+            raise ApiError(400, "缺少 port 参数")
+        data = self.store.read()
+        port = next((p for p in data.get("ports") or []
+                     if str(p.get("id")) == port_id), None)
+        if not port:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        candidates = self._port_workflow_candidates(port, data)
+        chosen = adapters.select_candidate(candidates, "")
+        if not chosen or chosen.get("kind") != "cli":
+            raise ApiError(400, "端口 %s 当前没有绑定 CLI 模型" % port_id)
+        profile = cli_models.get_model(chosen["id"]) or {}
+        result = cli_models.probe_model_detail(chosen["id"])
+        if not result.get("ok"):
+            return result
+        _model_mapping, _port_mapping, effective = adapters.cli_mappings(profile, port)
+        configured = set(effective.values())
+        configured.update((profile.get("params") or {}).keys())
+        configured.update(("prompt", "seed", "duration", "resolution",
+                           "aspect_ratio", "generate_type"))
+        derived = result.get("derived") or []
+        for item in derived:
+            item["configured"] = item.get("param") in configured
+        result["missing"] = [item["param"] for item in derived
+                             if not item.get("configured")]
+        result["registered_params"] = sorted((profile.get("params") or {}).keys())
+        result["effective_mapping"] = effective
+        return result
+
+    def save_port_mapping(self, port_id, body):
+        """保存端口级映射覆盖（标准中间层 / UPdream / CLI / 右栏字段删除）；不自动重启端口。"""
+        port_id = str(port_id or "").strip()
+        body = body or {}
+        sections = [key for key in ("mapping", "cli_mapping", "updream_mapping",
+                                    "ignored_fields", "updream_model") if key in body]
+        if not sections:
+            raise ApiError(400, "缺少 mapping / cli_mapping / updream_mapping / "
+                               "ignored_fields / updream_model")
+        for key in ("mapping", "cli_mapping", "updream_mapping"):
+            if key in body and not isinstance(body.get(key), dict):
+                raise ApiError(400, "%s 必须是 JSON 对象" % key)
+        if "ignored_fields" in body and not isinstance(body.get("ignored_fields"), dict):
+            raise ApiError(400, "ignored_fields 必须是 JSON 对象（工作流标识 -> 字段列表）")
+        if "updream_model" in body and not isinstance(body.get("updream_model"), str):
+            raise ApiError(400, "updream_model 必须是模型 key 字符串（空字符串表示清除）")
+        clean_mapping = (schema.clean_mapping_override(body.get("mapping"))
+                         if "mapping" in body else None)
+        clean_cli = (schema.clean_cli_mapping(body.get("cli_mapping"))
+                     if "cli_mapping" in body else None)
+        clean_updream = (schema.clean_updream_mapping(body.get("updream_mapping"))
+                         if "updream_mapping" in body else None)
+        clean_ignored = (schema.clean_ignored_fields(body.get("ignored_fields"))
+                         if "ignored_fields" in body else None)
+        data = self.store.read()
+        port_snapshot = next((p for p in data.get("ports") or []
+                              if str(p.get("id")) == port_id), None)
+        if not port_snapshot:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        clean_updream_model = None
+        if "updream_model" in body:
+            clean_updream_model = str(body.get("updream_model") or "").strip()
+            if clean_updream_model:
+                template_file = self._load_interface_json(
+                    "mapping_templates.json", {"version": 0, "templates": [], "models": {}})
+                candidate = (template_file.get("models") or {}).get(clean_updream_model) or {}
+                if not candidate:
+                    raise ApiError(400, "UPdream 模型不存在：%s" % clean_updream_model)
+                port_media = "image" if port_snapshot.get("type") == "image" else "video"
+                if str(candidate.get("type") or "") != port_media:
+                    raise ApiError(400, "UPdream 模型 %s 是%s模型，不能绑定到%s端口"
+                                   % (clean_updream_model,
+                                      "图片" if candidate.get("type") == "image" else "视频",
+                                      "图片" if port_media == "image" else "视频"))
+
+        def mutator(current):
+            port = next((p for p in current.get("ports") or []
+                         if str(p.get("id")) == port_id), None)
+            if not port:
+                raise ApiError(404, "端口不存在：%s" % port_id)
+            result = {}
+            if clean_mapping is not None:
+                if clean_mapping:
+                    port["mapping"] = clean_mapping
+                else:
+                    port.pop("mapping", None)
+                result["mapping"] = copy.deepcopy(clean_mapping)
+            if clean_cli is not None:
+                if clean_cli:
+                    port["cli_mapping"] = clean_cli
+                else:
+                    port.pop("cli_mapping", None)
+                result["cli_mapping"] = copy.deepcopy(clean_cli)
+            if clean_updream is not None:
+                if clean_updream:
+                    port["updream_mapping"] = clean_updream
+                else:
+                    port.pop("updream_mapping", None)
+                result["updream_mapping"] = copy.deepcopy(clean_updream)
+            if clean_ignored is not None:
+                stored_ignored = dict(port.get("ignored_fields") or {})
+                for source, values in clean_ignored.items():
+                    if values:
+                        stored_ignored[source] = values
+                    else:
+                        stored_ignored.pop(source, None)
+                if stored_ignored:
+                    port["ignored_fields"] = stored_ignored
+                else:
+                    port.pop("ignored_fields", None)
+                result["ignored_fields"] = copy.deepcopy(clean_ignored)
+            if clean_updream_model is not None:
+                if clean_updream_model:
+                    port["updream_model"] = clean_updream_model
+                else:
+                    port.pop("updream_model", None)
+                result["updream_model"] = clean_updream_model
+            port["updated_at"] = schema.now_iso()
+            return result
+
+        result = self.store.mutate(mutator)
+        return {"ok": True, "restart_required": True, **result}
+
+    def set_port_media(self, port_id, body):
+        """切换端口媒体类型：同步协议，清空不兼容的工作流并调整 CLI 模型。"""
+        media = str((body or {}).get("media") or "").strip()
+        if media not in ("image", "video"):
+            raise ApiError(400, "media 必须是 image 或 video")
+        port_id = str(port_id or "").strip()
+        data = self.store.read()
+        if not any(str(p.get("id")) == port_id for p in data.get("ports") or []):
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        cleared = {"workflows": [], "cli_model": "", "cli_model_new": "",
+                   "updream_model": ""}
+        template_file = self._load_interface_json(
+            "mapping_templates.json", {"version": 0, "templates": [], "models": {}})
+        template_models = template_file.get("models") or {}
+
+        def mutator(current):
+            port = next((p for p in current.get("ports") or []
+                         if str(p.get("id")) == port_id), None)
+            if not port:
+                raise ApiError(404, "端口不存在：%s" % port_id)
+            port["type"] = media
+            port["protocol"] = "seedance_async" if media == "video" else "openai_images"
+            defaults = port.setdefault("default_workflow", {})
+            backends = port.setdefault("backends", {})
+            for kind in ("local", "cloud", "cli"):
+                wid = str(defaults.get(kind) or "").strip()
+                if not wid:
+                    continue
+                wf = workflow_repo.find(current, wid)
+                if wf and (wf.get("type") or "video") == media:
+                    continue
+                cleared["workflows"].append(wid)
+                defaults[kind] = ""
+                if kind in ("local", "cloud"):
+                    backends[kind] = False
+            cli_model = port.setdefault("cli_model", {})
+            cli_model["type"] = media
+            model_key = str(cli_model.get("model") or "").strip()
+            if model_key:
+                profile = cli_models.get_model(model_key) or {}
+                if (profile.get("type") or "video") != media:
+                    cleared["cli_model"] = model_key
+                    pool = [item for item in cli_models.load_registry().get("models") or []
+                            if (item.get("type") or "video") == media]
+                    pool.sort(key=lambda item: (
+                        (item.get("platform") or "updream") != "updream",
+                        not item.get("enabled")))
+                    cli_model["model"] = pool[0].get("key") if pool else ""
+                    cleared["cli_model_new"] = cli_model["model"]
+            bound_model = str(port.get("updream_model") or "").strip()
+            if bound_model:
+                bound_item = template_models.get(bound_model) or {}
+                if str(bound_item.get("type") or "") != media:
+                    port.pop("updream_model", None)
+                    cleared["updream_model"] = bound_model
+            port["updated_at"] = schema.now_iso()
+            return {"type": media, "protocol": port["protocol"],
+                    "default_workflow": copy.deepcopy(defaults),
+                    "cli_model": copy.deepcopy(cli_model)}
+
+        result = self.store.mutate(mutator)
+        return {"ok": True, "restart_required": True, "cleared": cleared, **result}
+
+    def set_port_cli_model(self, port_id, body):
+        """切换端口的 CLI 模型（与端口设置里的选择一致）。"""
+        model_key = str((body or {}).get("model") or "").strip()
+        if not model_key:
+            raise ApiError(400, "缺少模型 key")
+        profile = cli_models.get_model(model_key)
+        if not profile:
+            raise ApiError(404, "CLI 模型不存在：%s" % model_key)
+        port_id = str(port_id or "").strip()
+        data = self.store.read()
+        port = next((p for p in data.get("ports") or []
+                     if str(p.get("id")) == port_id), None)
+        if not port:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        if (profile.get("type") or "video") != (port.get("type") or "video"):
+            raise ApiError(400, "模型类型与端口不一致")
+
+        def mutator(current):
+            target = next((p for p in current.get("ports") or []
+                           if str(p.get("id")) == port_id), None)
+            if not target:
+                raise ApiError(404, "端口不存在：%s" % port_id)
+            cli_model = target.setdefault("cli_model", {})
+            cli_model["model"] = model_key
+            cli_model["type"] = profile.get("type") or "video"
+            target["updated_at"] = schema.now_iso()
+            return {"cli_model": copy.deepcopy(cli_model)}
+
+        result = self.store.mutate(mutator)
+        return {"ok": True, "cli_model": result.get("cli_model") or {},
+                "restart_required": True}
 
     # ---------------- 导入向导 ----------------
 
@@ -1475,6 +2372,11 @@ class Console:
                 "platforms": cli_models.load_platform_configs(),
                 "models": cli_models.load_registry().get("models") or [],
             }
+        # 标准中间层与 UPdream 模型模板：迁移时没带上，新机器会回落到默认契约
+        if selected("standards"):
+            bundle["standards"] = self._load_interface_json("interface_standards.json", {})
+        if selected("updream_models"):
+            bundle["updream_models"] = self._load_interface_json("mapping_templates.json", {})
         return bundle
 
     def import_bundle(self, body):
@@ -1500,7 +2402,44 @@ class Console:
         imported = {"workflows": 0, "skipped": 0, "registry": 0, "skipped_registry": 0,
                     "cli_models": 0, "cli_platforms": 0,
                     "ports": 0, "skipped_ports": 0,
-                    "templates": 0, "skipped_templates": 0}
+                    "templates": 0, "skipped_templates": 0,
+                    "standards": 0, "skipped_standards": 0,
+                    "updream_models": 0, "skipped_updream_models": 0}
+
+        def write_interface_bundle(filename, payload, valid, key):
+            """标准中间层与模型模板是单文件配置，只有显式覆盖时才写入。"""
+            if not (isinstance(payload, dict) and valid(payload)):
+                return
+            if not overwrite:
+                imported["skipped_" + key] += 1
+                return
+            target = os.path.join(paths.DATA_DIR, filename)
+            # 内容语义相同就不动文件，避免无意义的改动与备份
+            try:
+                with open(target, "r", encoding="utf-8") as fh:
+                    if json.load(fh) == payload:
+                        imported["skipped_" + key] += 1
+                        return
+            except (OSError, ValueError):
+                pass
+            if os.path.isfile(target):
+                stamp = schema.now_iso().replace("-", "").replace(":", "")[:14]
+                try:
+                    with open(target, "r", encoding="utf-8") as fh:
+                        old = fh.read()
+                    with open(target + ".bak_" + stamp, "w", encoding="utf-8") as fh:
+                        fh.write(old)
+                except OSError:
+                    pass
+            self._write_interface_json(filename, payload)
+            imported[key] += 1
+
+        write_interface_bundle(
+            "interface_standards.json", bundle.get("standards"),
+            lambda p: bool((p.get("media") or {}).get("video")), "standards")
+        write_interface_bundle(
+            "mapping_templates.json", bundle.get("updream_models"),
+            lambda p: bool(p.get("models")), "updream_models")
         prepared = []
         os.makedirs(os.path.join(paths.BASE_DIR, "workflows"), exist_ok=True)
         existing_ids = {str(item.get("id")) for item in
@@ -1808,11 +2747,28 @@ class Console:
                 if not wf:
                     raise ApiError(400, "工作流不存在：%s" % wid)
                 if wf.get("type", "video") != merged["type"]:
-                    raise ApiError(400, "工作流 %s 的类型与端口不一致" % wid)
+                    # 视频端口允许绑定「功能」类工作流（超分 / 插帧等 other 类型）
+                    if not (merged["type"] == "video" and wf.get("type") == "other"):
+                        raise ApiError(400, "工作流 %s 的类型与端口不一致" % wid)
                 if wf.get("backend") != expected_backend:
                     raise ApiError(400, "端口%s只能绑定 %s 工作流：%s"
                                    % (kind_labels[kind], expected_backend, wid))
         merged["default_workflow"] = defaults
+
+        if "updream_model" in body:
+            model_key = str(body.get("updream_model") or "").strip()
+            if model_key:
+                template_file = self._load_interface_json(
+                    "mapping_templates.json",
+                    {"version": 0, "templates": [], "models": {}})
+                candidate = (template_file.get("models") or {}).get(model_key) or {}
+                if not candidate:
+                    raise ApiError(400, "UPdream 模型不存在：%s" % model_key)
+                if str(candidate.get("type") or "") != merged["type"]:
+                    raise ApiError(400, "UPdream 模型 %s 的类型与端口不一致" % model_key)
+                merged["updream_model"] = model_key
+            else:
+                merged.pop("updream_model", None)
 
         templates = data.get("templates") or {}
         refs = {
@@ -2136,7 +3092,41 @@ class Console:
     def save_template(self, kind, template_id, body):
         if kind not in ("prompt", "upscale", "interp", "long_video"):
             raise ApiError(404, "未知模板类型：%s" % kind)
-        tpl = self.store.update_template(kind, template_id, body)
+        patch = copy.deepcopy(body or {})
+        if "llm_endpoint" in patch and kind in ("prompt", "long_video"):
+            endpoint_id = str(patch.get("llm_endpoint") or "").strip()
+            patch["llm_endpoint"] = endpoint_id
+            if endpoint_id:
+                row = _find_llm_endpoint(self.store.read(), endpoint_id)
+                if not row:
+                    raise ApiError(400, "LLM 端点不存在：%s" % endpoint_id)
+                if kind == "long_video" and (row.get("kind") or "openai") == "comfyui":
+                    raise ApiError(400, "长视频模板不支持 ComfyUI 本地 LLM，请选择 OpenAI 兼容服务")
+        if kind in ("prompt", "long_video"):
+            if "llm_model" in patch:
+                patch["llm_model"] = str(patch.get("llm_model") or "").strip()
+
+            def optional_number(field, low, high, integer=False):
+                if field not in patch:
+                    return
+                raw = patch.get(field)
+                if raw is None or raw == "":
+                    patch[field] = None
+                    return
+                try:
+                    value = float(raw)
+                except (TypeError, ValueError):
+                    raise ApiError(400, "%s 必须是数字" % field)
+                if value < low or value > high:
+                    raise ApiError(400, "%s 超出范围（%s-%s）" % (field, low, high))
+                patch[field] = int(value) if integer else round(value, 2)
+
+            optional_number("llm_temperature", 0, 2)
+            optional_number("llm_max_tokens", 1, 200000, integer=True)
+            optional_number("llm_timeout", 1, 600, integer=True)
+            if "llm_unload_after" in patch:
+                patch["llm_unload_after"] = bool(patch.get("llm_unload_after"))
+        tpl = self.store.update_template(kind, template_id, patch)
         return {"ok": True, "template": tpl}
 
     def create_template(self, kind, body):
@@ -2222,10 +3212,24 @@ class Console:
             config["api_key"] = api_key
         if not config.get("base_url"):
             raise ApiError(400, "请填写 LLM 地址")
-        return llm_gateway.test(config, timeout=float(body.get("timeout") or 8))
+        timeout = float(body.get("timeout") or 8)
+        result = llm_gateway.test(config, timeout=timeout)
+        return self._with_enhancer_chat_probe(result, config, timeout)
+
+    def _probe_enhancer_chat(self, cfg, timeout):
+        return _probe_llm_chat(cfg, timeout)
+
+    def _with_enhancer_chat_probe(self, result, cfg, timeout):
+        if not result.get("ok") or result.get("mode") == "comfyui":
+            return result
+        passed, error = self._probe_enhancer_chat(cfg, timeout)
+        if not passed:
+            result["ok"] = False
+            result["error"] = "对话请求失败：%s" % error
+        return result
 
     def test_enhancer(self, body):
-        """提示词优化 LLM 连通性：云端 / LM Studio / ComfyUI 三种引擎。"""
+        """提示词优化 LLM 连通性：/models 之外再做一次真实对话测试。"""
         body = body or {}
         engine = str(body.get("engine") or "lmstudio").strip().lower()
         data = self.store.read()
@@ -2239,7 +3243,16 @@ class Console:
                 raise ApiError(404, "LLM 端点不存在：%s" % endpoint_id)
             lm_cfg = body.get("lmstudio") or {}
             model = str(body.get("model") or lm_cfg.get("model") or "").strip()
-            return self._test_endpoint_row(row, base, model=model, timeout=timeout)
+            result = self._test_endpoint_row(row, base, model=model, timeout=timeout)
+            if str(row.get("kind") or "openai") != "comfyui":
+                base_url = str(row.get("base_url") or "")
+                if not model and "llm.runninghub.cn" in base_url:
+                    model = DEFAULT_ENHANCER_MODEL
+                cfg = {"base_url": base_url,
+                       "api_key": _endpoint_api_key(row, base) or "lm-studio",
+                       "model": model}
+                result = self._with_enhancer_chat_probe(result, cfg, timeout)
+            return result
         if engine == "comfyui":
             url = str(((base.get("comfyui") or {}).get("url") or "")).rstrip("/")
             if not url:
@@ -2261,7 +3274,8 @@ class Console:
                         "error": "未配置 RunningHub Key：在运行状态页填写 RunningHub Key，或设置环境变量"}
             cfg = {"base_url": RUNNINGHUB_LLM_URL, "api_key": key,
                    "model": model, "timeout": timeout}
-            return llm_gateway.test(cfg, timeout=timeout)
+            return self._with_enhancer_chat_probe(
+                llm_gateway.test(cfg, timeout=timeout), cfg, timeout)
         lm = body.get("lmstudio") or {}
         cfg = {
             "base_url": str(lm.get("base_url") or "").strip(),
@@ -2271,7 +3285,8 @@ class Console:
         }
         if not cfg["base_url"]:
             return {"ok": False, "mode": "lmstudio", "error": "请填写 LM Studio 服务地址", "models": []}
-        return llm_gateway.test(cfg, timeout=timeout)
+        return self._with_enhancer_chat_probe(
+            llm_gateway.test(cfg, timeout=timeout), cfg, timeout)
 
     def probe_port(self, body):
         port_id = str(body.get("id") or "").strip()
@@ -2387,6 +3402,33 @@ class Console:
         rows = [_endpoint_public(row, base)
                 for row in _llm_endpoint_rows(data.get("settings") or {})]
         return {"ok": True, "id": endpoint_id, "test": test_result, "endpoints": rows}
+
+    def delete_llm_endpoint(self, endpoint_id):
+        endpoint_id = str(endpoint_id or "").strip()
+        if not endpoint_id:
+            raise ApiError(400, "缺少端点 ID")
+        data = self.store.read()
+        row = _find_llm_endpoint(data, endpoint_id)
+        if row is None:
+            raise ApiError(404, "端点不存在：%s" % endpoint_id)
+        if row.get("builtin"):
+            raise ApiError(400, "内置端点不可删除：%s" % endpoint_id)
+        base = data.get("base") or {}
+        if str((base.get("llm") or {}).get("endpoint_id") or "") == endpoint_id:
+            raise ApiError(400, "该端点正在作为运行环境 LLM 使用，请先切换到其他服务")
+
+        def mutator(config):
+            settings = config.setdefault("settings", {})
+            rows = settings.get("llm_endpoints") or []
+            settings["llm_endpoints"] = [
+                item for item in rows
+                if not (isinstance(item, dict) and str(item.get("id")) == endpoint_id)]
+
+        self.store.mutate(mutator)
+        data = self.store.read()
+        rows = [_endpoint_public(item, data.get("base") or {})
+                for item in _llm_endpoint_rows(data.get("settings") or {})]
+        return {"ok": True, "id": endpoint_id, "endpoints": rows}
 
     def _enhancer_public(self):
         data = self.store.read()
@@ -2531,6 +3573,220 @@ class Console:
 
         self.store.mutate(mutator)
         return {"ok": True, "enhancer": self._enhancer_public()}
+
+    # ---------------- 流水线编排 ----------------
+
+    def pipelines(self):
+        result = pipeline_store.payload()
+        standards = self._load_interface_json(
+            "interface_standards.json", {"version": 0, "media": {}})
+        result["standard_slots"] = {
+            media: self._standard_slots_for(standards, media)
+            for media in ("video", "image")
+        }
+        result["transform_plugins"] = list(schema.TRANSFORM_PLUGINS)
+        result["runtime"] = self._pipeline_runtime()
+        return result
+
+    def _pipeline_runtime(self):
+        """读取 settings.pipeline_gray，归一为界面使用的运行时配置。"""
+        raw = (self.store.read().get("settings") or {}).get("pipeline_gray") or {}
+        if not isinstance(raw, dict):
+            raw = {}
+        mode = str(raw.get("mode") or "shadow")
+        if not raw.get("enabled"):
+            mode = "off"
+        if mode not in ("off", "shadow", "active"):
+            mode = "off"
+        backends = [b for b in (raw.get("backends") or ["cloud"])
+                    if str(b) in ("cloud", "local")]
+        return {
+            "mode": mode,
+            "backends": backends or ["cloud"],
+            "ports": [str(port) for port in (raw.get("ports") or [])],
+            "max_logs": int(raw.get("max_logs") or 20),
+        }
+
+    def save_pipeline_runtime(self, body):
+        """保存运行时接入模式：关闭 / 影子对照 / 正式执行 + 后端与端口白名单。"""
+        body = body or {}
+        mode = str(body.get("mode") or "off")
+        if mode not in ("off", "shadow", "active"):
+            raise ApiError(400, "未知运行模式：%s" % mode)
+        backends = [str(item) for item in (body.get("backends") or [])
+                    if str(item) in ("cloud", "local")]
+        if not backends:
+            backends = ["cloud"]
+        ports = []
+        for item in body.get("ports") or []:
+            text = str(item).strip()
+            if not text:
+                continue
+            if not text.isdigit():
+                raise ApiError(400, "端口号必须是数字：%s" % text)
+            if text not in ports:
+                ports.append(text)
+
+        def mutator(config):
+            settings = config.setdefault("settings", {})
+            previous = settings.get("pipeline_gray") or {}
+            settings["pipeline_gray"] = {
+                "enabled": mode != "off",
+                "mode": mode,
+                "backends": backends,
+                "ports": ports,
+                "max_logs": int(previous.get("max_logs") or 20),
+            }
+            return {"mode": mode}
+
+        self.store.mutate(mutator)
+        return {"ok": True, "runtime": self._pipeline_runtime()}
+
+    def save_pipeline(self, body):
+        result = pipeline_store.save_pipeline(body or {})
+        if not result.get("ok"):
+            raise ApiError(400, "；".join(result.get("errors") or ["保存失败"]))
+        return result
+
+    def delete_pipeline(self, body):
+        result = pipeline_store.delete_pipeline((body or {}).get("id"))
+        if not result.get("ok"):
+            raise ApiError(400, "；".join(result.get("errors") or ["删除失败"]))
+        return result
+
+    def bind_pipeline(self, body):
+        body = body or {}
+        result = pipeline_store.bind_port(body.get("port"), body.get("pipeline"))
+        if not result.get("ok"):
+            raise ApiError(400, "；".join(result.get("errors") or ["绑定失败"]))
+        return result
+
+    def dry_run_pipeline(self, body):
+        """流水线试跑：只执行纯计算步骤，联网步骤标记为跳过。"""
+        body = body or {}
+        raw_steps = body.get("steps")
+        if not isinstance(raw_steps, list):
+            raise ApiError(400, "缺少 steps")
+        sample = body.get("sample") or {}
+        port_id = str(sample.get("port") or "")
+        backend = str(sample.get("backend") or "cloud")
+        data = self.store.read()
+        port = next((item for item in data.get("ports") or []
+                     if str(item.get("id")) == port_id), None)
+        wf_id = str(sample.get("workflow_id") or "")
+        if not wf_id and port:
+            wf_id = str(((port.get("default_workflow") or {}).get(backend)) or "")
+        wf = workflow_repo.find(data, wf_id) if wf_id else None
+        if wf is None and (data.get("workflows") or []):
+            wf = data["workflows"][0]
+        mapping = (wf or {}).get("mapping") or {}
+        policy = (data.get("settings") or {}).get("output_policy") or {}
+
+        template = None
+        wf_file = (wf or {}).get("workflow_file")
+        if wf_file:
+            path = wf_file if os.path.isabs(wf_file) else os.path.join(paths.BASE_DIR, wf_file)
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    template = json.load(fh)
+            except (OSError, ValueError):
+                template = None
+
+        ctx = pipeline.new_context(port_id=port_id or "dry-run",
+                                   backend=backend, workflow=wf or {})
+        sample_body = sample.get("body")
+        if not isinstance(sample_body, dict):
+            # 没有显式请求体时，用样例参数拼一个等价请求体，
+            # 避免 ingest.request 用默认画幅/时长覆盖样例值。
+            sample_body = {}
+            if sample.get("prompt"):
+                sample_body["content"] = [{"type": "text",
+                                           "text": str(sample["prompt"])}]
+            for key in ("ratio", "duration", "resolution", "megapixels"):
+                if sample.get(key) not in (None, ""):
+                    sample_body[key] = sample[key]
+        ctx["request"]["body"] = sample_body
+        if sample.get("prompt"):
+            text = str(sample["prompt"])
+            ctx["input"]["prompt_raw"] = text
+            ctx["prompt"]["final"] = text
+        for key in ("ratio", "duration", "resolution", "megapixels"):
+            if sample.get(key) not in (None, ""):
+                ctx["request"][key] = sample[key]
+        ctx["media"] = {"images": [], "videos": [], "audios": []}
+
+        trace = []
+        started = time.time()
+        for index, step in enumerate(raw_steps[:40]):
+            if not isinstance(step, dict):
+                continue
+            type_name = str(step.get("type") or "")
+            entry = pipeline.get(type_name)
+            item = {"index": index, "id": str(step.get("id") or type_name),
+                    "type": type_name}
+            if entry is None:
+                item.update({"status": "error", "error": "步骤类型未注册"})
+                trace.append(item)
+                continue
+            enabled = step.get("enabled", True)
+            if enabled is False or str(enabled).lower() == "false":
+                item.update({"status": "skipped", "reason": "已停用"})
+                trace.append(item)
+                continue
+            if entry.get("network"):
+                item.update({"status": "skipped", "reason": "需要联网，试跑跳过"})
+                trace.append(item)
+                continue
+            if not pipeline.matches(ctx, step.get("when")):
+                item.update({"status": "skipped", "reason": "when 条件不满足"})
+                trace.append(item)
+                continue
+            params = dict(step.get("params") or {})
+            params.setdefault("policy", policy)
+            params.setdefault("dry_run", True)
+            if type_name in ("emit.cloud_nodes", "emit.comfy_workflow"):
+                params.setdefault("wf", wf or {})
+                params.setdefault("mapping", mapping)
+            if type_name == "emit.comfy_workflow" and template is not None:
+                params.setdefault("template", template)
+            begin = time.time()
+            try:
+                entry["handler"](ctx, params)
+                item.update({"status": "ok",
+                             "ms": round((time.time() - begin) * 1000, 2)})
+            except Exception as exc:  # 试跑要把异常原样报给界面
+                item.update({"status": "error",
+                             "error": "%s: %s" % (type(exc).__name__, exc),
+                             "ms": round((time.time() - begin) * 1000, 2)})
+            trace.append(item)
+
+        def preview(value, depth=0):
+            if depth > 2:
+                return "…"
+            if isinstance(value, dict):
+                return {str(key): preview(val, depth + 1)
+                        for key, val in list(value.items())[:20]}
+            if isinstance(value, list):
+                return [preview(val, depth + 1) for val in value[:6]]
+            if isinstance(value, str) and len(value) > 240:
+                return value[:240] + "…"
+            return value
+
+        node_list = ((ctx.get("backend_payload") or {}).get("node_info_list") or [])
+        workflow_payload = ((ctx.get("backend_payload") or {}).get("workflow") or {})
+        prompt_final = str((ctx.get("prompt") or {}).get("final") or "")
+        return {
+            "ok": True,
+            "trace": trace,
+            "elapsed_ms": round((time.time() - started) * 1000, 2),
+            "workflow": {"id": (wf or {}).get("id") or "", "backend": backend},
+            "stats": {"node_count": len(node_list),
+                      "workflow_nodes": len(workflow_payload),
+                      "prompt_chars": len(prompt_final)},
+            "context": {key: preview(ctx.get(key)) for key in
+                        ("request", "input", "prompt", "routing", "media",
+                         "artifact", "meta")},
+        }
 
     # ---------------- 设置（超分 / 插帧参数） ----------------
 
@@ -2769,7 +4025,7 @@ class Console:
             comfy_start.get("elapsed_s") if comfy["starting"] else 0)
         if comfy["starting"] and comfy_start.get("pid"):
             comfy["starting_pid"] = comfy_start.get("pid")
-        llm = llm_gateway.test(_effective_llm_config(base, data), timeout=6)
+        llm = _quick_llm(base, data)
         rh = secrets.runninghub_key_status(base)
         port_rows = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:

@@ -13,6 +13,43 @@ from updream_core import config_store, paths
 from .api_v2 import ApiError, Console
 
 
+LONGVIDEO_UNDER_CONSTRUCTION = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UpComfyUI · 长视频功能开发中</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         background: radial-gradient(1200px 600px at 20% 0%, #1a1030 0%, #0b0a17 55%, #070610 100%);
+         color: #f2f0ff; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+  .card { width: min(560px, calc(100vw - 48px)); padding: 40px 38px; border-radius: 20px;
+          border: 1px solid rgba(251, 114, 153, .28); background: rgba(20, 18, 36, .86);
+          box-shadow: 0 24px 80px rgba(0, 0, 0, .45); text-align: center; }
+  .badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px;
+           background: rgba(251, 114, 153, .14); color: #fb7299; font-size: 12px; letter-spacing: .5px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #fb7299; box-shadow: 0 0 10px #fb7299; }
+  h1 { margin: 20px 0 10px; font-size: 26px; }
+  p { margin: 0 0 8px; color: #a9a5c4; font-size: 13.5px; line-height: 1.75; }
+  a { display: inline-block; margin-top: 22px; padding: 10px 22px; border-radius: 10px;
+      background: #fb7299; color: #fff; font-size: 13px; text-decoration: none; }
+  a:hover { background: #ff86ac; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge"><span class="dot"></span>UNDER CONSTRUCTION</span>
+    <h1>长视频功能开发中</h1>
+    <p>该功能暂时下线维护，后续版本开放。</p>
+    <p>当前任务的视频生成、图片生成与端口映射均不受影响。</p>
+    <a href="/">返回控制台</a>
+  </div>
+</body>
+</html>"""
+
+
 class ConsoleServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -78,7 +115,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             mime += "; charset=utf-8"
         with open(absolute, "rb") as f:
             body = f.read()
-        # index.html 不缓存，避免控制台升级后仍加载旧导航；静态资源用版本查询串刷新
+        # 入口页不缓存，避免控制台升级后仍加载旧导航；静态资源用版本查询串刷新
         cache = "no-store" if rel_path == "index.html" else "no-cache"
         self._send(200, body, mime, cache=cache)
 
@@ -102,6 +139,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 self._serve_static("index.html")
+                return
+            if path in ("/longvideo", "/long-video"):
+                self._send(200, LONGVIDEO_UNDER_CONSTRUCTION, "text/html; charset=utf-8")
                 return
             if path.startswith("/static/"):
                 self._serve_static(path[len("/static/"):])
@@ -168,11 +208,23 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if rest == ["updream", "configs"]:
             self._send_json(200, console.updream_configs())
             return
+        if rest == ["updream", "models"]:
+            self._send_json(200, console.updream_models())
+            return
         if len(rest) >= 2 and rest[0] == "workflows":
             self._send_json(200, console.workflow_detail(rest[1]))
             return
+        if rest == ["mapping", "catalog"]:
+            self._send_json(200, console.mapping_catalog(query))
+            return
+        if rest == ["mapping", "cli-capabilities"]:
+            self._send_json(200, console.mapping_cli_capabilities(query))
+            return
         if rest == ["ports"]:
             self._send_json(200, console.ports())
+            return
+        if rest == ["pipelines"]:
+            self._send_json(200, console.pipelines())
             return
         if rest == ["ports", "status"]:
             self._send_json(200, console.port_status())
@@ -247,6 +299,21 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if rest == ["workflows", "scan"]:
             self._send_json(200, console.workflow_scan(body))
             return
+        if rest == ["pipelines", "save"]:
+            self._send_json(200, console.save_pipeline(body))
+            return
+        if rest == ["pipelines", "delete"]:
+            self._send_json(200, console.delete_pipeline(body))
+            return
+        if rest == ["pipelines", "bind"]:
+            self._send_json(200, console.bind_pipeline(body))
+            return
+        if rest == ["pipelines", "runtime"]:
+            self._send_json(200, console.save_pipeline_runtime(body))
+            return
+        if rest == ["pipelines", "dry-run"]:
+            self._send_json(200, console.dry_run_pipeline(body))
+            return
         if rest == ["updream", "import"]:
             self._send_json(200, console.import_updream())
             return
@@ -255,6 +322,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         if rest == ["updream", "detect"]:
             self._send_json(200, console.updream_detect(body))
+            return
+        if rest == ["updream", "models"]:
+            self._send_json(200, console.save_updream_model_mapping(body))
             return
         if rest == ["longvideo", "tasks"]:
             self._send_json(200, console.longvideo_submit(body))
@@ -355,6 +425,17 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if rest == ["probe", "port"]:
             self._send_json(200, console.probe_port(body))
             return
+        if len(rest) == 4 and rest[0] == "mapping" and rest[1] == "port" \
+                and rest[3] == "media":
+            self._send_json(200, console.set_port_media(rest[2], body))
+            return
+        if len(rest) == 4 and rest[0] == "mapping" and rest[1] == "port" \
+                and rest[3] == "cli-model":
+            self._send_json(200, console.set_port_cli_model(rest[2], body))
+            return
+        if len(rest) == 3 and rest[0] == "mapping" and rest[1] == "port":
+            self._send_json(200, console.save_port_mapping(rest[2], body))
+            return
         if rest == ["ports"]:
             self._send_json(200, console.save_port(body))
             return
@@ -410,6 +491,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 return
             if len(rest) == 3 and rest[0] == "templates":
                 self._send_json(200, self.console.delete_template(rest[1], rest[2]))
+                return
+            if len(rest) == 3 and rest[0] == "llm" and rest[1] == "endpoints":
+                self._send_json(200, self.console.delete_llm_endpoint(rest[2]))
                 return
             self._send_json(404, {"ok": False, "error": "未知 API：%s" % path})
         except Exception as exc:

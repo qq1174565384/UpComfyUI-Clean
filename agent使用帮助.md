@@ -1,9 +1,10 @@
 # UPdream ComfyUI 中转（本地 + 云端）· Agent 使用说明
 
-更新日期：2026-11-28
-适用范围：由 `workflows.json` 的 `ports` 决定，默认 10 个端口：
-云端视频 8000 / 8022，云端图片 8002，本地视频 8006 / 8008，
-本地图片 8004 / 8012 / 8014 / 8016 / 8020。
+更新日期：2026-12-02
+适用范围：由 `workflows.json` 的 `ports` 决定，当前配置 10 个端口：
+云端视频 8000，云端图片 8002，本地图片 8004 / 8034 / 8012，
+本地视频 8014 / 8032，CLI 视频 8030 / 8024 / 8008。
+端口数量、后端与绑定工作流以 8010「02 端口管理」为准，本文端口号只是当前快照。
 云端按次计费，Key 由请求头传入，代理不落盘；云端任务可以并发，本地任务串行。
 本机地址均指 http://127.0.0.1。
 
@@ -14,22 +15,22 @@ RunningHub 云端或本机 updream CLI，让同一个 UPdream 既能本地免费
 
 ```text
 UPdream
-  ├─ 8000 / 8022 云端视频 ─┐→ RunningHub OpenAPI（计费、可并发）
+  ├─ 8000        云端视频 ─┐→ RunningHub OpenAPI（计费、可并发）
   ├─ 8002        云端图片 ─┘
-  ├─ 8006 / 8008 本地视频 ─┐
-  ├─ 8004/8012/8014/8016/8020 本地图片 ─┤→ proxy_runninghub.py → 本机 ComfyUI 8188（免费、串行）
-  └─ updream_wan3 模式 ────┘→ 本机 updream CLI（wan-3.0）
+  ├─ 8014 / 8032 本地视频 ─┐
+  ├─ 8004 / 8034 / 8012 本地图片 ─┤→ proxy_runninghub.py → 本机 ComfyUI 8188（免费、串行）
+  └─ 8030 / 8024 / 8008 CLI 视频 ─┘→ 本机 updream CLI
 
-云端视频端口额外有长视频分支：命中「长视频：」前缀或强制开关
-  → LLM 拆段 → 逐段优化/生成/超分 → ffmpeg 拼接 → 按原异步协议回传
-
-云端视频可选 updream_wan3.0 模式：改走本机 updream CLI 的 wan-3.0
-  → 单段直出 / 长视频逐段生成 → 可选忽略 UPdream 分辨率（480P + 强制超分）
+长视频入口已从左侧导航移除，相关页面、后端代码与规则仅存档；
+普通视频按单段生成，恢复前不要引导用户使用长视频。
 
 8010 统一控制台（推荐入口）：http://127.0.0.1:8010/
-  → 管理底座、端口与工作流、模板、CLI 模型、备份迁移、日志与诊断
+  → 管理底座、端口与工作流、提示词模板、CLI 模型、备份迁移、日志与诊断
   → 只读写配置与做测试，不直接派发业务任务
 ```
+
+> 说明：旧端口 8006 / 8016 / 8020 / 8022 已不在当前配置；8014 当前存在（本地视频）。
+> 本文出现的端口号只是当前配置示例，增删改后一律以 8010「02 端口管理」为准。
 
 ## 统一控制台 8010（先看这里）
 
@@ -39,24 +40,29 @@ UPdream
 
 | 页面 | 用途 |
 |---|---|
-| 01 运行状态 | 控制台/ComfyUI/端口在线情况，一键重启、打开各端口首页 |
-| 02 生成资源（可折叠） | 汇总 ComfyUI 工作流库 / RunningHub 工作流库 / CLI 库；每个库页面右侧直接导入对应配置 |
-| ComfyUI 工作流库 | 只显示本地工作流：重命名、导出 JSON；右侧导入 ComfyUI 工作流，可勾选旧模型迁移 |
-| RunningHub 工作流库 | 只显示云端工作流：云端工作流 ID、endpoint 类型与 Key 状态；右侧导入 RunningHub 工作流 |
-| CLI 库 | 按平台展示 CLI 模型；右侧填写 CLI 命令、Key 与 `--help` 文本自动探测登记，每行可导出命令配置 |
-| 03 端口管理 | 端口增删改与排序；每个端口内联编辑后端（本地/云端/CLI）、工作流、长视频、提示词优化模板、超分、插帧。原「提示词模板」「设置」页已并入此处 |
-| 04 备份迁移 | 分类勾选导出/导入，可选同 ID 覆盖或跳过 |
-| 05 帮助 | 运行流程与调试错误码 |
-| 06 诊断 | 端口监听与占用 PID、重启端口/ComfyUI、配置校验 |
-| 07 控制台 | ComfyUI 与各端口的实时日志 |
+| 01 运行状态 | ComfyUI / LLM / updream 三列紧凑卡（上状态下配置）；端口监听表；工作流扫描告警条；启动/停止底座；Updream CLI 与客户端路径自动探测。 |
+| 02 端口管理 | 紧凑列表、行内编辑；拖动排序手柄 + 在线状态点；操作列「链路 / API / 删除」；右上角「新增端口 / 导入到 UPdream / 同步到 UPdream」；表头可拖动列宽。 |
+| 03 参数链路 | 单页：运行位置六链路带 + 参数卡片 + 提示词模板 / 三个工作流库 / 超分插帧面板 + 后处理卡片。 |
+| 04 控制台 | ComfyUI、各业务端口与汇总日志；行数 200/500/1000/2000、自动刷新、复制。 |
+| 05 诊断 | 健康总览、配置问题、端口健康表、原始诊断 JSON、AI 诊断助手。 |
+| 06 备份迁移 | 导出/导入生成资源 bundle；先预览再执行。 |
+| 07 帮助 | 页面说明、首次配置流程、错误码。 |
+
+已删除的导航项：模型管理、提示词管理、设置、执行流程、长视频任务页。
+旧入口 `#/updream-models`、`#/pipelines`、`#/mapping/<port>`、`#/flow`、
+`#/prompts-*`、`#/settings`、`#/ports-upscale`、`#/workflows`、`#/rh-workflows`、
+`#/cli` 都会重定向到 `#/chain`（部分会直接打开对应面板）。
 
 运行规则（重启业务端口后生效）：
 
 - 端口存在时，端口默认绑定优先于启动参数 `--workflow-id`；端口不存在时完全回退旧逻辑。
 - 本地与云端都勾选：提交前探测 ComfyUI `/queue`，空闲且可达走本地；本地忙/不可达走云端；
   云端缺 workflow_id 或 Key 时回到本地排队。只在提交前回退，提交后失败不跨后端重试。
-- 云端 Key 优先级：请求头 `Authorization` > 8010 底座配置 > 环境变量 > `~/.runninghub/keys.json`。
-- 长视频在选工作流之前判断，端口页可设关键词（默认 `长视频：`）或强制；拆段模板在端口页维护。
+- 云端 Key 优先级：请求头 `Authorization` > 8010 底座配置 > 环境变量 > `~/.runninghub/keys.json`
+  （默认 `enterprise` 用于 LLM、`consumer` 用于业务；也可用 `keys_name` 指定）。
+- 参数链路：一个端口一条链路，每张卡是
+  ① UPdream 参数 → ② 处理节点 → ③ ComfyUI 字段 / CLI 参数。
+  模型级映射与同模型端口共用；处理规则按端口保存，共享流水线保存时自动分叉。
 - 导入的工作流按来源进入 ComfyUI 或 RunningHub 工作流库；RunningHub 导入需填云端工作流 ID。
 - 诊断页的「重启 / 清理占用」由 8010 直接管理业务端口进程；会中断正在跑的任务，操作前有确认。
 
@@ -64,32 +70,63 @@ UPdream
 
 | 端口 | 后端 | 能力 | 协议 | 计费 | 并发 |
 |---|---|---|---|---|---|
-| 8000 / 8022 | RunningHub | 参考生视频（最多 9 图 + 3 音频） | Seedance 兼容，异步 | 按次 | 可并发 |
+| 8000 | RunningHub | MinimaxH3 标准 25 步 / 云端视频 | Seedance 兼容，异步 | 按次 | 可并发 |
 | 8002 | RunningHub | GPT-Image-2 文生图 / 编辑 | OpenAI Images，同步 | 按次 | 可并发 |
-| 8006 / 8008 | 本机 ComfyUI | H3 / 10Eros 参考生视频 | Seedance 兼容，异步 | 免费 | 串行 |
-| 8004 / 8012 / 8014 / 8016 / 8020 | 本机 ComfyUI | p-h3-image / Qwen 2.1 / Qwen Edit 2511 / FLUX.3 Klein / Illustrious XL | OpenAI Images，同步 | 免费 | 串行 |
+| 8004 | 本机 ComfyUI | p-h3-image 文生图（带参考图会 400） | OpenAI Images，同步 | 免费 | 串行 |
+| 8034 | 本机 ComfyUI | p-h3-image 图片编辑（必须带参考图） | OpenAI Images，同步 | 免费 | 串行 |
+| 8012 | 本机 ComfyUI | Qwen Image 2.1 Turbo 无审查 | OpenAI Images，同步 | 免费 | 串行 |
+| 8014 | 本机 ComfyUI | 本地 H3 UltraFast v80 | Seedance 兼容，异步 | 免费 | 串行 |
+| 8032 | 本机 ComfyUI | H3 极速 4 步 v11 | Seedance 兼容，异步 | 免费 | 串行 |
+| 8030 | Updream CLI | Wan 3.0 | Seedance 兼容，异步 | 按 Updream 积分 | 串行 |
+| 8024 | Updream CLI | Wan 3.0 | Seedance 兼容，异步 | 按 Updream 积分 | 串行 |
+| 8008 | Updream CLI | Seedance 2.5 草稿 | Seedance 兼容，异步 | 按 Updream 积分 | 串行 |
 
 任务流程：
 
 - 视频：POST 提交 → 返回 id → GET 轮询 → succeeded 拿 URL（云端可选自动超分）
 - 图片：POST 同步等待 → 直接返回 URL
+- 8004 只接受提示词，带参考图返回 400；8034 只接受图片编辑，无参考图返回 400，
+  输出尺寸跟随参考图（约 2K），不支持用 size 精确控尺寸。
+
+### 参数链路：单页三段式
+
+- 一个端口一条链路；页面顶部选端口，下面每个参数项一张卡。
+- 每张卡三段：① UPdream 参数 → ② 处理节点 → ③ ComfyUI 字段 / CLI 参数，带连线。
+- 处理节点按顺序执行，可上移 / 下移 / 停用 / 删除；失败自动回退原值。
+- 顶部「运行位置」六链路带：01 客户端 → 02 参数处理 → 03 提示词优化 →
+  04 生成 → 05 超分/插帧 → 06 回传；02/03/04/05 可点，站点即导航，01/06 不可点。
+- 切到 03/04/05 通用面板时不显示端口选择行；只有 02 参数处理页有端口工具条。
+- 参数处理（02）页顶部合并工具条包含：端口选择、媒体/后端、模型、
+  参数处理开关、筛选、已同步/保存。
+- 参数卡片默认只显示本端口用得上的项；可筛选「本端口相关 / 全部参数项 /
+  未接模型参数 / 有处理动作 / 只看问题 / 预留参数项」，带必填/已接/已映射标记和问题条。
+- prompt 行末尾有只读「LLM 优化」节点，点开切到 03 提示词模板面板。
+- 页面底部「后处理 · 超分 / 插帧」折叠卡：选方案、看全局参数、点「调参数」。
+- 转换由构建器执行：尺寸→像素、分辨率→像素、比例→ComfyUI 标签、秒→帧；
+  CLI 端口按自身参数适配。保存后按页面提示重启端口生效。
+  秒→帧不做 H3 的 17n+5 对齐，H3 工作流建议保持自动。
 
 | 关键文件 | 作用 |
 |---|---|
 | proxy_runninghub.py | 全部代理逻辑（多端口共用一份代码，靠 --port 区分） |
-| workflows.json | 所有配置：工作流 ID、节点映射、端口、底座、模板、长视频参数 |
+| workflows.json | 所有配置：工作流 ID、节点映射、端口、底座、模板、长视频参数（存档） |
+| data/pipelines.json | 参数处理流水线与端口绑定（参数链路保存时写入） |
+| data/interface_standards.json | UPdream 标准中间层槽位与 outputs |
 | admin_server.py / updream_admin/ | 8010 统一控制台：配置 API、页面与诊断 |
-| updream_core/ | 配置 schema/迁移、工作流仓库、运行时决策、导入解析、CLI 模型、模型迁移、ComfyUI/LLM 客户端 |
+| updream_core/ | 配置 schema/迁移、工作流仓库、运行时决策、导入解析、CLI 模型、参数链路、流水线 |
 | start_all.py / start_all.bat | 一键启动 ComfyUI + 全部已启用端口 |
-| long_video.py | 长视频拆段、逐段生成、超分、ffmpeg 拼接 |
-| prompt_rules_video.md | 视频提示词优化规则（模板库当前生效内容） |
-| prompt_rules_image.md | 图片提示词优化规则（8002 / 8004 共用，模板库当前生效内容） |
-| prompt_rules_longvideo.md | 长视频拆段规则（WebUI 可编辑） |
-| 架构图.html | 当前整体架构图（端口、后端、长视频链路、数据落点） |
-| workflows\ | 本地 ComfyUI 的 API 格式工作流；导入向导发布的工作流也放这里 |
-| cloud_export\ui_delivery\ | 10 份可导入 RunningHub 的 UI 格式工作流 |
-| start_all.bat / start_all.py | 一键启动 ComfyUI + 全部已启用端口（推荐） |
 | start_updream_console.bat | 启动 8010 统一控制台 |
+| long_video.py | 长视频拆段、逐段生成、超分、ffmpeg 拼接（入口已下线，代码存档） |
+| prompt_rules_video.md | 视频提示词优化规则（模板库当前生效内容） |
+| prompt_rules_image.md | 图片提示词优化规则（模板库当前生效内容） |
+| prompt_rules_longvideo.md | 长视频拆段规则（已下线，代码/规则存档） |
+| 架构图.html | 整体架构图（端口、后端、链路、数据落点；长视频链路为已下线存档） |
+| workflows\ | 本地 ComfyUI 的 API 格式工作流；导入向导发布的工作流也放这里 |
+| cloud_export\ui_delivery\ | 可导入 RunningHub 的 UI 格式工作流（历史导出） |
+| tools\param_slot_smoke.py | 参数槽位离线审计（不扣费），报告写 data/param_slot_smoke_report.* |
+| tools\connect_param_processing.py | 批量给端口接参数处理并开启正式执行 |
+| tools\verify_param_processing.py | 校验端口参数处理与后端参数构建 |
+| tools\pipeline_equiv_check.py | 流水线接口等价性校验（纯函数，不联网） |
 | Updream使用帮助.txt | 给人看的最简使用说明 |
 
 本地 ComfyUI 提交时，代理会把对应 UI 工作流回填本次实际参数（提示词/参考图/音频/比例/种子），
@@ -98,8 +135,8 @@ UPdream
 三条不变量：
 
 1. 请求头里的 RunningHub Key 优先；8010 底座配置的 Key 会写入 workflows.json（页面脱敏展示），只作兜底；也支持环境变量与 `~/.runninghub/keys.json`。
-2. 本地 8006/8004 共用一套 ComfyUI，同时只能跑一个任务；云端 8000/8002 不受本地显存限制。
-3. 视频模式和云端超分由 8000/8006 共用；本地图片模式只影响 8004。改完会影响其他任务，用完记得切回。
+2. 本地 8014/8032/8004/8034/8012 共用一套 ComfyUI，同时只能跑一个任务；云端 8000/8002 不受本地显存限制；8030/8024/8008 走 CLI。
+3. 视频模式与云端超分由云端视频端口共用；本地图片行为只影响本地图片端口。改完会影响其他任务，用完记得切回。
 
 ---
 
@@ -111,17 +148,17 @@ UPdream
 |---|---|---|
 | 代理在线（云端视频） | GET http://127.0.0.1:8000/api/status | backend=runninghub，含 cloud_deploy |
 | 代理在线（云端图片） | GET http://127.0.0.1:8002/api/status | 同上 |
-| 代理在线（本地视频） | GET http://127.0.0.1:8006/api/status | active_workflow / backend=comfyui |
+| 代理在线（本地视频） | GET http://127.0.0.1:8014/api/status | active_workflow / backend=comfyui |
 | 代理在线（本地图片） | GET http://127.0.0.1:8004/api/status | 同上 |
-| ComfyUI 在线 | GET http://127.0.0.1:8006/api/comfyui | available=true |
+| ComfyUI 在线 | GET http://127.0.0.1:8014/api/comfyui | available=true |
 | ComfyUI 原生 | GET http://127.0.0.1:8188/system_stats | HTTP 200 |
 
-鉴权：本地 8004/8006 带 `Authorization: Bearer local`（任意非空即可）；云端 8000/8002 必须带真实的 RunningHub Key。
+鉴权：本地端口带 `Authorization: Bearer local`（任意非空即可）；云端 8000/8002 必须带真实的 RunningHub Key。
 费用：本地端口不计费；云端按次扣 RunningHub 余额。
-提示词优化引擎在 8006 网页选择，云端 RunningHub LLM 会联网并消耗企业 Key；
-也可选本地 Qwen3-VL（ComfyUI）或本地 LM Studio（OpenAI 兼容接口，默认 127.0.0.1:1234）；
-引擎全局共用；视频模板由 8000 / 8006 共用，图片开关与规则由 8002 / 8004 共用。
-注意：本地 8006/8004 共用一套 ComfyUI，视频和图片共用显存，同一时间只会跑一个任务，其余排队；云端 8000/8002 不受本地显存限制。
+提示词优化按端口配置：开关在「02 端口管理」行内选择，模板在「03 参数链路 → 03 提示词优化」维护；
+引擎可选 RunningHub 云端 LLM、本地 Qwen3-VL（ComfyUI）或本地 LM Studio（OpenAI 兼容接口，默认 127.0.0.1:1234）；
+失败自动回退原文。云端 LLM 需要企业 Key，优先用用户级 `~/.runninghub/keys.json`。
+注意：本地多个端口共用一套 ComfyUI，视频和图片共用显存，同一时间只会跑一个任务，其余排队；云端 8000/8002 不受本地显存限制。
 
 ---
 
@@ -129,32 +166,42 @@ UPdream
 
 | 端口 | 协议 | 调用方式 | Key |
 |---|---|---|---|
-| 8000 / 8006 | Seedance（火山方舟）兼容 | 异步：提交拿 id，再轮询 | 8000 真实 RunningHub Key；8006 任意 |
-| 8002 / 8004 | OpenAI Images API | 同步：一次请求等到结果 | 8002 真实 RunningHub Key；8004 任意 |
+| 8000（云端视频）/ 8014、8032（本地视频） | Seedance（火山方舟）兼容 | 异步：提交拿 id，再轮询 | 云端真实 RunningHub Key；本地任意非空 |
+| 8002（云端图片）/ 8004、8034、8012（本地图片） | OpenAI Images API | 同步：一次请求等到结果 | 云端真实 RunningHub Key；本地任意非空 |
+| 8030 / 8024 / 8008（CLI 视频） | Seedance 兼容 | 异步 | 任意非空（CLI 自己用 Updream 登录态） |
 
-8002/8004 自动判断：请求里带图片 → 图片编辑；只有提示词 → 文生图。
+8002/8004 等图片端口自动判断：请求里带图片 → 图片编辑；只有提示词 → 文生图。
 模型名不参与代理路由；但 UPdream 客户端可能校验，建议照客户端配置示例填（视频 Seedance 2.5，图片 GPT Image 2）。
 
 全局设置（改完会影响所有任务，用完记得切回）：
 
 | 设置 | 配置键 | 可选值 | 切换接口 |
 |---|---|---|---|
-| 视频模式（8000/8006 共用） | settings.output_policy.video_mode | standard / ultrafast4v80 / pika_ref2va / pika_ref2va_user_mp / pika_taomate / h3_exp_01_encoder、h3_exp_02_10eros_fl2va、h3_exp_03_10eros_ref2va、h3_exp_04_eros_lora（仅 8006）/ updream_wan3.0、magi2（仅 8000） | POST /api/video-mode（旧 /api/local-mode 等价） |
-| 本地图片模式 | settings.local_image_mode | standard / fast / qwen / qwen2511 / flux3 / illustrious（仅 8004） | POST 8004 /api/local-image-mode |
+| 云端视频模式 | settings.output_policy.video_mode | standard / ultrafast4v80 / pika_ref2va / pika_ref2va_user_mp / pika_taomate / updream_wan3.0 / magi2 | POST /api/video-mode（旧 /api/local-mode 等价） |
+| 本地图片模式 | settings.local_image_mode | standard / fast / qwen / qwen2511 / flux3 / illustrious | POST 8004 /api/local-image-mode |
 | 云端超分 | settings.output_policy.upscale | off / rtx / seedvr2 / relayvsr | POST 8000 /api/local-upscale |
+
+> 历史说明：H3 无审查实验模式（h3_exp_01_encoder 等）曾只在旧本地视频端口
+> （已移除的 8006）露出，当前配置不再使用；8.2.1 仅作技术存档。
 
 提示词优化在网页里配置，Agent 调接口时不需要传；模式切换用上表的接口：
 
-- 提示词模板：8006 视频可选「默认中文」「默认英文」或自定义模板，选择即应用；英文模板台词仍保留原文。
-- 图片提示词优化：8002 / 8004 图片页共用独立开关与规则 `prompt_rules_image.md`（默认关闭）；开启后两端口走同一引擎，失败自动回退原文。
+- 提示词模板在「03 参数链路 → 03 提示词优化」维护，视频/图片分开；每个端口在
+  「02 端口管理」选择自己的模板，选择即应用；英文模板台词仍保留原文。
+- 图片提示词优化同样按端口配置（8002 / 8004 / 8034 / 8012 各自开关），
+  规则文件 `prompt_rules_image.md`；开启后失败自动回退原文。
 
 ---
 
-## 2. 本地视频 8006
+## 2. 本地视频端口（示例 8014 / 8032）
+
+> 说明：8014、8032 是当前配置里的本地视频端口，实际绑定工作流以「02 端口管理」为准。
+> 下文的端口号与模式名沿用历史示例；旧 8006 的 H3 实验模式说明仅作技术存档（见 8.2.1）。
+> 提交/轮询协议（Seedance 兼容）对所有本地视频端口一致。
 
 ### 2.1 提交任务
 
-POST http://127.0.0.1:8006/api/v3/contents/generations/tasks
+POST http://127.0.0.1:8014/api/v3/contents/generations/tasks
 （代理只校验路径以 /contents/generations/tasks 结尾，前缀可不同）
 
 请求头：Authorization: Bearer local，Content-Type: application/json
@@ -167,8 +214,8 @@ POST http://127.0.0.1:8006/api/v3/contents/generations/tasks
   "content": [
     {"type": "text", "text": "图1的女孩在雨夜街头奔跑，霓虹反光，手持镜头跟随"},
     {"type": "image_url", "image_url": {"url": "http://127.0.0.1:8004/comfy/view?filename=xxx.png&type=output"}},
-    {"type": "image_url", "image_url": {"url": "http://127.0.0.1:8006/comfy/view?filename=coat.png&type=input"}},
-    {"type": "audio_url", "audio_url": {"url": "http://127.0.0.1:8006/comfy/view?filename=voice.wav&type=input"}}
+    {"type": "image_url", "image_url": {"url": "http://127.0.0.1:8014/comfy/view?filename=coat.png&type=input"}},
+    {"type": "audio_url", "audio_url": {"url": "http://127.0.0.1:8014/comfy/view?filename=voice.wav&type=input"}}
   ],
   "ratio": "16:9",
   "duration": 5,
@@ -205,7 +252,7 @@ POST http://127.0.0.1:8006/api/v3/contents/generations/tasks
 
 ### 2.2 轮询结果
 
-GET http://127.0.0.1:8006/api/v3/contents/generations/tasks/{id}
+GET http://127.0.0.1:8014/api/v3/contents/generations/tasks/{id}
 （同一请求头；间隔建议 3~5 秒）
 
 | status | 含义 | 处理 |
@@ -221,27 +268,30 @@ GET http://127.0.0.1:8006/api/v3/contents/generations/tasks/{id}
 ### 2.3 提示词写法
 
 - 默认开启「提示词优化」：写自然语言分镜即可（"图1的人物走进图2的房间，镜头缓慢推近"），代理会扩写成官方 H3 格式并补上 <Picture i> 标签。
-- 提示词模板在 8006 网页选择：「默认中文」「默认英文」或自定义模板，选择即应用；英文模板输出英文分镜正文，台词仍保留原语言。Agent 不需要传语言参数。
-- 优化引擎也在 8006 网页选择，云端 RunningHub LLM / 本地 Qwen3-VL（ComfyUI，可读参考图）/ 本地 LM Studio 由 8000 和 8006 共用；云端引擎下可选模型 DeepSeek V4.1 Flash（默认）/ Doubao Seed 2.1 Pro；网页可编辑、新增模板并恢复默认。
+- 提示词模板在「03 参数链路 → 03 提示词优化」维护，端口在「02 端口管理」行内选择：
+  「默认中文」「默认英文」或自定义模板，选择即应用；英文模板输出英文分镜正文，台词仍保留原语言。Agent 不需要传语言参数。
+- 优化引擎在同一面板选择：云端 RunningHub LLM / 本地 Qwen3-VL（ComfyUI，可读参考图）/
+  本地 LM Studio；模板可编辑、新增并恢复默认。云端引擎可选模型 DeepSeek V4.1 Flash（默认）/
+  Doubao Seed 2.1 Pro，需要有效的企业 Key（用户级 `~/.runninghub/keys.json`）。
 - LM Studio 默认连 `http://127.0.0.1:1234/v1`，模型名留空会自动取第一个非 embedding 模型；需要读参考图时在 LM Studio 加载视觉模型。默认带 `reasoning_effort=none`，避免本地推理模型把上下文耗在思考上。
 - 如果关掉优化，就必须自己按官方格式写，并用 <Picture 1>、<Audio 1> 指代参考素材，否则模型可能不认参考图。
 - 每个镜头建议单独一次任务；不要在一条提示词里塞多个场景。
 
 ### 2.4 切换出片模式（全局持久化）
 
-POST http://127.0.0.1:8006/api/local-mode
+POST http://127.0.0.1:8014/api/local-mode
 （8000 上等价的接口是 /api/video-mode，两者写同一个设置）
 
 ```json
 {"mode": "ultrafast4v80"}
 ```
 
-8006 可选 5 种常规模式 + 4 种 H3 无审查实验模式；8000 为 5 种常规模式 + 2 种云端模式：
-standard / ultrafast4v80 / pika_ref2va / pika_ref2va_user_mp / pika_taomate；
-实验模式 h3_exp_01_encoder / h3_exp_02_10eros_fl2va / h3_exp_03_10eros_ref2va / h3_exp_04_eros_lora（仅 8006）。
-standard = 25 步 + EasyCache；ultrafast4v80 = 社区 5 步极速模板；实验模式见 8.2.1。
+旧本地视频端口（8006）历史上可选 5 种常规模式 + 4 种 H3 无审查实验模式；
+当前配置不再保留这些实验模式，本地视频以「02 端口管理」里绑定的工作流为准：
+standard / ultrafast4v80 / pika_ref2va / pika_ref2va_user_mp / pika_taomate。
+standard = 25 步 + EasyCache；ultrafast4v80 = 社区 5 步极速模板；实验模式说明见 8.2.1（仅存档）。
 切换写入 settings.output_policy.video_mode，下一个任务生效，重启后保留。
-这是全局设置，改完记得切回，避免影响其他任务。
+这是全局设置，改完记得切回，避免影响其他任务；当前是否生效取决于端口绑定与后端。
 
 ### 2.5 常见错误
 
@@ -255,14 +305,14 @@ standard = 25 步 + EasyCache；ultrafast4v80 = 社区 5 步极速模板；实�
 
 ### 2.6 云端视频 8000（并发，按次计费）
 
-协议与 8006 完全一致，只是后端换成 RunningHub：
+协议与 8014 完全一致，只是后端换成 RunningHub：
 
 - 提交：POST http://127.0.0.1:8000/contents/generations/tasks
 - 轮询：GET http://127.0.0.1:8000/contents/generations/tasks/{id}
 - 请求头：Authorization: Bearer <RunningHub 个人 Key>（必须是真实 Key，本地端口才可任意填）
 - 请求体字段与 2.1 相同：content + ratio + duration + resolution/megapixels
 
-云端模式（写入 settings.output_policy.video_mode，8000/8006 共用）：
+云端模式（写入 settings.output_policy.video_mode，8000/8014 共用）：
 
 | 模式 | 说明 |
 |---|---|
@@ -287,7 +337,7 @@ rtx_sr / rtx_interp / rtx_sr_interp 三份工作流。超分失败会回退原�
 
 并发说明：
 - 云端每个请求独立提交到 RunningHub，可同时跑多个，上限取决于账号并发额度；
-- 本地 8006 共用一套 ComfyUI，会排队；
+- 本地 8014 共用一套 ComfyUI，会排队；
 - 云端任务的“生成→超分”状态在代理内存里，任务期间不要重启代理。
 
 常见云端错误：
@@ -304,7 +354,10 @@ rtx_sr / rtx_interp / rtx_sr_interp 三份工作流。超分失败会回退原�
 标准 230s vs 226s；UltraFast 83s vs 127s；ref2va 94s vs 64s；
 user_mp 106s vs 85s；TaoMate 88s vs 64s。完整表与结论见本文 8.4。
 
-### 2.7 长视频模式（仅 8000）
+### 2.7 长视频模式（已下线，仅技术存档）
+
+> 长视频入口已从左侧导航移除，相关页面、后端代码与规则仅作存档；当前普通视频按单段生成，
+> 不要引导用户按长视频方式使用。以下为历史实现说明。
 
 触发条件（满足其一）：
 
@@ -312,7 +365,7 @@ user_mp 106s vs 85s；TaoMate 88s vs 64s。完整表与结论见本文 8.4。
 - 8000 首页勾选“所有任务强制走长视频”。
 
 命中后忽略 UPdream 传来的 duration，但协议不变：仍然是 POST 提交拿 id、GET 轮询。
-8006 不支持长视频，带前缀会按普通单段处理。
+8014 不支持长视频，带前缀会按普通单段处理。
 
 处理流程：
 
@@ -351,20 +404,23 @@ user_mp 106s vs 85s；TaoMate 88s vs 64s。完整表与结论见本文 8.4。
 
 限制：
 
-- 8006 不支持长视频；本地测试请去掉前缀。
+- 8014 不支持长视频；本地测试请去掉前缀。
 - 并发 10 是参数上限，RunningHub 账号队列更小时会自动排队，不是卡死。
 - 任务进行中不要重启代理，否则逐段生成、超分与拼接状态会丢。
 
 ### 2.8 提示词模板与规则
 
-- WebUI“视频提示词优化”里的模板下拉只列真实模板；选中的模板就是当前生效规则，选择即应用。
+- 「03 参数链路 → 03 提示词优化」里的模板下拉只列真实模板；端口在「02 端口管理」
+  行内选中哪个模板，哪个就是当前生效规则，选择即应用。
 - 编辑后点“保存”会同时更新该模板和当前生效规则；不再有“只改当前规则、不写模板”的入口。
-- 拆段规则是独立文件 `prompt_rules_longvideo.md`，不跟视频优化模板混用。
+- 拆段规则是独立文件 `prompt_rules_longvideo.md`，不跟视频优化模板混用（长视频已下线，规则存档）。
 - 表演时序统一用 `[起-止s]: 动作` 时间段，不再用 0s / 1s / 5s 这类孤立时间点。
 
-### 2.9 Updream CLI + Wan3.0 独立长视频
+### 2.9 Updream CLI + Wan3.0 独立长视频（已下线，仅存档）
 
-适用于：不经过 8000/8006，直接用本机 updream CLI 调 Updream 的 `wan-3.0`，
+> 长视频入口已下线，本节脚本与流程仅作技术存档，不要引导用户使用。
+
+适用于：不经过代理端口，直接用本机 updream CLI 调 Updream 的 `wan-3.0`，
 再在本地做拆段、提示词优化、RunningHub 超分、ffmpeg 拼接和画布回传。
 
 前置：
@@ -415,8 +471,8 @@ $py = "ComfyUI_windows_portable\python_embeded\python.exe"  # 相对程序目录
 
 ### 2.10 8000 的 Updream Wan3.0 模式（updream_wan3.0）
 
-8000 首页“云端视频模式”下拉新增 `Updream Wan3.0`（variant `updream_wan3.0`，
-仅 8000 可选，8006 不显示也不接受）。选中后该端口的所有视频任务改走本机 updream CLI
+8000 云端视频端口可选「云端视频模式」里的 `Updream Wan3.0`（variant `updream_wan3.0`，
+仅 8000 可选，本地视频端口不显示也不接受）。选中后该端口的所有视频任务改走本机 updream CLI
 的 `wan-3.0`，不再提交 RunningHub 工作流；UPdream 侧提交/轮询协议完全不变。
 
 单段与长视频自动分流：
@@ -459,8 +515,8 @@ $py = "ComfyUI_windows_portable\python_embeded\python.exe"  # 相对程序目录
 
 ### 2.11 8000 的 Magi-2 模式（magi2）
 
-8000 首页“云端视频模式”下拉新增 `Magi-2 参考生视频`（variant `magi2`，
-工作流 id `runninghub_magi2`，仅 8000；8006 不可选）。
+8000 云端视频端口可选「云端视频模式」里的 `Magi-2 参考生视频`（variant `magi2`，
+工作流 id `runninghub_magi2`，仅云端视频端口可用；本地视频端口不可选）。
 
 - 后端：RunningHub 标准模型 API
   `POST /openapi/v2/sand-ai/magi-2/reference-to-video`；查询沿用 `/openapi/v2/query`，
@@ -497,7 +553,7 @@ POST http://127.0.0.1:8004/v1/images/generations
 | size | 只用于决定画幅，如 1024x1024 / 1536x1024 / 1024x1536；自动吸附到 1:1、4:3、3:2、16:9、3:4、2:3、9:16、21:9 |
 | quality | low=1MP，medium=4MP，high=8MP |
 | resolution | 1k/1mp=1MP，2k/4mp=4MP，4k/8mp=8MP；与 quality 二选一，resolution 优先 |
-| n | 只出 1 张，传其它值无效 |
+| n | 生成数量，1–10，默认 1；也接受 count / num_images。默认串行逐张执行；云端按张计费 |
 | model | 不校验 |
 
 不传分辨率时默认 4MP；上限 8MP；16 GB 显存建议不超过 4MP。
@@ -537,7 +593,7 @@ curl.exe -X POST http://127.0.0.1:8004/v1/images/edits ^
   "prompt": "把图1的背景换成雪山，人物服装保持图2",
   "image": [
     "http://127.0.0.1:8004/comfy/view?filename=base.png&type=output",
-    "http://127.0.0.1:8006/comfy/view?filename=ref_coat.png&type=input"
+    "http://127.0.0.1:8014/comfy/view?filename=ref_coat.png&type=input"
   ],
   "size": "1024x1024"
 }
@@ -553,7 +609,7 @@ curl.exe -X POST http://127.0.0.1:8004/v1/images/edits ^
 
 本地文件怎么喂给代理：代理只认 http(s) URL（不支持 file:// 或本地路径）。把文件放进
 ComfyUI_windows_portable\ComfyUI\input\（音频/图片）或 output\，再用
-http://127.0.0.1:8006/comfy/view?filename=文件名&type=input|output 引用即可；
+http://127.0.0.1:8014/comfy/view?filename=文件名&type=input|output 引用即可；
 multipart 的 -F image=@本地文件 不受此限制，会直接读本地文件。
 
 ### 3.3 切换出图模式（全局持久化）
@@ -607,14 +663,15 @@ qwen2511 依赖 ComfyUI-GGUF 自定义节点和 `gguf` Python 包（已安装）
 
 错误处理：401 检查 Key；余额/并发不足看 RunningHub 账号；缺模型参考 8.3 的兜底。
 
-### 3.6 图片提示词优化（8002 / 8004 共用）
+### 3.6 图片提示词优化（按端口配置）
 
-- 开关与配置：`settings.prompt_enhancer_image`（`enabled`，可选 `rules_file` / `max_images`）；两个图片端口共用，改一次两边生效，默认关闭。
+- 开关与模板：每个图片端口在「02 端口管理」行内单独开关并选择模板；模板内容在
+  「03 参数链路 → 03 提示词优化」的图片模板里维护。默认关闭。
 - 规则文件：`prompt_rules_image.md`；模板库与历史在 `rules_history/image/`，内置模板「默认图片」来自 `prompt_templates/image/默认图片.md`。
 - 引擎沿用全局 `settings.prompt_enhancer_engine`（runninghub / comfyui / lmstudio）；在任意页面切换引擎都会同时影响图片与视频。
 - 注入位置：画幅/分辨率确定后、提交工作流前；只把 http(s) URL 参考图送多模态，multipart 二进制只参与出图。
 - 失败不阻断：优化失败、超时或返回空内容时自动回退原文并照常出图；优化结果按 scope=image 进提示词缓存，可在页面清空。
-- WebUI：8002 / 8004 图片页显示「图片提示词优化」卡，可开关、编辑规则、选模板、恢复默认；视频页文案不变。
+- 界面：端口管理行内可开关、选模板；参数链路 03 站点可编辑模板内容、选 LLM；各端口配置互不影响。
 - Qwen 模式同样走该优化（纯文生图）；Qwen 工作流本身不做二次扩写。
 
 ---
@@ -623,14 +680,14 @@ qwen2511 依赖 ComfyUI-GGUF 自定义节点和 `gguf` Python 包（已安装）
 
 | 场景 | 建议 |
 |---|---|
-| 分镜草稿 / 快速试错 | 8006 视频 ultrafast4v80 + 480p + 4~5s；8004 图片 fast + 1MP |
-| 正式出片（本地） | 8006 视频 standard + 720p；8004 图片 standard + 4MP |
+| 分镜草稿 / 快速试错 | 8014 视频 ultrafast4v80 + 480p + 4~5s；8004 图片 fast + 1MP |
+| 正式出片（本地） | 8014 视频 standard + 720p；8004 图片 standard + 4MP |
 | 正片/局部重绘 | 8004 图片 standard（带参考图编辑） |
 | 无审查 / 二次元写实 | 8004 图片 qwen（文生图 / 图片编辑，默认 1MP、上限 4MP，原文提示词） |
 | 批量出片 / 交付 | 8000 + pika_ref2va_user_mp，480p/720p 多任务并发提交 |
 | 云端质量优先 | 8000 + standard（1080P 收尾）或 pika_taomate（固定 720P） |
 | 云端超分 | rtx 快；seedvr2 质量好但慢；relayvsr 折中；失败自动回退原片 |
-| 成本控制 | 先在 8006 试提示词，定稿再上 8000；云端单条约 0.14~0.38 元 |
+| 成本控制 | 先在 8014 试提示词，定稿再上 8000；云端单条约 0.14~0.38 元 |
 | 人物一致性 | 参考图控制在 3~4 张；每张 1MP 约 +2.7% 采样 token，9 张全满约 +24% |
 | 大图参考 | 直接传原图，工作流会自动缩到生成面积（只缩不放），不用自己压 |
 | 需要转场/多镜头 | 拆成多次任务，视频之间用同一套参考图保持一致性 |
@@ -644,18 +701,18 @@ qwen2511 依赖 ComfyUI-GGUF 自定义节点和 `gguf` Python 包（已安装）
 |---|---|---|
 | POST | 8000 /contents/generations/tasks | 提交云端视频任务（需真实 RunningHub Key） |
 | GET | 8000 /contents/generations/tasks/{id} | 查询云端视频任务 |
-| POST | 8000 /api/video-mode | 切换视频模式（8006 含 4 种 H3 实验模式；8000 含 updream_wan3.0 / magi2；设置共用） |
+| POST | 8000 /api/video-mode | 切换云端视频模式（8000 含 updream_wan3.0 / magi2；旧 H3 实验模式已随 8006 移除，仅存档；设置共用） |
 | POST | 8000 /api/updream-wan3 | Wan3.0 是否忽略 UPdream 分辨率（480P + 强制超分） |
 | POST | 8000 /api/local-upscale | 切换云端超分 off/rtx/seedvr2/relayvsr |
 | GET | 8000 /api/status | 云端视频状态（含 cloud_deploy） |
 | POST | 8002 /v1/images/generations | 云端文生图（需真实 RunningHub Key） |
 | POST | 8002 /v1/images/edits | 云端图片编辑 |
 | GET | 8002 /api/status | 云端图片状态 |
-| POST | 8006 /api/v3/contents/generations/tasks | 提交本地视频任务 |
-| GET | 8006 /api/v3/contents/generations/tasks/{id} | 查询本地视频任务 |
-| POST | 8006 /api/local-mode | 切换视频模式（旧接口，等价 /api/video-mode） |
-| GET | 8006 /api/status | 查看当前工作流与 ComfyUI 地址 |
-| GET | 8006 /api/comfyui | ComfyUI 是否可用 |
+| POST | 8014 /api/v3/contents/generations/tasks | 提交本地视频任务 |
+| GET | 8014 /api/v3/contents/generations/tasks/{id} | 查询本地视频任务 |
+| POST | 8014 /api/local-mode | 切换视频模式（旧接口，等价 /api/video-mode） |
+| GET | 8014 /api/status | 查看当前工作流与 ComfyUI 地址 |
+| GET | 8014 /api/comfyui | ComfyUI 是否可用 |
 | POST | 8004 /v1/images/generations | 本地文生图（同步） |
 | POST | 8004 /v1/images/edits | 本地图片编辑（同步，multipart 或 JSON URL） |
 | POST | 8004 /api/local-image-mode | 切换本地图片模式 standard/fast/qwen/qwen2511/flux3/illustrious |
@@ -670,20 +727,22 @@ qwen2511 依赖 ComfyUI-GGUF 自定义节点和 `gguf` Python 包（已安装）
 | 内容 | 位置 |
 |---|---|
 | 主配置 | `<项目根>\workflows.json`（整包可搬移，不含绝对路径） |
-| 视频模式（8000/8006 共用） | settings.output_policy.video_mode（旧键 settings.local_h3_variant 会同步保留） |
+| 视频模式 | settings.output_policy.video_mode（云端视频端口生效；旧键 settings.local_h3_variant 会同步保留） |
 | 本地图片模式 | settings.local_image_mode（standard / fast / qwen / qwen2511 / flux3 / illustrious） |
 | 云端超分 | settings.output_policy.upscale + settings.cloud_upscale.workflow_ids |
-| 工作流 ID | workflows[].workflow_id（云端 5 个 + 超分 5 个） |
+| 工作流 ID | workflows[].workflow_id（云端工作流与超分工作流） |
 | ComfyUI 地址 / 等待时间 | settings.comfyui_url / settings.comfyui_wait |
-| 提示词优化 | settings.prompt_enhancer_engine（runninghub / comfyui 共用）+ settings.prompt_enhancer_local（enabled / rules_file / qwen3vl_model） |
-| 图片提示词优化（8002/8004 共用） | settings.prompt_enhancer_image（enabled / rules_file）+ 共用 settings.prompt_enhancer_engine；规则 prompt_rules_image.md |
-| 长视频参数 | settings.long_video（enabled / force_all / max_total_seconds / max_segments / segment_min / segment_max / segment_default / concurrency / upscale_timing） |
+| 提示词优化 | settings.prompt_enhancer_engine（runninghub / comfyui / lmstudio）+ settings.prompt_enhancer_local；开关与模板按端口保存在 ports[].enhancer |
+| 图片提示词优化 | 按端口保存在 ports[].enhancer；规则 prompt_rules_image.md；模板库 prompt_templates\image |
+| 参数链路 | data/pipelines.json（流水线 + 端口绑定）+ data/interface_standards.json（标准中间层槽位） |
+| 长视频参数（存档） | settings.long_video（enabled / force_all / max_total_seconds / max_segments / segment_min / segment_max / segment_default / concurrency / upscale_timing） |
 | Updream Wan3.0 | settings.updream_wan3（ignore_resolution / model / cli / project）；工作流 id `updream_wan3` |
-| 长视频拆解规则 | prompt_rules_longvideo.md（WebUI 可编辑；固定输出格式写死在 long_video.py） |
-| 长视频状态 / 分段 | %TEMP%\updream_longvideo\<taskId>（state.json / prompts / 分段 / 成片） |
+| 长视频拆解规则（存档） | prompt_rules_longvideo.md；固定输出格式写死在 long_video.py |
+| 长视频状态 / 分段（存档） | %TEMP%\updream_longvideo\<taskId>（state.json / prompts / 分段 / 成片） |
+| 参数槽位审计报告 | data/param_slot_smoke_report.md / .json（tools/param_slot_smoke.py 生成） |
 | WebUI 文案与标签 | ui_texts.json / ui_labels.json |
 | 架构图 | 架构图.html |
-| 端口 | workflows.json 的 ports（默认 8000/8002/8004/8006/8008/8012/8014/8016/8020/8022） |
+| 端口 | workflows.json 的 ports（当前快照 8000/8002/8004/8008/8012/8014/8024/8030/8032/8034；以「02 端口管理」为准） |
 | 出片目录 | ComfyUI_windows_portable\ComfyUI\output |
 | 运行日志 | %TEMP%\runninghub_proxy.log |
 | 人工配置说明 | Updream使用帮助.txt |
@@ -696,11 +755,11 @@ qwen2511 依赖 ComfyUI-GGUF 自定义节点和 `gguf` Python 包（已安装）
 视频（提交 + 轮询）：
 
 ```bash
-curl.exe -X POST http://127.0.0.1:8006/api/v3/contents/generations/tasks ^
+curl.exe -X POST http://127.0.0.1:8014/api/v3/contents/generations/tasks ^
   -H "Authorization: Bearer local" -H "Content-Type: application/json" ^
-  -d "{\"content\":[{\"type\":\"text\",\"text\":\"图1的人物缓缓回头，特写\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"http://127.0.0.1:8006/comfy/view?filename=a.png&type=input\"}}],\"ratio\":\"16:9\",\"duration\":5,\"resolution\":\"480p\"}"
+  -d "{\"content\":[{\"type\":\"text\",\"text\":\"图1的人物缓缓回头，特写\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"http://127.0.0.1:8014/comfy/view?filename=a.png&type=input\"}}],\"ratio\":\"16:9\",\"duration\":5,\"resolution\":\"480p\"}"
 
-curl.exe -H "Authorization: Bearer local" http://127.0.0.1:8006/api/v3/contents/generations/tasks/你的id
+curl.exe -H "Authorization: Bearer local" http://127.0.0.1:8014/api/v3/contents/generations/tasks/你的id
 ```
 
 图片（文生图）：
@@ -719,17 +778,17 @@ curl.exe -X POST http://127.0.0.1:8004/v1/images/generations ^
 
 UPdream → 本地代理 → 两种后端：
 
-- 8006：本机 ComfyUI 8188，排队串行，不花钱；
+- 本地视频端口（当前 8014 / 8032）：本机 ComfyUI 8188，排队串行，不花钱；
 - 8000：RunningHub OpenAPI，按次计费，可并发。
 
-云端每个请求独立提交，拿到 taskId 后由 UPdream 轮询；并发上限取决于 RunningHub 账号额度，不是代理。8000 在本机只做上传和轮询，几乎不占显存，可以和 8006 的本地任务同时跑。代理不保存 Key，Key 来自请求头 Authorization: Bearer。
+云端每个请求独立提交，拿到 taskId 后由 UPdream 轮询；并发上限取决于 RunningHub 账号额度，不是代理。8000 在本机只做上传和轮询，几乎不占显存，可以和本地视频端口的任务同时跑。代理不保存 Key，Key 来自请求头 Authorization: Bearer。
 
-长视频也走 8000，但每段提交会串行化，并对 421 队列上限自动退避重试；
+旧长视频曾走 8000，但每段提交会串行化，并对 421 队列上限自动退避重试（已下线，仅存档）；
 实际吞吐受 RunningHub 账号队列限制，`concurrency=10` 只是参数上限。
 
 ### 8.2 视频模式与超分
 
-模式写在 settings.output_policy.video_mode，8000/8006 共用：
+模式写在 settings.output_policy.video_mode，对云端视频端口生效：
 
 | variant | 说明 |
 |---|---|
@@ -738,17 +797,17 @@ UPdream → 本地代理 → 两种后端：
 | pika_ref2va | Pika H3 Flex 参考生视频 6 步 |
 | pika_ref2va_user_mp | Pika 手动 MP 6 步（默认） |
 | pika_taomate | Pika 一采 + TaoMate3 二采，固定输出 720P |
-| updream_wan3.0 | 仅 8000：本机 updream CLI 调 wan-3.0；可选忽略分辨率（480P + 强制 RTX 超分） |
-| magi2 | 仅 8000：RunningHub 标准模型 API Magi-2；1080p、原生音效、4~30 秒 |
-| h3_exp_01_encoder | 仅 8006：标准 fl2va 底模 + abliterated GGUF 编码器；25 步 |
-| h3_exp_02_10eros_fl2va | 仅 8006：10Eros fl2va int8 + abliterated 编码器；25 步 |
-| h3_exp_03_10eros_ref2va | 仅 8006：10Eros ref2va int8 + abliterated 编码器；25 步 |
-| h3_exp_04_eros_lora | 仅 8006：标准 fl2va + 现有 Eros turbo LoRA 0.5；euler 10 步 |
+| updream_wan3.0 | 本机 updream CLI 调 wan-3.0；可选忽略分辨率（480P + 强制 RTX 超分） |
+| magi2 | RunningHub 标准模型 API Magi-2；1080p、原生音效、4~30 秒 |
+| h3_exp_01_encoder | 旧本地视频端口 8006 的历史模式（已移除，仅存档） |
+| h3_exp_02_10eros_fl2va | 旧本地视频端口 8006 的历史模式（已移除，仅存档） |
+| h3_exp_03_10eros_ref2va | 旧本地视频端口 8006 的历史模式（已移除，仅存档） |
+| h3_exp_04_eros_lora | 旧本地视频端口 8006 的历史模式（已移除，仅存档） |
 
 代理在 cloud_h3 组里按 variant 精确匹配，所以模式名必须和 workflows.json 一致。
-`updream_wan3.0` 的后端是 `updream_cli`，单段与长视频都走 CLI；8006 会回退到本地 standard。
+`updream_wan3.0` 的后端是 `updream_cli`，单段与旧长视频都走 CLI；本地视频端口会回退到绑定工作流。
 `magi2` 走 RunningHub 标准模型 API（`endpoint_type: "magi2"`），固定 1080p、原生音效，
-长视频每段调用同一 API 且不做超分；8006 同样不可选。
+旧长视频每段调用同一 API 且不做超分；本地视频端口不可选。
 
 超分写在 settings.output_policy.upscale：
 
@@ -767,7 +826,7 @@ RTX 按 sr/interp 开关拆成前三份工作流；超分失败会回退原片�
 
 工作流 API 允许只下发实际用到的节点：没传的 LoadImage/LoadAudio 保持 None 会被自动跳过，所以 5 个视频模式直接用 workflow_id 调用，不需要发布 AI 应用。
 
-#### 8.2.1 H3 无审查实验模式（仅 8006）
+#### 8.2.1 H3 无审查实验模式（旧端口存档）
 
 | variant | 底模 / 编码器 | 工作流文件 | 冒烟结果（0.3MP / 2s / 1 参考图） |
 |---|---|---|---|
@@ -776,21 +835,22 @@ RTX 按 sr/interp 开关拆成前三份工作流；超分失败会回退原片�
 | h3_exp_03_10eros_ref2va | 10Eros ref2va beta2 int8 19.53GB + abliterated | workflow_h3_exp_03_10eros_ref2va_api.json | 成功，174s |
 | h3_exp_04_eros_lora | 标准 fl2va + Eros turbo LoRA 0.5 + abliterated | workflow_h3_exp_04_eros_lora_api.json | 成功，165s |
 
-- 新增模式只加到 8006 下拉，8000 云端下拉不含实验模式；原 5 个模式及工作流均未改动。
+- 这些模式属于旧本地视频端口 8006 的历史设计，当前配置已不含 8006，仅作技术存档；
+  不要按这些模式名去配置当前端口。
 - 编码器加载用 `CLIPLoaderGGUF`、类型 `minimax`；缺 ComfyUI-GGUF 节点或 gguf 包时该下拉为空。
 - 冒烟测试使用中性提示词与同一张参考图，仅验证链路与画面正常；NSFW 效果需自行用实际提示词对比。
-- 实验工作流默认 25 步（实验04 为 euler 10 步），输出仍按 8006 的收尾缩放规则处理。
+- 实验工作流默认 25 步（实验04 为 euler 10 步），输出仍按旧 8006 的收尾缩放规则处理（存档）。
 
 ### 8.3 部署
 
 10 个工作流已在 RunningHub 公开，workflows.json 已填好 ID，对方可以直接用，不需要重新导入或回填。
 
-唯一必做：在 UPdream 的云端视频/图片配置里填自己的 RunningHub Key；本地 8004/8006 的 Key 任意非空。
+唯一必做：在 UPdream 的云端视频/图片配置里填自己的 RunningHub Key；本地 8004/8034/8012/8014/8032 的 Key 任意非空。
 
 首次自检：
 
-- http://127.0.0.1:8006/api/status → backend=comfyui
-- http://127.0.0.1:8006/api/comfyui → available=true
+- http://127.0.0.1:8014/api/status → backend=comfyui
+- http://127.0.0.1:8014/api/comfyui → available=true
 
 兜底：个别账号策略可能不允许调用他人公开工作流。遇到 WORKFLOW_NOT_EXISTS 或无权限时，把 cloud_export/ui_delivery 里的 10 份 UI JSON 导入对方账号，再把新的 /workflow/{ID} 回填 workflows.json；TaoMate 若提示缺模型，上传 minimax_h3_latent_upscaler_3d_conv_v1_bf16（约 658 MB）。
 
@@ -828,7 +888,7 @@ RTX 按 sr/interp 开关拆成前三份工作流；超分失败会回退原片�
 4. TaoMate 二采固定 720P，即使提交 480p。
 5. RunningHub 的 RTX 节点只有 quality / resize_type / resize_type.scale，没有 strength / image_encoding；代理已不下发。
 6. 代理重启会丢失“生成→超分”的内存状态，任务期间不要重启（生成结果本身仍在 RH）。
-7. 启动脚本会强制释放 8000/8002/8004/8006/8188，端口被其他软件占用时会被一并关掉。
+7. 启动脚本会按当前 ports 强制释放业务端口与 8000/8002/8188 等入口，端口被其他软件占用时会被一并关掉。
 8. SeedVR2 默认按 3B 图导出；选 7B 时代理会覆盖 unet_name，RH 没有该文件就切回 3B。
 9. standard 工作流末尾有固定的 1920x1080 收尾缩放，所以 480p 生成也会输出 1080P。
 
@@ -846,7 +906,7 @@ RTX 按 sr/interp 开关拆成前三份工作流；超分失败会回退原片�
 - 在「运行状态 → ComfyUI」把目录改成新位置，支持相对路径（按项目根解析）和绝对路径。
 - 地址/端口要与新 ComfyUI 实际监听一致；保存后到「诊断」确认 exists 与 models_dir 为 true。
 - 模型迁移提供旧/新目录即可扫描，兼容 `...\ComfyUI_windows_portable`（自动找其下 `ComfyUI\models`）与直接指向 `ComfyUI` 目录两种写法。
-- 改完要重启本地端口（8004/8012/8014/8016/8020/8006/8008）才生效。
+- 改完要重启对应的本地端口才生效；端口清单以「02 端口管理」为准（当前 8004/8012/8014/8032/8034 等）。
 
 分发前清理：
 
@@ -856,7 +916,100 @@ RTX 按 sr/interp 开关拆成前三份工作流；超分失败会回退原片�
 
 可忽略：代码横幅里的作者名、`python_embeded\Scripts\cli.py` 的 shebang 旧路径。
 
-直接运行 `cleanup_before_share.bat` 即可，已覆盖以上条目。
+直接运行 `cleanup_before_share.bat` 即可，已覆盖以上条目。生成干净发行包可用
+`make_portable.ps1 -Clean`：重置 workflows.json 为空白配置，并清掉日志、备份、缓存、
+个人模板、生成的工作流与密钥。
+
+## 9. 参数链路、诊断与备份迁移（当前界面）
+
+### 9.1 参数链路（03）
+
+- 单页配置：顶部选端口，下面每个参数项一张卡；不再有单独的映射页、提示词管理或设置页。
+- 「运行位置」六链路带置顶吸附：01 客户端 → 02 参数处理 → 03 提示词优化 →
+  04 生成 → 05 超分/插帧 → 06 回传。站点就是导航：02 回参数链路、03 切提示词模板、
+  04 切工作流库（ComfyUI / RunningHub / CLI 三库）、05 切超分/插帧参数；01/06 不可点。
+  没有额外标签栏。
+- 切到 03/04/05 通用面板时不显示端口选择行；只有 02 参数处理页有端口工具条。
+- 参数处理（02）页顶部是一条合并工具条：端口选择、媒体/后端、模型、参数处理开关、
+  筛选、已同步/保存。
+- 参数卡片三段：① UPdream 参数 → ② 处理节点 → ③ ComfyUI 字段 / CLI 参数，带连线。
+  处理节点可上移、下移、停用、删除；失败自动回退原值。
+- 参数卡片默认只显示本端口用得上的项；筛选包括「本端口相关 / 全部参数项 /
+  未接模型参数 / 有处理动作 / 只看问题 / 预留参数项」。必填、已接参数、已映射、
+  未使用均有标记；问题条可点击定位。
+- prompt 行末尾是只读「LLM 优化」节点，点开切到 03 提示词模板面板。
+- 页面底部「后处理 · 超分 / 插帧」折叠卡：选方案、看全局参数、点「调参数」。
+- 模型级映射与同模型端口共用；处理规则按端口保存，共享流水线保存时自动分叉。
+- 运行时为「正式执行」：构建后端参数前先跑参数处理（提示词去空白、比例默认、
+  时长钳制、参考图上限、可选转换方式），失败回退原值；顶部可单独关某端口的处理。
+- 旧地址 `#/updream-models`、`#/pipelines`、`#/mapping/<port>`、`#/flow`、
+  `#/prompts-*`、`#/settings`、`#/ports-upscale`、`#/workflows`、`#/rh-workflows`、
+  `#/cli` 都会重定向到 `#/chain`。
+
+### 9.2 生成数量
+
+- 图片端口支持 OpenAI `n`，也接受 `count` / `num_images`，范围 1–10，默认 1；
+  默认串行逐张执行，可用 `settings.image_max_count` 调上限（仍不超过 10）。
+- 云端按张计费：n=4 就是 4 张的费用，批量前先确认。
+- 视频端口按协议固定 1 条，传 n 会被忽略。
+
+### 9.3 诊断（05）
+
+- 健康总览四块：ComfyUI、生成端口、LLM、配置与目录；先看这里判断问题范围。
+- 配置问题列表：配置结构、端口冲突、工作流引用与目录路径；error 需处理，warning 建议处理。
+- 端口健康表：逐个探测在线状态、当前工作流、后端与 PID。
+- 原始诊断数据：可展开完整 JSON，便于反馈或二次排查。
+- AI 诊断助手：会带上健康快照，可选附带最近日志；涉及重启 / 停止会二次确认。
+- LLM「测试连接」会发一次真实的最小对话请求（只回复 OK），不再只看 `/models`；
+  失败文案为「对话请求失败：…」，先检查 Key、地址和模型名。
+
+### 9.4 备份迁移（06）
+
+- 导出分类：工作流（含注册表）、CLI 平台与模型、端口绑定、提示词模板、
+  标准中间层、UPdream 模型模板。
+- 先预览再下载；导入时先校验文件并预览新增 / 覆盖项，确认后才写入。
+- 「同 ID 覆盖现有配置」不勾选时，已存在条目会跳过（幂等），重复导入安全。
+- 导入会写配置文件与模板文件；接口为 `GET /api/v2/export/bundle?include=...`
+  与 `POST /api/v2/import/bundle`。
+
+### 9.5 运行状态（01）
+
+- 三列紧凑卡：ComfyUI（目录、models、启动/停止）、LLM（地址、模型、Key、测试连接）、
+  updream（CLI / 客户端 / API 条数）；上方状态，下方配置。
+- 端口监听表：显示每个业务端口是否监听、PID 与占用；可重启或清理占用。
+- 工作流扫描告警条：有 UI 工作流需要手动导出 API 时出现，并给出目录。
+- Updream CLI 与客户端路径支持自动探测：`POST /api/v2/updream/detect`
+  （传 `{"cli": true}` 探测 CLI）。
+
+## 10. 离线审计与接线工具
+
+以下脚本用于开发/维护，不产生计费任务；具体参数以脚本头部说明为准：
+
+| 脚本 | 作用 |
+|---|---|
+| `tools/param_slot_smoke.py` | 参数槽位离线审计：提示词 / 比例 / 分辨率 / 时长 / 图片引用 / 视频引用 / 音频引用 / 生成数量；只读配置并空跑构建，不提交生成、不扣费。报告写 `data/param_slot_smoke_report.md` 与 `.json`；退出码 0 = 无 INVALID，1 = 存在构建失败项。 |
+| `tools/connect_param_processing.py` | 把端口参数处理接上：建流水线 → 绑定端口 → 打开正式执行；`--dry-run` 只看计划。 |
+| `tools/verify_param_processing.py` | 校验每个端口的参数处理结果与后端参数构建。 |
+| `tools/pipeline_equiv_check.py` | 流水线接口等价性校验：对比四个步骤与原函数的输出；纯函数，不联网、不写配置。 |
+| `tools/port_param_audit.py` | 逐端口打印映射目录（时长节点、字段、单位、fps 等），用于排查参数落点。 |
+| `tools/standards_v1_audit.py` | 标准中间层槽位盘点。 |
+| `tools/port_template_nodes.py` | 端口模板节点字段盘点。 |
+| `tools/stage_check.py` | 分阶段链路检查。 |
+
+最近一次参数槽位报告（2026-12-02，配置变更后请重新运行）：
+端口 × 槽位 OK 53、未映射 7、构建失败 0、运行期不支持 2；
+已知缺口包括云端视频参考视频未映射、图片文生图无参考图节点、8034 图片编辑不接比例/分辨率、
+8032/8014 本地视频不接收参考视频等。
+
+## 2026-12-02 界面与链路摘要
+
+- 左侧导航 7 项：运行状态、端口管理、参数链路、控制台、诊断、备份迁移、帮助。
+- 参数链路单页三段式；站点即导航；后处理折叠卡；提示词模板和三库并入。
+- 端口管理紧凑列表、行内编辑、拖动排序、状态点、链路/API/删除、表头列宽拖动。
+- 控制台汇总 ComfyUI + 各业务端口 + 汇总日志；200/500/1000/2000 行、2.5 秒自动刷新。
+- 诊断增加 AI 助手与真实对话测试；备份迁移支持六类资源与预览/覆盖。
+- 参数槽位审计与参数处理接线工具加入 `tools/`。
+- 长视频入口下线，相关章节仅存档。
 
 ## 2026-11-28 新增能力（初始化 / Updream 同步 / 便携包）
 
@@ -911,7 +1064,7 @@ RTX 按 sr/interp 开关拆成前三份工作流；超分失败会回退原片�
 `powershell -ExecutionPolicy Bypass -File .\make_portable.ps1 -Dest D:\UpComfyUI`
 
 - 排除 `ComfyUI_windows_portable`、日志、缓存、临时备份。
-- 已验证在 `F:\manju\updream\UpComfyUI` 独立运行：页面、工作流库、端口状态、备份迁移、
+- 已验证在独立目录运行：页面、工作流库、端口状态、备份迁移、
   Updream 同步均正常；ComfyUI 目录缺失时返回明确错误。
 - 同机测试第二份时用 `python admin_server.py --port 8011`，不要启动同一批业务端口。
 - 分发前仍需 `cleanup_before_share.bat`；`workflows.json` 可能含 LLM/端口 Key。

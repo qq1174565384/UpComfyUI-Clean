@@ -104,6 +104,10 @@ def _resolve_llm_key(cfg, fallback=None):
     if key:
         return key, "config"
 
+    # 自定义端点明确关闭环境 Key 回退，避免把 RunningHub Key 发给别的服务
+    if cfg.get("allow_env_key") is False:
+        return None, None
+
     if os.environ.get("UPDREAM_PORTABLE_ISOLATED") == "1":
         # 初始化包只使用界面里显式填写的 Key 或请求头带来的 Key
         if fallback:
@@ -281,7 +285,7 @@ def _comfy_generate(cfg, system_prompt, user_text, images=None, downloader=None)
     # QwenVL 节点一次接收一张图：取第一张有效参考图
     used_image = None
     for idx, url in enumerate(images or [], 1):
-        if not url or not str(url).startswith(("http://", "https://")):
+        if not url or not str(url).startswith(("http://", "https://", "inline://")):
             continue
         if not downloader:
             return None, "本地 Qwen3-VL 缺少参考图下载器"
@@ -432,7 +436,11 @@ def _build_user_text(prompt, image_urls, n_videos, n_audios, duration=None, rati
         parts.append("目标画幅: %s（正文里不要写画幅参数）" % ratio)
     parts.append("参考图 %d 张，按顺序对应接口参数：" % n_images)
     for i, url in enumerate(image_urls[:9], 1):
-        name = (url or "").split("?")[0].rstrip("/").split("/")[-1] or ("图%d" % i)
+        raw_url = str(url or "")
+        if raw_url.startswith("inline://"):
+            name = "上传图%d" % i
+        else:
+            name = raw_url.split("?")[0].rstrip("/").split("/")[-1] or ("图%d" % i)
         parts.append("  参考图%d = <Picture %d> = %s" % (i, i, name))
     if n_videos:
         parts.append("参考视频 %d 个" % n_videos)
@@ -450,10 +458,11 @@ def _build_user_text(prompt, image_urls, n_videos, n_audios, duration=None, rati
     return "\n".join(parts)
 
 
-def _lmstudio_first_model(base_url, timeout=8):
-    """LM Studio 未指定模型时，从 /v1/models 取第一个已加载的模型 id"""
+def _lmstudio_first_model(base_url, timeout=8, api_key=""):
+    """未指定模型时，从 /v1/models 取第一个可用模型 id（支持带 Key 的兼容端点）"""
     try:
-        r = httpx.get(base_url.rstrip("/") + "/models", timeout=timeout)
+        headers = {"Authorization": "Bearer " + api_key} if api_key else {}
+        r = httpx.get(base_url.rstrip("/") + "/models", headers=headers, timeout=timeout)
         if r.status_code < 400:
             items = (r.json() or {}).get("data") or []
             for it in items:
@@ -657,7 +666,7 @@ def enhance_prompt(prompt, images, videos, audios, cfg, api_key, downloader,
     max_side = int(cfg.get("max_image_side", 1024))
 
     for idx, url in enumerate(images[:max_images], 1):
-        if not url or not str(url).startswith(("http://", "https://")):
+        if not url or not str(url).startswith(("http://", "https://", "inline://")):
             continue
         raw, ctype, derr = downloader(url)
         if derr:
@@ -679,9 +688,9 @@ def enhance_prompt(prompt, images, videos, audios, cfg, api_key, downloader,
 
     model_name = cfg.get("model") or ""
     if not model_name and is_lmstudio:
-        model_name = _lmstudio_first_model(base_url)
+        model_name = _lmstudio_first_model(base_url, api_key=llm_key)
         if model_name:
-            _log("[Enhancer] LM Studio 未指定模型，自动使用: %s" % model_name)
+            _log("[Enhancer] 未指定模型，自动使用: %s" % model_name)
     if not model_name:
         model_name = "deepseek/deepseek-v4.1-flash"
 

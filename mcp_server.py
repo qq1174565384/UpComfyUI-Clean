@@ -3,7 +3,7 @@
 """updream_comfyUI MCP 服务（stdio）
 
 作用：
-  1. 每次 Agent 启动 MCP 时，自动拉起 8000/8002/8004/8006 四个代理端口；
+  1. 每次 Agent 启动 MCP 时，自动拉起 8000/8002/8004/8030 四个代理端口；
   2. 把 UPdream 中转能力包装成 MCP 工具，供 Agent 直接调用；
   3. 云端工具从环境变量 RUNNINGHUB_API_KEY 读取 Key，绝不落盘。
 
@@ -30,7 +30,7 @@ PORTS = {
     8000: ("runninghub_speed_h3_v2", "云端视频"),
     8002: ("runninghub_gptimage2_lowcost", "云端图片"),
     8004: ("comfyui_local_ph3_image", "本地图片"),
-    8006: ("comfyui_local_h3_v2", "本地视频"),
+    8030: ("comfyui_local_h3_ultrafast4v80", "本地视频"),
 }
 
 _children = {}
@@ -144,7 +144,7 @@ TOOLS = [
     },
     {
         "name": "updream_status",
-        "description": "启动并检查 8000/8002/8004/8006 四个代理端口、ComfyUI 8188 状态、当前视频模式和超分方案。",
+        "description": "启动并检查 8000/8002/8004/8030 四个代理端口、ComfyUI 8188 状态、当前视频模式和超分方案。",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -159,10 +159,10 @@ TOOLS = [
     },
     {
         "name": "set_video_mode",
-        "description": "切换视频模式，8000 与 8006 共用。可选 standard / ultrafast4v80 / pika_ref2va / pika_ref2va_user_mp / pika_taomate / updream_wan3.0（仅 8000，走本机 updream CLI）。",
+        "description": "切换视频模式。可选 standard / ultrafast4v80 / updream_wan3.0（仅 8000，走本机 updream CLI）。",
         "inputSchema": {
             "type": "object",
-            "properties": {"mode": {"type": "string", "enum": ["standard", "ultrafast4v80", "pika_ref2va", "pika_ref2va_user_mp", "pika_taomate", "updream_wan3.0"]}},
+            "properties": {"mode": {"type": "string", "enum": ["standard", "ultrafast4v80", "updream_wan3.0"]}},
             "required": ["mode"],
         },
     },
@@ -181,7 +181,7 @@ TOOLS = [
     },
     {
         "name": "submit_video",
-        "description": "提交视频任务。images 至少 1 个 http(s) URL；cloud=true 走 8000（计费），false 走 8006（免费但串行）。返回任务 id。",
+        "description": "提交视频任务。images 至少 1 个 http(s) URL；cloud=true 走 8000（计费），false 走 8030（本地 UltraFast v80，免费但串行）。返回任务 id。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -256,18 +256,18 @@ def call_tool(name, args):
     if name == "updream_info":
         return _text(
             "updream_comfyUI 是一个本机 HTTP 代理，把 UPdream 的请求转给三种后端：\n"
-            "- 云端视频/图片（如 8000 / 8022 / 8002）：RunningHub，按次计费，可并发；\n"
-            "- 本地视频/图片（如 8006 / 8008 / 8004 / 8012 / 8014 / 8016 / 8020）：本机 ComfyUI，免费，串行；\n"
-            "- 云端视频端口可选 updream_wan3 模式，走本机 updream CLI。\n"
+            "- 云端视频/图片（8000 / 8002）：RunningHub，按次计费，可并发；\n"
+            "- 本地视频/图片（8030 / 8004 / 8012）：本机 ComfyUI，免费，串行；\n"
+            "- 云端视频端口可选 updream_wan3 模式，走本机 updream CLI（8024 为 CLI 视频端口）。\n"
             "视频是异步（提交拿 id 再轮询），图片是同步。\n"
             "云端需要真实 RunningHub Key；本地 Key 任意。\n"
             "端口与绑定工作流以 workflows.json / 8010 控制台为准。\n"
-            "MCP 默认只自动拉起 8000/8002/8004/8006 四个基础端口，但不会启动 ComfyUI；"
+            "MCP 默认只自动拉起 8000/8002/8004/8030 四个基础端口，但不会启动 ComfyUI；"
             "其余端口和 ComfyUI 请运行 start_all.bat。\n\n"
             "在 UPdream 客户端里建 API 渠道（Agent 自己操作，不要让用户手动填）：\n"
             "- 云端视频：Seedance(火山方舟) / video / Seedance 2.5 / Endpoint sed2 / http://127.0.0.1:8000 / 真实 RunningHub Key\n"
             "- 云端图片：OpenAI Images API / image / GPT Image 2 / Endpoint 留空 / http://127.0.0.1:8002 / 真实 RunningHub Key\n"
-            "- 本地视频：Seedance(火山方舟) / video / Seedance 2.5 / Endpoint sed2 / http://127.0.0.1:8006 / 任意非空\n"
+            "- 本地视频：Seedance(火山方舟) / video / Seedance 2.5 / Endpoint sed2 / http://127.0.0.1:8030 / 任意非空\n"
             "- 本地图片：OpenAI Images API / image / GPT Image 2 / Endpoint 留空 / http://127.0.0.1:8004 / 任意非空\n"
             "其余端口按同样规则另建渠道，地址换成对应端口。\n"
             "地址只填到端口；建完在生成页选中对应渠道，否则不生效。"
@@ -281,7 +281,7 @@ def call_tool(name, args):
                 status[port] = _http(port, "GET", "/api/status", key="local", timeout=10)
             else:
                 status[port] = {"error": "端口未启动"}
-        comfy = _http(8006, "GET", "/api/comfyui", key="local", timeout=10) if states[8006]["ok"] else {"error": "8006 未启动"}
+        comfy = _http(8030, "GET", "/api/comfyui", key="local", timeout=10) if states[8030]["ok"] else {"error": "8030 未启动"}
         return _text({"ports": status, "comfyui": comfy, "cloud_key_present": bool(_cloud_key())})
 
     if name == "stop_services":
@@ -318,7 +318,7 @@ def call_tool(name, args):
         ensure_services()
         cloud = args.get("cloud", True)
         key = _key_for(cloud)
-        port = 8000 if cloud else 8006
+        port = 8000 if cloud else 8030
         content = [{"type": "text", "text": args["prompt"]}]
         for url in args.get("images") or []:
             content.append({"type": "image_url", "image_url": {"url": url}})
@@ -338,13 +338,13 @@ def call_tool(name, args):
 
     if name == "get_video_task":
         cloud = args.get("cloud", True)
-        port = 8000 if cloud else 8006
+        port = 8000 if cloud else 8030
         result = _http(port, "GET", "/api/v3/contents/generations/tasks/%s" % args["task_id"], key=_key_for(cloud), timeout=20)
         return _text(result, is_error="error" in result)
 
     if name == "wait_video":
         cloud = args.get("cloud", True)
-        port = 8000 if cloud else 8006
+        port = 8000 if cloud else 8030
         key = _key_for(cloud)
         deadline = time.time() + max(10, min(float(args.get("timeout_s", 600)), 7200))
         last = {}

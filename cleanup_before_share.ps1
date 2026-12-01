@@ -76,6 +76,9 @@ Invoke-Clean (Join-Path $Root "data\migration_manifest.json") "模型迁移记�
 Invoke-Clean (Join-Path $Root "data\workflow_scan_state.json") "工作流扫描记录（含本机路径）"
 Invoke-Clean (Join-Path $Root "data\workflow_need_api") "待导出 API 的工作流副本（含本机工作流）"
 Invoke-Clean (Join-Path $Root "data\workflow_inbox") "工作流收件目录（含本机工作流）"
+Invoke-Clean (Join-Path $Root "rules_history") "提示词规则历史（个人）"
+Invoke-Clean (Join-Path $Root "_shots") "开发截图"
+Invoke-Clean (Join-Path $Root "backups") "手动/历史备份"
 
 Write-Host ""
 Write-Host "[2/4] 提示词缓存与临时文件" -ForegroundColor White

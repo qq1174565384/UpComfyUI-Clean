@@ -13,10 +13,199 @@ from . import paths
 CONFIG_VERSION = 2
 RESERVED_PORTS = {"8010"}
 PORT_PROTOCOLS = {
-    "seedance_async": {"type": "video", "label": "Seedance 异步任务协议"},
-    "openai_images": {"type": "image", "label": "OpenAI Images 协议"},
+    "seedance_async": {"type": "video", "label": "Seedance 异步任务协议",
+                       "model": "Seedance 2.5"},
+    "openai_images": {"type": "image", "label": "OpenAI Images 协议",
+                      "model": "GPT-Image-2"},
 }
 BACKEND_KINDS = ("local", "cloud", "cli")
+
+# 端口级映射覆盖允许写入的键（与现有 workflow.mapping 语义保持一致）
+MAPPING_OVERRIDE_KEYS = frozenset({
+    "prompt_node", "prompt_field",
+    "negative_prompt_node", "negative_prompt_field",
+    "resolution_node", "resolution_field", "resolution_ratio_field",
+    "resolution_mp_field", "resolution_mp_map", "default_resolution",
+    "ratio_labels", "default_megapixels",
+    "dimension_node", "width_field", "height_field",
+    "secondary_resolution_node", "secondary_megapixels_ratio",
+    "megapixels_node", "megapixels_field", "manual_megapixels",
+    "fixed_megapixels", "fixed_short_side",
+    "duration_node", "duration_field", "duration_unit",
+    "seed_node", "seed_field", "fps",
+    "ref_image_nodes", "ref_video_nodes", "ref_audio_nodes",
+    "first_frame_node", "last_frame_node", "mask_node", "save_node",
+    "variants", "resolution_tiers", "supports_audio",
+    "direct_api", "postprocess", "default_params",
+    "transforms",
+})
+
+# 标准中间层「转换插件」：槽位取值与目标字段类型不一致时，按所选插件自动换算。
+TRANSFORM_PLUGINS = [
+    {"id": "size_mp", "label": "尺寸→像素", "slots": ["megapixels"],
+     "desc": "把 1024x1024 这类尺寸换算成百万像素（1MP=1024×1024）后写入目标字段"},
+    {"id": "res_mp", "label": "分辨率→像素", "slots": ["megapixels"],
+     "desc": "把 1k/2k/4k 或 480p/720p/1080p 档位换算成百万像素"},
+    {"id": "ratio_comfy", "label": "比例→ComfyUI 标签", "slots": ["ratio"],
+     "desc": "把 16:9 这类比例转换成 ComfyUI 枚举标签「16:9 (Widescreen)」"},
+    {"id": "sec_frames", "label": "秒→帧", "slots": ["duration"],
+     "desc": "按工作流 fps（默认 24）把秒数换算成帧数；本地 ComfyUI 时长节点适用，不做 17n+5 对齐"},
+]
+
+TRANSFORM_IDS = frozenset(plugin["id"] for plugin in TRANSFORM_PLUGINS)
+TRANSFORM_SLOTS = {
+    plugin["id"]: frozenset(plugin["slots"]) for plugin in TRANSFORM_PLUGINS
+}
+
+
+def clean_transforms(transforms):
+    """清洗标准槽位转换插件：槽位 -> 插件 id，仅保留受支持的组合。"""
+    if not isinstance(transforms, dict):
+        return {}
+    clean = {}
+    for slot, plugin in transforms.items():
+        slot = str(slot or "").strip()
+        plugin = str(plugin or "").strip()
+        if not slot or plugin not in TRANSFORM_IDS:
+            continue
+        if slot not in TRANSFORM_SLOTS[plugin]:
+            continue
+        clean[slot] = plugin
+    return clean
+
+
+def clean_mapping_override(mapping):
+    """清洗端口级 mapping 覆盖；只保留已知键，空值剔除。"""
+    if not isinstance(mapping, dict):
+        return {}
+    clean = {}
+    for key, value in mapping.items():
+        if key not in MAPPING_OVERRIDE_KEYS or value is None:
+            continue
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                continue
+        if key in ("ref_image_nodes", "ref_video_nodes", "ref_audio_nodes"):
+            if isinstance(value, list):
+                clean[key] = [str(item).strip() for item in value if str(item).strip()]
+            continue
+        if key == "transforms":
+            if isinstance(value, dict):
+                cleaned = clean_transforms(value)
+                if cleaned:
+                    clean[key] = cleaned
+            continue
+        if key in ("postprocess", "default_params", "resolution_mp_map"):
+            if isinstance(value, dict):
+                clean[key] = copy.deepcopy(value)
+            continue
+        if key == "resolution_tiers":
+            if isinstance(value, (list, dict)):
+                clean[key] = copy.deepcopy(value)
+            continue
+        if key in ("fps", "secondary_megapixels_ratio", "default_megapixels",
+                   "fixed_megapixels", "fixed_short_side"):
+            try:
+                clean[key] = float(value)
+            except (TypeError, ValueError):
+                continue
+            continue
+        if key == "variants":
+            try:
+                clean[key] = int(value)
+            except (TypeError, ValueError):
+                continue
+            continue
+        if key in ("direct_api", "manual_megapixels", "supports_audio"):
+            clean[key] = bool(value)
+            continue
+        if key == "duration_unit":
+            unit = str(value).lower()
+            if unit in ("frames", "seconds"):
+                clean[key] = unit
+            continue
+        clean[key] = str(value)
+    return clean
+
+
+# CLI 端口可映射的标准槽位：除 model / save 这类纯内部槽位外全部开放，
+# 由 CLI 的 --param 透传；具体参数是否被模型接受由适配器与重试逻辑兜底。
+CLI_MAPPING_SLOTS = frozenset({
+    "prompt", "negative_prompt", "reference_images", "reference_videos",
+    "reference_audios", "first_frame", "last_frame", "ratio", "duration",
+    "resolution", "megapixels", "seed", "fps", "generate_type",
+    "audio_capability", "count", "output_format", "keep_original_sound",
+    "bitrate_mode", "watermark", "camera_fixed", "return_last_frame",
+    "draft", "draft_task_id", "reference_task_type", "prompt_optimize_mode",
+    "guidance_scale",
+})
+
+
+def clean_cli_mapping(mapping):
+    """清洗 CLI 端口映射：标准槽位 -> CLI 参数名；空字符串表示显式清除。"""
+    if not isinstance(mapping, dict):
+        return {}
+    clean = {}
+    for slot, value in mapping.items():
+        if slot not in CLI_MAPPING_SLOTS:
+            continue
+        param = str(value or "").strip()
+        if not param:
+            clean[slot] = ""
+            continue
+        if not param[0].isalpha():
+            continue
+        if not all(char.isalnum() or char in "_.-" for char in param):
+            continue
+        clean[slot] = param
+    return clean
+
+
+def clean_updream_mapping(mapping):
+    """清洗 UPdream 侧映射：标准槽位 -> UPdream 参数名。"""
+    if not isinstance(mapping, dict):
+        return {}
+    clean = {}
+    for slot, value in mapping.items():
+        slot = str(slot or "").strip()
+        param = str(value or "").strip()
+        if not slot or not slot[0].isalpha():
+            continue
+        if not all(char.isalnum() or char in "_." for char in slot):
+            continue
+        if not param or not param[0].isalpha():
+            continue
+        if not all(char.isalnum() or char in "_.-" for char in param):
+            continue
+        clean[slot] = param
+    return clean
+
+
+def clean_ignored_fields(mapping):
+    """清洗端口级「已从右栏删除的目标字段」：工作流标识 -> ["nodeId.field", ...]。"""
+    if not isinstance(mapping, dict):
+        return {}
+    clean = {}
+    for source, values in mapping.items():
+        source = str(source or "").strip()
+        if not source or len(source) > 120:
+            continue
+        if not isinstance(values, list):
+            continue
+        items = []
+        for value in values:
+            item = str(value or "").strip()
+            if not item or len(item) > 160 or "." not in item:
+                continue
+            if not all(char.isalnum() or char in "_.:-" for char in item):
+                continue
+            if item not in items:
+                items.append(item)
+            if len(items) >= 500:
+                break
+        clean[source] = items
+    return clean
 
 
 def now_iso():
@@ -371,8 +560,8 @@ def _normalize_port(port, workflows):
         "cli_model": {"type": wf_type, "model": ""},
         "enhancer": {"enabled": False,
                      "template": "image_default" if wf_type == "image" else "video_default_zh"},
-        "upscale": {"template": "off"},
-        "interp": {"template": "off"},
+        "upscale": {"template": "off", "backend": ""},
+        "interp": {"template": "off", "backend": ""},
         "long_video": {"enabled": False, "mode": "keyword", "keyword": "长视频：",
                        "template": "long_video_default", "max_total_seconds": 90},
         "updream_client": {"api_base": "http://127.0.0.1:%s" % port.get("id", ""),
@@ -382,6 +571,12 @@ def _normalize_port(port, workflows):
     }
     if _merge_missing(port, defaults):
         changed = True
+    # 超分/插帧执行后端只允许 云端 / 本地 / 空（跟随任务后端）；非法值清空
+    for section in ("upscale", "interp"):
+        target = port.get(section)
+        if isinstance(target, dict) and target.get("backend") not in ("local", "cloud", ""):
+            target["backend"] = ""
+            changed = True
     return changed
 
 

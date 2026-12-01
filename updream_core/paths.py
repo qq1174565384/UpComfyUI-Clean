@@ -168,15 +168,64 @@ def normalize_config_paths(data):
     return changed[0]
 
 
-def child_env(extra=None):
-    """子进程环境：TEMP/TMP 指向项目内 data/temp，避免污染用户临时目录。"""
+def child_env(extra=None, temp_dir=None):
+    """子进程环境：默认 TEMP/TMP 指向项目内 data/temp，可指定其他目录。"""
     ensure_data_dirs()
+    target = temp_dir or TEMP_DIR
     env = os.environ.copy()
-    env["TEMP"] = TEMP_DIR
-    env["TMP"] = TEMP_DIR
+    env["TEMP"] = target
+    env["TMP"] = target
     if extra:
         env.update(extra)
     return env
+
+
+def supports_sparse_files(directory):
+    """检测目录所在卷是否支持稀疏文件（ComfyUI 匿名临时文件依赖 NTFS）。"""
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        import msvcrt
+        import uuid
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.DeviceIoControl.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p]
+        kernel32.DeviceIoControl.restype = wintypes.BOOL
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, "sparse_probe_" + uuid.uuid4().hex)
+        file = open(path, "x+b", buffering=0,
+                    opener=lambda p, m: os.open(
+                        p, m | os.O_TEMPORARY | os.O_SHORT_LIVED, 0o600))
+        try:
+            handle = msvcrt.get_osfhandle(file.fileno())
+            transferred = wintypes.DWORD()
+            return bool(kernel32.DeviceIoControl(
+                handle, 0x900C4, None, 0, None, 0,
+                ctypes.byref(transferred), None))
+        finally:
+            file.close()
+    except Exception:
+        return False
+
+
+def comfy_temp_dir():
+    """ComfyUI 临时目录：项目临时目录不支持稀疏文件时退回系统临时目录。"""
+    if supports_sparse_files(TEMP_DIR):
+        return TEMP_DIR
+    candidates = []
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        candidates.append(os.path.join(local, "Temp"))
+    candidates.append(os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp"))
+    for candidate in candidates:
+        if os.path.isdir(candidate) and supports_sparse_files(candidate):
+            return candidate
+    return TEMP_DIR
 
 
 def python_executable():

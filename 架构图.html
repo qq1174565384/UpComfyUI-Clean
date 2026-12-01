@@ -620,13 +620,14 @@
   <header class="hero">
     <div class="eyebrow">UPdream · UpComfyUI · ComfyUI / RunningHub / CLI</div>
     <h1>UpComfyUI 整体架构</h1>
-    <p class="sub">UPdream 云端 / 客户端 → UpComfyUI → ComfyUI / RunningHub / 其它 CLI · 12 个业务端口</p>
-    <div class="meta">更新 2026-11-28 · 代码入口 <code style="color:#bfdbfe;">proxy_runninghub.py</code> · 配置入口 <code style="color:#bfdbfe;">workflows.json</code> · 控制台 <code style="color:#bfdbfe;">8010</code></div>
+    <p class="sub">UPdream 云端 / 客户端 → UpComfyUI → ComfyUI / RunningHub / 其它 CLI · 业务端口以「端口管理」为准</p>
+    <div class="meta">更新 2026-12-02 · 代码入口 <code style="color:#bfdbfe;">proxy_runninghub.py</code> · 配置入口 <code style="color:#bfdbfe;">workflows.json</code> · 控制台 <code style="color:#bfdbfe;">8010</code></div>
+    <div class="meta" style="margin-top:10px;color:#fecdd3;">现状提示：当前配置为 10 个业务端口（8000 / 8002 / 8004 / 8008 / 8012 / 8014 / 8024 / 8030 / 8032 / 8034），增删改以 8010「02 端口管理」为准；长视频入口已下线，文中长视频链路仅作存档；旧端口 8006 / 8016 / 8020 / 8022 已不在当前配置。</div>
     <div class="legend">
       <span><i class="dot cloud"></i>云端 · 按次计费</span>
       <span><i class="dot local"></i>本地 · 免费串行</span>
       <span><i class="dot cli"></i>CLI 平台</span>
-      <span><i class="dot lv"></i>长视频专用链路</span>
+      <span><i class="dot lv"></i>长视频链路（已存档）</span>
       <span><i class="dot data"></i>配置与数据</span>
     </div>
   </header>
@@ -658,7 +659,7 @@
         <div class="conn-row">
           <span class="dual">⇄</span>
           <b>API 端口</b>
-          <small>8000–8030</small>
+          <small>以「端口管理」为准</small>
           <small>HTTP / Seedance / OpenAI Images</small>
         </div>
       </div>
@@ -668,14 +669,15 @@
         <h3>UpComfyUI</h3>
         <p>统一 HTTP 网关：接收 UPdream 请求，按端口选择后端、工作流和增强链路。</p>
         <div class="core-ports">
-          <span>8000</span><span>8002</span><span>8004</span><span>8006</span>
-          <span>8008</span><span>8012</span><span>8014</span><span>8016</span>
-          <span>8020</span><span>8022</span><span>8024</span><span>8030</span>
+          <span>8000</span><span>8002</span><span>8004</span><span>8034</span>
+          <span>8012</span><span>8014</span><span>8032</span><span>8030</span>
+          <span>8024</span><span>8008</span>
         </div>
         <div class="core-features">
-          <div class="core-feature"><b>提示词优化</b><small>按端口规则 / 模板；失败回退原文</small></div>
+          <div class="core-feature"><b>提示词优化</b><small>按端口配置开关与模板；失败回退原文</small></div>
+          <div class="core-feature"><b>参数链路</b><small>UPdream 参数 → 处理节点 → ComfyUI 字段 / CLI 参数</small></div>
           <div class="core-feature"><b>超分 / 插帧</b><small>rtx / SeedVR2 / RelayVSR；失败返回原片</small></div>
-          <div class="core-feature"><b>长视频模式</b><small>拆段 → 逐段生成 → 拼接；仅云端视频端口</small></div>
+          <div class="core-feature"><b>长视频模式</b><small>入口已下线；拆段链路仅作存档</small></div>
         </div>
       </div>
 
@@ -705,7 +707,7 @@
     </div>
 
     <div class="side-note" style="margin-top:14px">
-      <b>控制台是管理面，不参与生成链路：</b>8010 只负责端口、工作流、模板、诊断与日志；生成流量走 8000–8030 的业务端口。UPdream 侧始终只认 HTTP，后端切换对上游透明。
+      <b>控制台是管理面，不参与生成链路：</b>8010 只负责端口、工作流、提示词模板、诊断与日志；生成流量走「端口管理」里的业务端口。UPdream 侧始终只认 HTTP，后端切换对上游透明。
     </div>
   </section>
 
@@ -720,8 +722,8 @@
     <div class="client-bar">
       <div class="client cloud"><b>云端视频渠道</b><small>8000 · Seedance 兼容 · 异步</small></div>
       <div class="client image"><b>云端图片渠道</b><small>8002 · OpenAI Images · 同步</small></div>
-      <div class="client local"><b>本地图片渠道</b><small>8004 · OpenAI Images · 同步</small></div>
-      <div class="client local"><b>本地视频渠道</b><small>8006 · Seedance 兼容 · 异步</small></div>
+      <div class="client local"><b>本地图片渠道</b><small>8004 / 8012 / 8034 · OpenAI Images · 同步</small></div>
+      <div class="client local"><b>本地视频渠道</b><small>8014 / 8032 · Seedance 兼容 · 异步</small></div>
     </div>
 
     <div class="flow-arrows">
@@ -734,24 +736,24 @@
     <div class="proxy-band">
       <div class="band-head">
         <div class="file">proxy_runninghub.py</div>
-        <div class="note">12 个端口共用一份代理代码，靠 <code>--port</code> 区分；端口与绑定工作流由 <code>workflows.json</code> 决定，可在 8010 端口管理增删改（8024 为 CLI 端口）</div>
+        <div class="note">全部业务端口共用一份代理代码，靠 <code>--port</code> 区分；端口与绑定工作流由 <code>workflows.json</code> 决定，可在 8010「02 端口管理」增删改（CLI 端口当前为 8030 / 8024 / 8008）</div>
       </div>
 
       <div class="grid4">
         <div class="port cloud">
           <h3><span class="portno">8000</span>云端视频</h3>
-          <p class="proto">Seedance 兼容 · 异步任务 · 同组还有 8022</p>
+          <p class="proto">Seedance 兼容 · 异步任务 · 示例端口</p>
           <ul>
             <li>提交 → taskId；轮询 → RUNNING / SUCCEEDED / FAILED</li>
             <li>云端提示词优化 → 工作流 → 自动超分</li>
-            <li>长视频分流：拆段 → 逐段生成 → 拼接</li>
+            <li>参数链路：UPdream 参数 → 处理节点 → 云端字段</li>
             <li>可选 Updream Wan3.0：改走本机 CLI，可忽略分辨率（480P + 强制超分）</li>
-            <li>8022 为 Pika H3 Flex 6 步参考生视频，协议相同</li>
+            <li>长视频分流已下线，仅作存档</li>
           </ul>
           <div class="chips">
             <span class="chip blue">RunningHub</span>
             <span class="chip violet">Updream CLI</span>
-            <span class="chip amber">长视频</span>
+            <span class="chip amber">长视频已下线</span>
             <span class="chip slate">可并发</span>
           </div>
         </div>
@@ -764,6 +766,7 @@
             <li><code>/v1/images/edits</code></li>
             <li>转发 RunningHub GPT-Image-2，直接返回 URL</li>
             <li>图片提示词优化按端口配置（优化失败自动回退原文）</li>
+            <li>支持生成数量 n / count / num_images（1–10，按张计费）</li>
           </ul>
           <div class="chips">
             <span class="chip violet">GPT-Image-2</span>
@@ -773,13 +776,11 @@
 
         <div class="port local">
           <h3><span class="portno">8004</span>本地图片</h3>
-          <p class="proto">OpenAI Images · 同步 · 同组 8012 / 8014 / 8016 / 8020</p>
+          <p class="proto">OpenAI Images · 同步 · 同组 8012 / 8034</p>
           <ul>
-            <li>8004：p-h3-image 标准 8 步 / 快速 6 步</li>
-            <li>8012：Qwen Image 2.1 Turbo 无审查（文生图 / 编辑）</li>
-            <li>8014：Qwen Edit 2511 无审查（仅编辑，最多 3 图）</li>
-            <li>8016：FLUX.3 Klein 无审查（最多 9 图）</li>
-            <li>8020：Illustrious XL 无审查（文生图 / 0.55 降噪重绘）</li>
+            <li>8004：p-h3-image 文生图（带参考图会 400）</li>
+            <li>8034：p-h3-image 图片编辑（必须带参考图，输出跟随参考图约 2K）</li>
+            <li>8012：Qwen Image 2.1 Turbo 无审查</li>
             <li>与本地视频端口共用 ComfyUI，任务排队</li>
           </ul>
           <div class="chips">
@@ -789,14 +790,14 @@
         </div>
 
         <div class="port local">
-          <h3><span class="portno">8006</span>本地视频</h3>
-          <p class="proto">Seedance 兼容 · 异步任务 · 同组还有 8008、8030</p>
+          <h3><span class="portno">8014</span>本地视频</h3>
+          <p class="proto">Seedance 兼容 · 异步任务 · 同组 8032；CLI 8030 / 8024 / 8008</p>
           <ul>
-            <li>本地提示词优化（规则按端口配置）</li>
-            <li>H3 参考生视频工作流（Pika 6 步）</li>
-            <li>8008 为 10Eros ref2va 无审查，需至少 1 张参考图</li>
-            <li>8030 为 UltraFast v80 5 步，速度优先</li>
-            <li>不响应长视频：始终按单段生成</li>
+            <li>本地提示词优化（按端口配置开关与模板）</li>
+            <li>8014：本地 H3 UltraFast v80</li>
+            <li>8032：H3 极速 4 步 v11（Fastest）</li>
+            <li>CLI 端口 8030 / 8024 / 8008 由 updream CLI 执行</li>
+            <li>不响应长视频：按单段生成</li>
           </ul>
           <div class="chips">
             <span class="chip green">免费</span>
@@ -818,25 +819,25 @@
       <div class="backend">
         <div class="kind">Cloud backend</div>
         <h4>RunningHub OpenAPI</h4>
-        <p>视频工作流 + 超分工作流；账号队列有并发上限，长视频提交串行化并对 421 退避重试。</p>
+        <p>视频工作流 + 超分工作流；账号队列有并发上限。旧长视频提交串行化与 421 退避逻辑仅作存档。</p>
         <div class="foot">默认超分：rtx</div>
       </div>
       <div class="backend">
         <div class="kind">Cloud backend</div>
         <h4>RunningHub GPT-Image-2</h4>
         <p>低价版文生图 / 参考图编辑；同步返回结果，适合批量出图。</p>
-        <div class="foot">按次计费</div>
+        <div class="foot">按次计费 · 支持生成数量</div>
       </div>
       <div class="backend">
         <div class="kind">Local backend</div>
         <h4>ComfyUI 8188 · 图片</h4>
-        <p>p-h3-image、Qwen 2.1、Qwen Edit 2511、FLUX.3 Klein、Illustrious XL（后四种无审查）。与本地视频共用显存，同一时间只跑一个任务。</p>
+        <p>p-h3-image 文生图（8004）、p-h3-image 图片编辑（8034）、Qwen Image 2.1（8012）。与本地视频共用显存，同一时间只跑一个任务。</p>
         <div class="foot">免费 · 串行</div>
       </div>
       <div class="backend">
         <div class="kind">Local / CLI backend</div>
         <h4>ComfyUI 8188 · 视频 / updream CLI</h4>
-        <p>H3 参考生视频；云端视频端口可选 <code>updream_wan3</code> 走本机 CLI 的 wan-3.0。</p>
+        <p>本地 H3 视频端口（8014 / 8032）；云端视频端口可选 <code>updream_wan3</code> 走本机 CLI 的 wan-3.0；8030 / 8024 / 8008 为 CLI 视频端口。</p>
         <div class="foot">本地免费 · CLI 扣 Updream 积分</div>
       </div>
     </div>
@@ -856,9 +857,12 @@
     </div>
 
     <div class="side-note">
-      <b>配置入口：8010 控制台（http://127.0.0.1:8010/）</b>：运行状态、生成资源（ComfyUI / RunningHub / CLI 工作流库）、
-      端口管理（端口与后端、绑定工作流、长视频、提示词优化模板、超分、插帧都在这里）、备份迁移、帮助、诊断、控制台日志。
-      提示词优化按端口配置，优化失败自动回退原文；超分/插帧失败自动返回原片。
+      <b>配置入口：8010 控制台（http://127.0.0.1:8010/）</b>：左侧导航为
+      运行状态、端口管理、参数链路、控制台、诊断、备份迁移、帮助。
+      模型管理、提示词管理、设置已并入参数链路：工作流库在「03 参数链路 → 04 生成」，
+      提示词模板在「03 提示词优化」，超分/插帧在「05 超分/插帧」与后处理折叠卡。
+      端口管理仍负责端口与后端、绑定工作流、提示词优化开关/模板、超分/插帧方案与排序。
+      提示词优化失败自动回退原文；超分/插帧失败自动返回原片。
       云端视频端口还可选 <code>updream_wan3.0</code>，并单独勾选是否忽略 UPdream 分辨率。
     </div>
   </section>
@@ -867,8 +871,17 @@
   <section class="block">
     <div class="block-head">
       <span class="no">03</span>
-      <h2>长视频链路（仅云端视频端口）</h2>
-      <span class="desc">命中后忽略 UPdream 时长，拆段生成再拼接，协议仍是同一套异步任务</span>
+      <h2>长视频链路（已下线 · 仅存档）</h2>
+      <span class="desc">入口已从导航移除，相关页面与后端代码仅作技术存档；当前视频按单段生成</span>
+    </div>
+
+    <div class="note-card warn" style="margin-bottom:14px">
+      <h4>已下线，不要按此使用</h4>
+      <ul>
+        <li>左侧导航不再提供长视频入口，任务页与队列代码保留但仅存档。</li>
+        <li>普通视频统一按单段生成；不要把「长视频：」前缀当作可用功能。</li>
+        <li>下面这组流程仅用于恢复功能时参考，恢复前不要向用户承诺或引导使用。</li>
+      </ul>
     </div>
 
     <div class="lv-panel">
@@ -951,83 +964,75 @@
     <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>端口</th><th>名称</th><th>后端</th><th>协议</th><th>计费</th><th>并发</th><th>长视频</th></tr>
+          <tr><th>端口</th><th>名称</th><th>后端</th><th>协议</th><th>计费</th><th>并发</th><th>备注</th></tr>
         </thead>
         <tbody>
           <tr>
             <td><code>8000</code></td><td>云端 MinimaxH3 标准 25 步</td>
             <td class="tag-cloud">RunningHub</td>
             <td>Seedance 兼容 · 异步</td><td>按次</td><td>可并发（受账号额度限制）</td>
-            <td class="tag-lv">支持</td>
-          </tr>
-          <tr>
-            <td><code>8022</code></td><td>云端 Pika H3 Flex 6 步</td>
-            <td class="tag-cloud">RunningHub</td>
-            <td>Seedance 兼容 · 异步</td><td>按次</td><td>可并发</td>
-            <td class="tag-lv">支持</td>
+            <td class="tag-lv">长视频已下线（存档）</td>
           </tr>
           <tr>
             <td><code>8002</code></td><td>云端 GPT-Image-2 低价版</td>
             <td class="tag-cloud">RunningHub</td>
             <td>OpenAI Images · 同步</td><td>按次</td><td>可并发</td>
-            <td>—</td>
+            <td>支持生成数量</td>
           </tr>
           <tr>
-            <td><code>8004</code></td><td>本地 p-h3-image</td>
+            <td><code>8004</code></td><td>本地 p-h3-image 文生图</td>
             <td class="tag-local">本机 ComfyUI</td>
             <td>OpenAI Images · 同步</td><td>免费</td><td>串行</td>
-            <td>—</td>
+            <td>仅文生图</td>
+          </tr>
+          <tr>
+            <td><code>8034</code></td><td>本地 p-h3-image 图片编辑</td>
+            <td class="tag-local">本机 ComfyUI</td>
+            <td>OpenAI Images · 同步</td><td>免费</td><td>串行</td>
+            <td>必须带参考图</td>
           </tr>
           <tr>
             <td><code>8012</code></td><td>本地 Qwen Image 2.1 Turbo 无审查</td>
             <td class="tag-local">本机 ComfyUI</td>
             <td>OpenAI Images · 同步</td><td>免费</td><td>串行</td>
-            <td>—</td>
+            <td>无审查</td>
           </tr>
           <tr>
-            <td><code>8014</code></td><td>本地 Qwen Edit 2511 无审查</td>
-            <td class="tag-local">本机 ComfyUI</td>
-            <td>OpenAI Images · 同步</td><td>免费</td><td>串行</td>
-            <td>—</td>
-          </tr>
-          <tr>
-            <td><code>8016</code></td><td>本地 FLUX.3 Klein 无审查</td>
-            <td class="tag-local">本机 ComfyUI</td>
-            <td>OpenAI Images · 同步</td><td>免费</td><td>串行</td>
-            <td>—</td>
-          </tr>
-          <tr>
-            <td><code>8020</code></td><td>本地 Illustrious XL 无审查</td>
-            <td class="tag-local">本机 ComfyUI</td>
-            <td>OpenAI Images · 同步</td><td>免费</td><td>串行</td>
-            <td>—</td>
-          </tr>
-          <tr>
-            <td><code>8006</code></td><td>本地 Pika H3 6 步</td>
+            <td><code>8014</code></td><td>本地 H3 UltraFast v80</td>
             <td class="tag-local">本机 ComfyUI</td>
             <td>Seedance 兼容 · 异步</td><td>免费</td><td>串行</td>
-            <td>不支持</td>
+            <td>本地视频</td>
           </tr>
           <tr>
-            <td><code>8008</code></td><td>本地 10Eros ref2va 无审查</td>
+            <td><code>8032</code></td><td>本地 H3 极速 4 步 v11</td>
             <td class="tag-local">本机 ComfyUI</td>
             <td>Seedance 兼容 · 异步</td><td>免费</td><td>串行</td>
-            <td>不支持</td>
+            <td>本地视频</td>
           </tr>
           <tr>
-            <td><code>8030</code></td><td>本地 MinimaxH3 UltraFast v80 5 步</td>
-            <td class="tag-local">本机 ComfyUI</td>
-            <td>Seedance 兼容 · 异步</td><td>免费</td><td>串行</td>
-            <td>不支持</td>
-          </tr>
-          <tr>
-            <td><code>8024</code></td><td>CLI Wan 3.0</td>
-            <td class="tag-cli">其它平台 CLI</td>
+            <td><code>8030</code></td><td>Wan 3.0（CLI）</td>
+            <td class="tag-cli">Updream CLI</td>
             <td>Seedance 兼容 · 异步</td><td>平台积分</td><td>串行</td>
-            <td>不支持</td>
+            <td>CLI 视频</td>
+          </tr>
+          <tr>
+            <td><code>8024</code></td><td>Wan 3.0（CLI）</td>
+            <td class="tag-cli">Updream CLI</td>
+            <td>Seedance 兼容 · 异步</td><td>平台积分</td><td>串行</td>
+            <td>CLI 视频</td>
+          </tr>
+          <tr>
+            <td><code>8008</code></td><td>Seedance 2.5 草稿（CLI）</td>
+            <td class="tag-cli">Updream CLI</td>
+            <td>Seedance 兼容 · 异步</td><td>平台积分</td><td>串行</td>
+            <td>CLI 视频</td>
           </tr>
         </tbody>
       </table>
+    </div>
+    <div class="side-note" style="margin-top:14px">
+      上表是当前配置快照，端口数量、名称、后端与绑定工作流一律以 8010「02 端口管理」为准。
+      旧端口 8006 / 8016 / 8020 / 8022 已不在当前配置；它们的长视频、H3 实验模式等说明仅作历史存档。
     </div>
   </section>
 
@@ -1044,17 +1049,20 @@
           <tr><th>文件 / 目录</th><th>作用</th><th>生效方式</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>workflows.json</code></td><td>端口、后端、工作流 ID、节点映射、超分、长视频参数、提示词优化配置</td><td>修改后热加载</td></tr>
-          <tr><td><code>prompt_rules_video.md</code></td><td>视频提示词优化规则；表演时序用 <code>[起-止s]:</code> 时间段</td><td>端口页模板保存 / 文件热加载</td></tr>
-          <tr><td><code>prompt_rules_image.md</code></td><td>图片提示词优化规则（按端口选用）</td><td>端口页模板保存 / 文件热加载</td></tr>
-          <tr><td><code>prompt_rules_longvideo.md</code></td><td>长视频拆段规则：镜头单元、时长阶梯、镜头调度、资产绑定</td><td>端口页保存 / 文件热加载</td></tr>
-          <tr><td><code>prompt_templates\</code> · <code>rules_history\</code></td><td>提示词模板库与历史版本</td><td>端口页模板下拉选择即应用</td></tr>
+          <tr><td><code>workflows.json</code></td><td>端口、后端、工作流 ID、节点映射、超分、提示词优化配置；长视频参数仅存档</td><td>修改后热加载</td></tr>
+          <tr><td><code>data/pipelines.json</code></td><td>参数处理流水线与端口绑定；参数链路保存时写入</td><td>参数链路保存后按提示重启端口</td></tr>
+          <tr><td><code>data/interface_standards.json</code></td><td>UPdream 标准中间层槽位（提示词 / 图片 / 视频 / 音频 / 其它）与 outputs</td><td>随配置读写</td></tr>
+          <tr><td><code>prompt_rules_video.md</code></td><td>视频提示词优化规则；表演时序用 <code>[起-止s]:</code> 时间段</td><td>参数链路 03 模板保存 / 文件热加载</td></tr>
+          <tr><td><code>prompt_rules_image.md</code></td><td>图片提示词优化规则（按端口选用）</td><td>参数链路 03 模板保存 / 文件热加载</td></tr>
+          <tr><td><code>prompt_rules_longvideo.md</code></td><td>长视频拆段规则：镜头单元、时长阶梯、镜头调度、资产绑定（已下线，仅存档）</td><td>存档，不再生效</td></tr>
+          <tr><td><code>prompt_templates\</code> · <code>rules_history\</code></td><td>提示词模板库与历史版本</td><td>参数链路 03 选择模板即应用</td></tr>
           <tr><td><code>prompt_cache.json</code></td><td>优化后的提示词与 seed 缓存；key 含规则哈希</td><td>清空缓存后下次重新优化</td></tr>
+          <tr><td><code>data/param_slot_smoke_report.md</code> · <code>.json</code></td><td>参数槽位离线审计报告（提示词 / 比例 / 分辨率 / 时长 / 引用 / 生成数量）</td><td><code>tools/param_slot_smoke.py</code> 重新生成</td></tr>
           <tr><td><code>ui_texts.json</code> · <code>ui_labels.json</code></td><td>界面文案与下拉标签</td><td>保存后刷新页面</td></tr>
-          <tr><td><code>%TEMP%\updream_longvideo\&lt;taskId&gt;</code></td><td>长视频 state、分段文件、最终文案与成片</td><td>默认保留 24 小时</td></tr>
-          <tr><td><code>data\logs\port-&lt;端口&gt;.log</code> · <code>comfyui.log</code></td><td>各端口与 ComfyUI 的运行日志（控制台「控制台」页读取）</td><td>实时写入</td></tr>
-          <tr><td><code>start_all.bat</code> · <code>start_all.py</code></td><td>一键启动 ComfyUI + 全部已启用端口</td><td>双击运行</td></tr>
-          <tr><td><code>admin_server.py</code> · <code>updream_admin\</code> · <code>updream_core\</code></td><td>8010 控制台与配置核心</td><td>重启控制台生效</td></tr>
+          <tr><td><code>%TEMP%\updream_longvideo\&lt;taskId&gt;</code></td><td>旧长视频 state、分段文件、最终文案与成片（已下线，仅存档）</td><td>默认保留 24 小时</td></tr>
+          <tr><td><code>data\logs\port-&lt;端口&gt;.log</code> · <code>comfyui.log</code></td><td>各端口与 ComfyUI 的运行日志（「04 控制台」读取；当前 10 个端口时共 12 个日志源）</td><td>实时写入</td></tr>
+          <tr><td><code>start_all.bat</code> · <code>start_all.py</code> · <code>make_portable.ps1</code></td><td>一键启动；<code>-Clean</code> 生成不含个人配置的干净便携包</td><td>双击 / PowerShell 运行</td></tr>
+          <tr><td><code>admin_server.py</code> · <code>updream_admin\</code> · <code>updream_core\</code> · <code>tools\</code></td><td>8010 控制台、配置核心与离线审计脚本</td><td>重启控制台生效</td></tr>
         </tbody>
       </table>
     </div>
@@ -1063,17 +1071,18 @@
       <div class="note-card">
         <h4>三条不变量</h4>
         <ul>
-          <li>代理不保存 RunningHub Key；Key 只从每次请求的 <code>Authorization: Bearer</code> 读取。</li>
-          <li>本地所有端口共用一套 ComfyUI，同时只能跑一个任务；云端不受本地显存限制。</li>
-          <li>端口与绑定工作流由 <code>workflows.json</code> 决定；改完配置要重启对应端口才生效。</li>
+          <li>代理不保存 RunningHub Key；Key 只从每次请求的 <code>Authorization: Bearer</code> 读取。LLM 与业务 Key 可放在用户级 <code>~/.runninghub/keys.json</code>（enterprise / consumer），不要写进项目文件。</li>
+          <li>本地图片与视频端口共用一套 ComfyUI，同时只能跑一个任务；云端不受本地显存限制；CLI 端口走 updream CLI。</li>
+          <li>端口与绑定工作流由 <code>workflows.json</code> 决定，以「02 端口管理」为准；改完配置要重启对应端口才生效。</li>
         </ul>
       </div>
       <div class="note-card warn">
         <h4>容易踩的边界</h4>
         <ul>
-          <li>任务进行中不要重启代理：生成→超分、长视频拼接的状态在内存里。</li>
-          <li>长视频只认云端视频端口；本地视频端口会把前缀当普通文本，建议本地测试时去掉前缀。</li>
-          <li>长视频并发受 RunningHub 账号队列限制，10 是参数上限，不是账号保证。</li>
+          <li>任务进行中不要重启代理：「生成→超分」的衔接状态在内存里。</li>
+          <li>长视频已下线：导航无入口，页面/代码仅存档；普通视频按单段生成，不要把前缀当可用功能。</li>
+          <li>图片生成数量 n / count / num_images 范围 1–10，默认串行；云端按张计费。视频端口固定 1 条。</li>
+          <li>LLM「测试连接」会发真实对话请求，不只看 <code>/models</code>；失败先查 Key、地址和模型名。</li>
           <li>云端优化 LLM 最多读 6 张参考图；云端生成工作流最多 9 个图槽，超出会截断；本地优化只读第 1 张。</li>
         </ul>
       </div>

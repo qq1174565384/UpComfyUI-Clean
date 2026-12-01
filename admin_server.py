@@ -41,7 +41,7 @@ def _print_banner(args, store, migration):
     for issue in (errors + warnings)[:6]:
         print("    [%s] %s" % (issue.get("level", "info").upper(), issue.get("message")))
     print("-" * 64)
-    print("  提示：控制台只管理配置与诊断；8000/8002/8004/8006 等业务端口保持独立。")
+    print("  提示：控制台只管理配置与诊断；8000/8002/8004/8030 等业务端口保持独立。")
     print("=" * 64)
 
 

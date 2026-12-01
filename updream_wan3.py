@@ -199,7 +199,8 @@ def upload_asset(cli, project_id, path, kind="image", name="", logger=None):
     if not os.path.isfile(path):
         return None, "素材不存在: %s" % path
     if not name:
-        ext = os.path.splitext(path)[1].lower() or (".png" if kind == "image" else ".mp4")
+        ext = os.path.splitext(path)[1].lower() or {
+            "image": ".png", "video": ".mp4", "audio": ".mp3"}.get(kind, ".bin")
         name = "wan3_%s_%s%s" % (kind, uuid.uuid4().hex[:8], ext)
     data, err = run_cli(cli, ["--project", str(project_id), "asset", "upload", path,
                               "--name", name, "--type", kind],
@@ -226,10 +227,16 @@ def _decode_data_uri(uri):
 
 
 def prepare_images(cli, project_id, images, cache=None, logger=None):
-    """把本地图/data URI 上传成 Updream 素材 URL；http(s) 原样使用"""
+    return prepare_media(cli, project_id, images, "image", cache, logger)
+
+
+def prepare_media(cli, project_id, items, kind="image", cache=None, logger=None):
+    """把本地素材/data URI 上传成 Updream 素材 URL；http(s) 原样使用。"""
     cache = cache if cache is not None else {}
     out = []
-    for item in images or []:
+    fallback_ext = {"image": ".png", "video": ".mp4", "audio": ".mp3"}.get(kind, ".bin")
+    label = {"image": "参考图", "video": "参考视频", "audio": "参考音频"}.get(kind, "素材")
+    for item in items or []:
         src = (item or "").strip()
         if not src:
             continue
@@ -245,7 +252,7 @@ def prepare_images(cli, project_id, images, cache=None, logger=None):
                 raw, mime, derr = _decode_data_uri(src)
                 if derr:
                     return None, derr
-                ext = mimetypes.guess_extension(mime or "") or ".png"
+                ext = mimetypes.guess_extension(mime or "") or fallback_ext
                 os.makedirs(_TEMP_DIR, exist_ok=True)
                 fd, tmp = tempfile.mkstemp(prefix="wan3_ref_", suffix=ext, dir=_TEMP_DIR)
                 with os.fdopen(fd, "wb") as f:
@@ -259,8 +266,8 @@ def prepare_images(cli, project_id, images, cache=None, logger=None):
                 else:
                     path = src
                 if not os.path.isfile(path):
-                    return None, "参考图不存在: %s" % src
-            url, uerr = upload_asset(cli, project_id, path, "image", logger=logger)
+                    return None, "%s不存在: %s" % (label, src)
+            url, uerr = upload_asset(cli, project_id, path, kind, logger=logger)
             if uerr:
                 return None, uerr
             cache[src] = url
@@ -275,12 +282,14 @@ def prepare_images(cli, project_id, images, cache=None, logger=None):
 
 
 def generate_video(cli, project_id, model, prompt, images, duration,
-                   resolution, ratio, idempotency_key, logger=None,
-                   extra_params=None, allowed_resolutions=None,
-                   resolution_format="upper", slot_map=None):
+                   resolution, ratio, idempotency_key, videos=None, audios=None,
+                   seed=None, logger=None, extra_params=None,
+                   allowed_resolutions=None, resolution_format="upper",
+                   slot_map=None):
     """调用 CLI 生成一段，返回 (结果URL, task_id, 错误)。
 
     extra_params: 追加 --param（如 audio=false）；模型不认识时会自动去掉重试。
+    videos / audios / seed: 参考视频、参考音频与种子，参数名由 slot_map 指定。
     allowed_resolutions / resolution_format: 不同模型的尺寸写法（480P / 480p）。
     slot_map: UPdream 槽位 -> CLI 参数名，例如 duration/resolution/aspect_ratio/ref_images。
     """
@@ -289,6 +298,9 @@ def generate_video(cli, project_id, model, prompt, images, duration,
     param_resolution = str(slot_map.get("resolution") or "resolution")
     param_ratio = str(slot_map.get("ratio") or "aspect_ratio")
     param_images = str(slot_map.get("images") or "ref_images")
+    param_videos = str(slot_map.get("videos") or "ref_videos")
+    param_audios = str(slot_map.get("audios") or "ref_audios")
+    param_seed = str(slot_map.get("seed") or "seed")
     param_type = str(slot_map.get("generate_type") or "generate_type")
     try:
         dur = int(duration)
@@ -310,6 +322,8 @@ def generate_video(cli, project_id, model, prompt, images, duration,
     if rt not in ALLOWED_RATIOS:
         rt = "adaptive"
     imgs = [u for u in (images or []) if u][:10]
+    vids = [u for u in (videos or []) if u][:10]
+    auds = [u for u in (audios or []) if u][:10]
 
     extra = []
     for key, value in (extra_params or {}).items():
@@ -324,31 +338,77 @@ def generate_video(cli, project_id, model, prompt, images, duration,
     base_params = ["--param", "%s=%d" % (param_duration, dur),
                    "--param", "%s=%s" % (param_resolution, res),
                    "--param", "%s=%s" % (param_ratio, rt)]
-    if imgs:
-        base_params += ["--param", "%s=ref2v" % param_type,
-                        "--param", "%s=" % param_images + json.dumps(imgs, ensure_ascii=False)]
+    if imgs or vids or auds:
+        base_params += ["--param", "%s=ref2v" % param_type]
+        if imgs:
+            base_params += ["--param", "%s=" % param_images
+                            + json.dumps(imgs, ensure_ascii=False)]
+        if vids:
+            base_params += ["--param", "%s=" % param_videos
+                            + json.dumps(vids, ensure_ascii=False)]
+        if auds:
+            base_params += ["--param", "%s=" % param_audios
+                            + json.dumps(auds, ensure_ascii=False)]
     else:
         base_params += ["--param", "%s=t2v" % param_type]
+    if seed is not None:
+        try:
+            base_params += ["--param", "%s=%d" % (param_seed, int(seed))]
+        except (TypeError, ValueError):
+            pass
 
-    def _cmd(extra_list):
+    def _cmd(extra_list, base_list=None):
         return ["--project", str(project_id), "generate", "video", "--new-node",
                 "--title", "CLI %s" % time.strftime("%H%M%S"),
                 "--model", model or DEFAULT_MODEL, "--prompt", prompt,
                 "--idempotency-key", idempotency_key,
                 "--wait", "--wait-timeout", "120m", "--interval", "5s"] \
-            + base_params + extra_list
+            + (base_params if base_list is None else base_list) + extra_list
 
     data, err = run_cli(cli, _cmd(extra), timeout=7800, logger=logger)
     if err and "generate_type" in str(err).lower():
         _log(logger, "[CLI] 模型不接受 generate_type，去掉后重试")
-        kept = [p for p in base_params
-                if not p.startswith(param_type + "=")]
-        data, err = run_cli(cli, _cmd(kept + extra), timeout=7800, logger=logger)
+        kept = []
+        index = 0
+        while index < len(base_params):
+            item = base_params[index]
+            if item == "--param" and index + 1 < len(base_params):
+                value = base_params[index + 1]
+                if value.startswith(param_type + "="):
+                    index += 2
+                    continue
+                kept += [item, value]
+                index += 2
+                continue
+            kept.append(item)
+            index += 1
+        data, err = run_cli(cli, _cmd(extra, kept), timeout=7800, logger=logger)
     if err and extra and any(token in str(err).lower() for token in
                              ("unknown param", "invalid param", "unsupported param",
                               "未知参数", "不支持")):
         _log(logger, "[CLI] 模型不接受扩展参数，去掉 audio/draft 后重试: %s" % err)
         data, err = run_cli(cli, _cmd([]), timeout=7800, logger=logger)
+    if err and (vids or auds or seed is not None) and any(
+            token in str(err).lower() for token in
+            ("unknown param", "invalid param", "unsupported param",
+             "未知参数", "不支持")):
+        _log(logger, "[CLI] 模型不接受参考视频/音频/seed，去掉后重试: %s" % err)
+        optional = tuple(param + "=" for param in (param_videos, param_audios, param_seed))
+        kept_base = []
+        index = 0
+        while index < len(base_params):
+            item = base_params[index]
+            if item == "--param" and index + 1 < len(base_params):
+                value = base_params[index + 1]
+                if value.startswith(optional):
+                    index += 2
+                    continue
+                kept_base += [item, value]
+                index += 2
+                continue
+            kept_base.append(item)
+            index += 1
+        data, err = run_cli(cli, _cmd([], kept_base), timeout=7800, logger=logger)
     if err:
         return None, None, err
 

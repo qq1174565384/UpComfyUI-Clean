@@ -250,8 +250,14 @@ def _call_llm(cfg, system_prompt, user_text, api_key, logger=None):
                       "或设置环境变量 RUNNINGHUB_ENTERPRISE_KEY，"
                       "或在 ~/.runninghub/keys.json 写入 enterprise")
     base_url = (cfg.get("base_url") or "https://llm.runninghub.cn/v1").rstrip("/")
+    model = str(cfg.get("model") or "").strip()
+    if not model and "llm.runninghub.cn" not in base_url:
+        from prompt_enhancer import _lmstudio_first_model
+        model = _lmstudio_first_model(base_url, api_key=llm_key)
+    if not model:
+        model = "deepseek/deepseek-v4.1-flash"
     payload = {
-        "model": cfg.get("model") or "deepseek/deepseek-v4.1-flash",
+        "model": model,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_text},

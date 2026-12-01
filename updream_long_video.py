@@ -6,7 +6,7 @@
   -> updream CLI 调用 wan-3.0 逐段生成 -> 下载分段
   -> RunningHub 逐段超分 -> ffmpeg 拼接 -> asset upload / 画布节点回传
 
-不修改 8000/8006 的现有逻辑；所有生成都通过本机已登录的 updream CLI。
+不修改现有端口的业务逻辑；所有生成都通过本机已登录的 updream CLI。
 """
 import argparse
 import json

@@ -49,5 +49,10 @@ desktop.ini
 *.tmp
 *.bak
 
-# ===== 纯净版仓库不携带个人规则历史（运行时自动重建）=====
+# ===== 开发/发布残留（不入库）=====
+PROGRESS.md
+ScreenShot_*.png
+_shots/
+backups/
 rules_history/
+workflows.json.lock

@@ -45,18 +45,24 @@ $excludeDirs = @(
     ".git",
     "ComfyUI_windows_portable",
     "__pycache__",
+    "backups",
     "data\logs",
     "data\config_backups",
     "data\template_backups",
     "data\temp",
     "data\cache",
     "data\outputs",
+    "data\tmp",
     "data\workflow_need_api",
-    "data\workflow_inbox"
+    "data\workflow_inbox",
+    "rules_history"
 )
 $excludeFiles = @("*.log", "*.pyc", "workflows.json.lock", ".rh_api_key", "prompt_cache.json",
     "workflows.v1.bak.json", "workflows.json.bak_*", "workflow_scan_state.json",
-    "smoke_report.json", "mcp_config.json", "comfyui_start.json")
+    "workflow_scan_state.json.bak_*",
+    "smoke_report.json", "mcp_config.json", "comfyui_start.json",
+    "*.bak", "*.bak_*", "standards_v1_inventory.json", "standards_v1_inventory.md",
+    "PROGRESS.md", "ScreenShot_*.png", "param_slot_smoke_report.*")
 
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 $rcArgs = @($Root, $Dest, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/R:2", "/W:2")
@@ -76,7 +82,7 @@ foreach ($sub in @("logs", "config_backups", "template_backups", "temp", "cache"
 if ($Clean) {
     # 个人运行时数据不属于发行包
     foreach ($name in @("cli_models.json", "cli_platforms.json", "workflow_scan_state.json",
-            "comfyui_start.json")) {
+            "comfyui_start.json", "pipelines.json")) {
         $path = Join-Path $dataDir $name
         if (Test-Path $path) { Remove-Item $path -Force }
     }

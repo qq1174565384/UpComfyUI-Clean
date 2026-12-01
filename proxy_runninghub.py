@@ -49,43 +49,11 @@ if sys.stdout is None or sys.stderr is None:
         sys.stderr = _log_file
 
 # ============================ 日志 ============================
-import datetime
-
 # 所有运行时数据都放在项目 data 目录，移动整个目录后仍然可用
 _DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
-_LOG_DIR = os.path.join(_DATA_DIR, "logs")
 _CACHE_DIR = os.path.join(_DATA_DIR, "cache")
 LONGVIDEO_ROOT = os.path.join(_DATA_DIR, "outputs", "longvideo")
 CLOUD_SUBMIT_DEBUG_PATH = os.path.join(_CACHE_DIR, "updream_cloud_submit_last.json")
-
-_LOG_PATH = os.path.join(_LOG_DIR, "runninghub_proxy.log")
-_log_fp = None
-
-def _get_log_fp():
-    global _log_fp
-    if _log_fp is None:
-        os.makedirs(_LOG_DIR, exist_ok=True)
-        _log_fp = open(_LOG_PATH, "a", encoding="utf-8", buffering=1)
-    return _log_fp
-
-def log_debug(msg):
-    """调试日志 -> 写入 data/logs/runninghub_proxy.log"""
-    ts = datetime.datetime.now().strftime("%H:%M:%S")
-    try:
-        fp = _get_log_fp()
-        fp.write("[%s] %s\n" % (ts, msg))
-        fp.flush()
-    except Exception:
-        pass
-
-def log_info(msg):
-    """关键信息 -> 控制台输出（立即刷新，避免看起来卡住）"""
-    print(msg, flush=True)
-
-def log_error(msg):
-    """错误信息 -> 控制台 + 日志文件"""
-    print(msg, flush=True)
-    log_debug("ERROR: " + msg)
 
 
 # ============================ 常量 ============================
@@ -100,28 +68,40 @@ import updream_wan3  # noqa: E402  Updream CLI wan-3.0 后端
 from updream_core import cli_models  # noqa: E402  CLI 模型注册表（8010 配置）
 from updream_core import paths as _udpaths  # noqa: E402  可迁移路径
 from updream_core import runtime_plan  # noqa: E402  8010 端口级运行时决策
+from updream_core import adapters  # noqa: E402  适配器契约（映射/变体/CLI 槽位）
+from updream_core import envelope as _envelope  # noqa: E402  标准输出信封（只增不改）
+from updream_proxy.logs import log_debug, log_info, log_error  # noqa: E402
+from updream_proxy.logs import LOG_PATH as _LOG_PATH  # noqa: E402
+from updream_proxy.media_math import (  # noqa: E402
+    RATIO_MAP, COMFY_RATIO_MAP, COMFY_DEFAULT_MEGAPIXELS,
+    COMFY_RESOLUTION_MP_MAP, COMFY_TIER_ALIASES, COMFY_TIER_SHORT_SIDE,
+    IMAGE_RATIOS, VIDEO_EXTS, IMAGE_EXTS, MIME_EXT,
+    comfy_tier, comfy_aspect, comfy_selector_dims, comfy_target_dims,
+    nearest_image_ratio, image_ratio_from_size, image_ratio_from_bytes,
+    image_resolution_from_request, image_megapixels,
+    size_to_megapixels, resolution_megapixels,
+)
+from updream_proxy.runninghub_client import (  # noqa: E402
+    _safe_json, _rh_headers, _download_media_bytes,
+    rh_upload_media, url_to_base64_data_uri, rh_upload_bytes,
+    rh_submit_workflow, rh_submit_standard_api,
+    MAGI2_SUBMIT_PATH, MAGI2_RATIOS,
+    magi2_ratio, magi2_duration, magi2_payload, rh_submit_magi2,
+    rh_query_task, AUDIO_EXTS, rh_app_fields, rh_filter_node_info_for_app,
+    annotate_video_prompt,
+)
 WORKFLOWS_FILE = os.environ.get("UPDREAM_CONFIG") or os.path.join(BASE_DIR, "workflows.json")
 RULES_HISTORY_DIR = os.path.join(BASE_DIR, "rules_history")
 TEMPLATES_DIR = os.path.join(BASE_DIR, "prompt_templates")
 UI_LABELS_FILE = os.path.join(BASE_DIR, "ui_labels.json")
-LOCAL_MODE_ORDER = ("standard", "ultrafast4v80", "pika_ref2va", "pika_taomate", "pika_ref2va_user_mp")
-# 仅 8006 本地可选的 H3 无审查实验模式
-H3_EXPERIMENT_MODES = ("h3_exp_01_encoder", "h3_exp_02_10eros_fl2va",
-                       "h3_exp_03_10eros_ref2va", "h3_exp_04_eros_lora")
+LOCAL_MODE_ORDER = ("standard", "ultrafast4v80")
 # 仅 8000 云端可选的额外模式：Updream CLI wan-3.0、RunningHub Magi-2
 CLOUD_EXTRA_MODES = ("updream_wan3.0", "magi2")
-ALL_VIDEO_MODES = LOCAL_MODE_ORDER + H3_EXPERIMENT_MODES + CLOUD_EXTRA_MODES
+ALL_VIDEO_MODES = LOCAL_MODE_ORDER + CLOUD_EXTRA_MODES
 LOCAL_UPSCALE_ORDER = ("off", "rtx", "seedvr2", "relayvsr")
 LOCAL_MODE_DEFAULT_LABELS = {
     "standard": "标准（102s）",
     "ultrafast4v80": "H3 UltraFast v80 5步（118s）",
-    "pika_ref2va": "Pika H3 Flex 参考生视频 6步（124s）",
-    "pika_ref2va_user_mp": "Pika H3 Flex user megapixels",
-    "pika_taomate": "Pika一采6步+TaoMate3二采3步（480P 60s · 720P 139s）",
-    "h3_exp_01_encoder": "H3 实验01 · 编码器无审查",
-    "h3_exp_02_10eros_fl2va": "H3 实验02 · 10Eros fl2va",
-    "h3_exp_03_10eros_ref2va": "H3 实验03 · 10Eros ref2va",
-    "h3_exp_04_eros_lora": "H3 实验04 · Eros LoRA 快试",
     "updream_wan3.0": "Updream Wan3.0",
     "magi2": "Magi-2 参考生视频",
 }
@@ -148,7 +128,7 @@ UI_TEXTS_DEFAULT = {
     "rules_title": "视频提示词优化",
     "rules_hint": ("模板即当前生效规则：选择即应用，编辑后点「保存」直接更新该模板并生效。"
                    "「新增模板」另存当前内容；「删除模板」移除选中的自定义模板（内置模板不可删）；"
-                   "「恢复默认」回到该模板的初始内容并生效。模板和优化引擎由云端 8000 与本地 8006 共用。"),
+                   "「恢复默认」回到该模板的初始内容并生效。模板和优化引擎由各端口共用。"),
     "rules_title_image": "图片提示词优化",
     "rules_hint_image": ("模板即当前生效规则：选择即应用，编辑后点「保存」直接更新该模板并生效。"
                          "图片优化配置与规则由云端 8002 与本地 8004 共用；"
@@ -165,7 +145,7 @@ UI_TEXTS_DEFAULT = {
     "engine_cloud": "云端 RunningHub LLM",
     "engine_local": "本地 Qwen3-VL（ComfyUI）",
     "engine_lmstudio": "本地 LM Studio",
-    "engine_hint": "云端 8000 与本地 8006 共用，切换后下一个任务生效",
+    "engine_hint": "各端口共用，切换后下一个任务生效",
     "model_label": "云端模型",
     "model_hint": "仅云端引擎使用；本地引擎固定 Qwen3-VL-4B / LM Studio 模型",
     "lmstudio_url": "服务地址",
@@ -176,16 +156,9 @@ UI_TEXTS_DEFAULT = {
     "lmstudio_hint": "OpenAI 兼容接口；需要视觉模型才能读参考图；保存后下一个任务生效",
     "local_mode_title": "本地视频模式",
     "local_mode_hint": ("标准模式质量最稳；「H3 UltraFast v80 5步」是社区加速版（Spectrum + 4 步 LoRA + 0.2MP 起点，"
-                        "收尾仅 Lanczos 对齐，不含 RTX 超分），缺依赖时 ComfyUI 会直接报错；"
-                        "「Pika H3 Flex 参考生视频 6步」走 ref2va int8 + pika LoRA；"
-                        "「Pika H3 Flex user megapixels」手动调 megapixels，可勾选忽略 updream 分辨率；"
-                        "「Pika一采6步+TaoMate3二采3步」由 updream 分辨率自动选 480P / 720P（1080P 参数同 720P）。"
+                        "收尾仅 Lanczos 对齐，不含 RTX 超分），缺依赖时 ComfyUI 会直接报错。"
                         "括号内为本机 5s 480P 实测耗时。<br>选择写入 <code>settings.local_h3_variant</code>，下次启动保留。"),
     "video_mode_label": "视频模式",
-    "user_mp_title": "megapixels",
-    "user_mp_ignore": "忽略 updream 分辨率",
-    "user_mp_hint": "仅对「Pika H3 Flex user megapixels」生效：按 ResolutionSelector 原生尺寸输出，不做 Lanczos 放大。",
-    "user_mp_ref_title": "16:9 参考（multiple=32）",
     "wan3_ignore": "忽略 UPdream 分辨率（480P 生成 + RunningHub 超分）",
     "wan3_ignore_hint": ("仅对「Updream Wan3.0」生效：勾选后不读取 UPdream 传入的分辨率，"
                          "固定 480P 生成，完成后强制走 RunningHub 超分；"
@@ -248,17 +221,13 @@ UI_TEXTS_DEFAULT = {
     "cloud_mode_hint": ("标准版：原有云端加速版工作流。<br>"
                         "H3 UltraFast v80 5步：社区极速工作流（Spectrum + 4 步 LoRA + 0.2MP 起点 + RTX 2x 超分），"
                         "走 RunningHub AI App 2124734550730428418。<br>"
-                        "Pika H3 Flex 参考生视频 6步：参考图定主体的 ref2va 工作流，"
-                        "走 RunningHub AI App 2125271870407790594。<br>"
                         "两个版本共用本端口和同一套云端提示词优化规则；选择写入 "
                         "<code>settings.cloud_h3_variant</code>，下次启动保留。"),
     "cloud_video_mode_label": "视频模式",
     "cloud_mode_standard": "标准",
     "cloud_mode_ultrafast4v80": "H3 UltraFast v80 5步",
-    "cloud_mode_pika_ref2va": "Pika H3 Flex 参考生视频 6步",
     "cloud_hint_standard": "原云端加速版工作流",
     "cloud_hint_ultrafast4v80": "社区极速版：Spectrum + 4 步 LoRA + 0.2MP + RTX 2x 超分",
-    "cloud_hint_pika_ref2va": "Pika H3 Flex：RunningHub AI App 2125271870407790594",
     "cloud_image_title": "云端图片模式",
     "cloud_image_hint": ("RunningHub GPT-Image-2 低价版：支持纯提示词文生图与参考图编辑。"
                          "请求由本端口转发到 RunningHub 执行，结果再经本端口回传给 UPdream。"),
@@ -266,17 +235,11 @@ UI_TEXTS_DEFAULT = {
     "image_mode_hint": ("标准：p-h3-image 8 步，质量最稳。<br>"
                         "快速：p-h3-image 6 步蒸馏，采样约快 25%。<br>"
                         "Qwen 2.1：无审查，文生图 / 图片编辑，8 步 CFG1。<br>"
-                        "Qwen Edit 2511：无审查，仅图片编辑（最多 3 图），4 步 Lightning。<br>"
-                        "FLUX.3 Klein：无审查，文生图 15 步 / 图片编辑（最多 9 图）。<br>"
-                        "Illustrious XL：无审查，文生图 / 0.55 降噪重绘，28 步。<br>"
                         "选择写入 workflows.json 的 <code>settings.local_image_mode</code>，下一个任务生效。"),
     "image_mode_label": "图片模式",
     "image_mode_standard": "p-h3-image 标准（8 步）",
     "image_mode_fast": "p-h3-image 快速（6 步）",
     "image_mode_qwen": "Qwen 2.1 Turbo（无审查）",
-    "image_mode_qwen2511": "Qwen Edit 2511（无审查，仅编辑）",
-    "image_mode_flux3": "FLUX.3 Klein（无审查）",
-    "image_mode_illustrious": "Illustrious XL（无审查）",
     "long_video_title": "长视频模式",
     "long_video_hint": ("提示词以「长视频：」开头时，忽略 UPdream 传来的时长："
                         "每段 4~8 秒，可包含 2~3 个连贯镜头；"
@@ -372,100 +335,15 @@ RULES_DEFAULT_DIR = "defaults"
 # 所以默认给到 15 分钟；可用环境变量 RH_IMAGE_TIMEOUT 覆盖。
 IMAGE_SYNC_TIMEOUT = int(os.environ.get("RH_IMAGE_TIMEOUT", "900") or 900)
 
-RATIO_MAP = {
-    "1:1": "1:1 (Square)", "16:9": "16:9 (Widescreen)", "9:16": "9:16 (Portrait)",
-    "4:3": "4:3 (Standard)", "3:4": "3:4 (Portrait)", "2:3": "2:3 (Portrait)",
-    "3:2": "3:2 (Landscape)", "21:9": "21:9 (Ultrawide)", "9:21": "9:21 (Tall)",
-    "adaptive": "16:9 (Widescreen)",
-}
-
-# 本地 ComfyUI ResolutionSelector 的比例取值（与云端工作流同一套）
-COMFY_RATIO_MAP = {
-    "1:1": "1:1 (Square)",
-    "2:3": "2:3 (Portrait Photo)",
-    "3:2": "3:2 (Photo)",
-    "3:4": "3:4 (Portrait Standard)",
-    "4:3": "4:3 (Standard)",
-    "9:16": "9:16 (Portrait Widescreen)",
-    "16:9": "16:9 (Widescreen)",
-    "21:9": "21:9 (Ultrawide)",
-    "adaptive": "16:9 (Widescreen)",
-}
-COMFY_DEFAULT_MEGAPIXELS = 1.0
-# 本地 ComfyUI 画质档位 -> 百万像素（云端走 rh_build_node_info_list 的 select 映射）
-COMFY_RESOLUTION_MP_MAP = {
-    # 只切 480p/720p；1080p 不切像素数（本地靠 RTX 超分，见 mid_rtx 的 resolution_tiers）
-    "480p": 0.4, "480": 0.4, "sd": 0.4,
-    "720p": 0.88, "720": 0.88, "hd": 0.88,
-    # 1080P 的所有参数与 720P 完全一致（短边同样按 720 收尾）
-    "1080p": 0.88, "1080": 0.88, "fhd": 0.88, "fullhd": 0.88,
-}
-COMFY_TIER_ALIASES = {
-    "480p": "480p", "480": "480p", "sd": "480p",
-    "720p": "720p", "720": "720p", "hd": "720p",
-    "1080p": "1080p", "1080": "1080p", "fhd": "1080p", "fullhd": "1080p",
-}
-
-
-def comfy_tier(resolution):
-    """把 updream 的画质档位归一成 480p/720p/1080p；识别不了返回空串"""
-    return COMFY_TIER_ALIASES.get(str(resolution or "").lower().strip(), "")
-
-
-COMFY_TIER_SHORT_SIDE = {"480p": 480, "720p": 720, "1080p": 720}
-
-
-def comfy_aspect(ratio):
-    """把 16:9 这类比例字符串换算成数值；识别不了按 16:9"""
-    s = str(ratio or "").strip().replace("：", ":")
-    try:
-        a, b = s.split(":")[:2]
-        a = float("".join(ch for ch in a if ch.isdigit() or ch == "."))
-        b = float("".join(ch for ch in b if ch.isdigit() or ch == "."))
-        if a > 0 and b > 0:
-            return a / b
-    except Exception:
-        pass
-    return 16.0 / 9.0
-
-
-def comfy_selector_dims(ratio, megapixels, multiple=32):
-    """复刻 ResolutionSelector 的算法（1MP=1024×1024，按 multiple 取整）"""
-    aspect = comfy_aspect(ratio)
-    total = max(0.000001, float(megapixels)) * 1024 * 1024
-    w = round(math.sqrt(total * aspect) / multiple) * multiple
-    h = round(math.sqrt(total / aspect) / multiple) * multiple
-    return max(multiple, w), max(multiple, h)
-
-
-def comfy_target_dims(ratio, resolution, short_side=None):
-    """updream 档位对应的最终成片尺寸（短边 480/720/1080，长边按比例，偶数）"""
-    if short_side:
-        short = int(short_side)
-    else:
-        tier = comfy_tier(resolution)
-        if not tier:
-            return None
-        short = COMFY_TIER_SHORT_SIDE[tier]
-    aspect = comfy_aspect(ratio)
-    if aspect >= 1:
-        return int(round(short * aspect / 2.0)) * 2, short
-    return short, int(round(short / aspect / 2.0)) * 2
-VIDEO_EXTS = (".mp4", ".webm", ".mov", ".mkv", ".avi", ".gif", ".m4v")
-IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
-MIME_EXT = {
-    "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp",
-    "image/gif": "gif", "image/bmp": "bmp",
-    "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/wav": "wav", "audio/x-wav": "wav",
-    "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/aac": "aac", "audio/flac": "flac",
-    "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
-}
+# 比例 / 尺寸 / 百万像素工具见 updream_proxy.media_math（入口处已重导出）
 
 _config_lock = threading.RLock()
 _global_config = {
     "settings": {},
+    "base": {},
     "workflows": [],
     "ports": [],
+    "templates": {},
     "active_workflow": None,
 }
 PINNED_WORKFLOW_ID = None  # 固定工作流 ID (多端口模式)
@@ -503,10 +381,12 @@ def _apply_config_locked(data):
     if (data.get("settings") or {}).get("portable_isolated"):
         os.environ["UPDREAM_PORTABLE_ISOLATED"] = "1"
     _global_config["settings"] = data.get("settings", {})
+    _global_config["base"] = data.get("base", {}) or {}
     _init_comfyui_settings()
     # 云端与本地工作流都加载，按端口/类型在列表里过滤
     _global_config["workflows"] = data.get("workflows", [])
     _global_config["ports"] = data.get("ports", []) or []
+    _global_config["templates"] = data.get("templates", {}) or {}
     active_id = _global_config["settings"].get("active_workflow_id", "")
     _global_config["active_workflow"] = (
         _find_workflow(active_id)
@@ -539,25 +419,8 @@ def apply_port_selection(port):
 
 def _refine_variant(wf):
     """H3 变体组：按 WebUI 的 video_mode 选具体变体；直接绑定的变体优先。"""
-    if not wf:
-        return wf
-    group = wf.get("variant_group")
-    if group not in ("local_h3", "cloud_h3"):
-        return wf
-    if (wf.get("variant") or "standard") != "standard":
-        # 端口/启动参数已明确绑定某个变体，不再按全局模式改写
-        return wf
-    sel = get_output_policy()["video_mode"]
-    if sel:
-        for cand in _global_config["workflows"]:
-            if (cand.get("variant_group") == group
-                    and (cand.get("variant") or "standard") == sel):
-                return cand
-        for cand in _global_config["workflows"]:
-            if (cand.get("variant_group") == group
-                    and (cand.get("variant") or "standard") == "standard"):
-                return cand
-    return wf
+    return adapters.select_variant_group(
+        _global_config["workflows"], wf, get_output_policy()["video_mode"])
 
 
 def _port_workflow():
@@ -568,6 +431,37 @@ def _port_workflow():
         log_debug("[Runtime] 端口 %s 静态选择失败: %s" % (ACTIVE_PORT, exc))
         return None
     return _find_workflow(wid) if wid else None
+
+
+def _port_mapping_override():
+    """当前端口在 8010「映射设置」里保存的 mapping 覆盖。"""
+    if not ACTIVE_PORT:
+        return {}
+    port_id = str(ACTIVE_PORT)
+    for port in _global_config.get("ports") or []:
+        if str(port.get("id")) != port_id:
+            continue
+        mapping = port.get("mapping")
+        return dict(mapping) if isinstance(mapping, dict) else {}
+    return {}
+
+
+def _port_cli_mapping_override():
+    """当前端口在 8010 保存的 CLI 参数映射（标准槽位 -> --param 名）。"""
+    if not ACTIVE_PORT:
+        return {}
+    port_id = str(ACTIVE_PORT)
+    for port in _global_config.get("ports") or []:
+        if str(port.get("id")) != port_id:
+            continue
+        mapping = port.get("cli_mapping")
+        return dict(mapping) if isinstance(mapping, dict) else {}
+    return {}
+
+
+def _apply_port_mapping(wf):
+    """返回工作流浅拷贝，端口 mapping 覆盖工作流 mapping（列表整体替换）。"""
+    return adapters.apply_port_mapping(wf, _port_mapping_override())
 
 
 def _cli_profile():
@@ -587,6 +481,8 @@ def _cli_profile():
             "resolution_format": "upper", "draft": False,
         }
         profile["cli_model"] = wan3_cfg.get("model") or profile.get("cli_model")
+    profile["slot_map"] = adapters.runtime_cli_slot_map(
+        profile, _port_cli_mapping_override())
     profile["cli"] = wan3_cfg.get("cli") or ""
     return profile
 
@@ -597,12 +493,17 @@ def get_active_workflow():
         # 1) 本端口在 WebUI 的运行时选择
         wf = _find_workflow(_PORT_ACTIVE_ID)
         if wf:
-            return wf
+            return _apply_port_mapping(wf)
         # 2) 8010 端口默认绑定（优先于启动参数 --workflow-id）
         wf = _port_workflow() or _pinned_workflow()
         if wf:
-            return _refine_variant(wf)
-        return _global_config["active_workflow"]
+            bound_id = wf.get("id")
+            wf = _refine_variant(wf)
+            if wf.get("id") != bound_id:
+                # 变体切换后节点编号不同，端口映射覆盖会指向不存在的节点
+                return wf
+            return _apply_port_mapping(wf)
+        return _apply_port_mapping(_global_config["active_workflow"])
 
 
 def _default_runninghub_key():
@@ -638,6 +539,34 @@ def _port_long_video_cfg(settings=None):
     return cfg
 
 
+def _port_long_video_llm_cfg(settings=None):
+    """长视频拆段 LLM：优先使用长视频模板的 LLM 设置，否则跟随系统。"""
+    settings = settings or get_settings()
+    try:
+        policy = runtime_plan.port_policy(ACTIVE_PORT) or {}
+    except Exception:
+        policy = {}
+    template = _template_by_id("long_video", (policy.get("long_video") or {}).get("template"))
+    cfg = dict(settings.get("prompt_enhancer_cloud") or {})
+    base = _global_config.get("base") or {}
+    endpoint_id = str(template.get("llm_endpoint") or "").strip()
+    override = None
+    if endpoint_id:
+        row = _find_llm_endpoint(settings, endpoint_id)
+        if row and (row.get("kind") or "openai") != "comfyui":
+            override = _endpoint_enhancer_cfg(row, base)
+            _apply_template_llm_overrides(override, template)
+    else:
+        system_cfg = _system_enhancer_cfg(settings, base)
+        if system_cfg and system_cfg.get("backend") != "comfyui":
+            override = system_cfg
+    if override:
+        for key, value in override.items():
+            if key not in ("backend", "llm", "comfyui_url"):
+                cfg[key] = value
+    return cfg
+
+
 def get_settings():
     with _config_lock:
         _reload_if_changed_locked()
@@ -664,6 +593,292 @@ def list_workflows():
             "type": _wf_type(w),
             "description": w.get("description", ""), "active": w["id"] == active_id,
         } for w in wfs]
+
+
+# ============================ 流水线运行时接入（影子 / 正式） ============================
+
+_PIPELINE_GRAY_STATS = {"total": 0, "match": 0, "mismatch": 0, "skip": 0, "last": ""}
+_PIPELINE_GRAY_LOCK = threading.Lock()
+
+
+def pipeline_gray_cfg():
+    """读取 settings.pipeline_gray 运行时开关；缺省关闭。
+
+    mode: shadow（只对照不生效） / active（命中端口正式采用流水线产物）。
+    """
+    raw = (get_settings() or {}).get("pipeline_gray") or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    return {
+        "enabled": bool(raw.get("enabled")),
+        "mode": str(raw.get("mode") or "shadow"),
+        "backends": [str(x) for x in (raw.get("backends") or ["cloud"])],
+        "ports": [str(x) for x in (raw.get("ports") or [])],
+        "max_logs": int(raw.get("max_logs") or 20),
+    }
+
+
+def pipeline_gray_snapshot():
+    """灰度对照计数快照（供诊断/日志排查）。"""
+    with _PIPELINE_GRAY_LOCK:
+        return dict(_PIPELINE_GRAY_STATS)
+
+
+def _first_diff(left, right):
+    """返回两段结构第一处差异的简述（字典按路径下钻）。"""
+    def walk(a, b, path=""):
+        if isinstance(a, dict) and isinstance(b, dict):
+            for key in sorted(set(a) | set(b)):
+                label = ("%s.%s" % (path, key)).lstrip(".")
+                if key not in a:
+                    return "缺少键: %s" % label
+                if key not in b:
+                    return "多出键: %s" % label
+                if a[key] != b[key]:
+                    found = walk(a[key], b[key], label)
+                    if found:
+                        return found
+            return ""
+        if isinstance(a, list) and isinstance(b, list):
+            for index, (x, y) in enumerate(zip(a, b)):
+                if x != y:
+                    if not path:
+                        return "第 %d 项不一致: %s != %s" % (
+                            index, str(x)[:120], str(y)[:120])
+                    found = walk(x, y, "%s[%d]" % (path, index))
+                    if found:
+                        return found
+            if len(a) != len(b):
+                if not path:
+                    return "长度不一致: %d != %d" % (len(a), len(b))
+                return "%s 长度不一致: %d != %d" % (path, len(a), len(b))
+            return ""
+        if a != b:
+            return "%s 不一致: %s != %s" % (path or "值", str(a)[:120], str(b)[:120])
+        return ""
+    return walk(left, right)
+
+
+def _pipeline_gray_enter(backend, port_id, label, modes=("shadow", "active")):
+    """灰度前置检查：开关 / 模式 / 后端 / 端口白名单 / 步骤注册。"""
+    cfg = pipeline_gray_cfg()
+    if not cfg["enabled"] or cfg["mode"] not in modes:
+        return None
+    if backend not in cfg["backends"]:
+        return None
+    if cfg["ports"] and str(port_id) not in cfg["ports"]:
+        return None
+    try:
+        from updream_core import pipeline, pipeline_steps  # noqa: F401 触发步骤注册
+    except Exception as exc:
+        with _PIPELINE_GRAY_LOCK:
+            _PIPELINE_GRAY_STATS["skip"] += 1
+            _PIPELINE_GRAY_STATS["last"] = "导入失败: %s" % exc
+        log_error("[Gray]  %s | 流水线对照导入失败: %s" % (label or port_id, exc))
+        return None
+    with _PIPELINE_GRAY_LOCK:
+        _PIPELINE_GRAY_STATS["total"] += 1
+    return cfg
+
+
+def _pipeline_gray_finish(cfg, label, same, detail="", elapsed=0.0):
+    """记录一次对照结果；一致走 debug，差异走 error（按 max_logs 限流）。"""
+    if same:
+        with _PIPELINE_GRAY_LOCK:
+            _PIPELINE_GRAY_STATS["match"] += 1
+            _PIPELINE_GRAY_STATS["last"] = "一致"
+        log_debug("[Gray] %s | 流水线对照一致 (%.2fms)" % (label, elapsed))
+        return True
+    with _PIPELINE_GRAY_LOCK:
+        _PIPELINE_GRAY_STATS["mismatch"] += 1
+        _PIPELINE_GRAY_STATS["last"] = detail[:300]
+        should_log = _PIPELINE_GRAY_STATS["mismatch"] <= cfg["max_logs"]
+    if should_log:
+        log_error("[Gray]  %s | 流水线对照不一致: %s" % (label, detail))
+    return False
+
+
+def _run_cloud_pipeline(port_id, wf, mapping, prompt, images, videos, audios,
+                        ratio, duration, megapixels, resolution, seed, policy):
+    """按端口绑定重算云端参数（未绑定回退 default_v1）。"""
+    from updream_core import pipeline_runtime
+    started = time.time()
+    payload = pipeline_runtime.build_cloud_payload(
+        port_id, wf, mapping, prompt, images, videos, audios,
+        ratio, duration, megapixels, resolution, seed, policy)
+    payload["elapsed"] = round((time.time() - started) * 1000, 2)
+    return payload
+
+
+def _run_comfy_pipeline(port_id, wf, template, prompt, image_names, audio_names,
+                        ratio, duration, megapixels, resolution, seed):
+    """按端口绑定重算本地工作流（未绑定回退 default_v1）。"""
+    from updream_core import pipeline_runtime
+    started = time.time()
+    payload = pipeline_runtime.build_comfy_payload(
+        port_id, wf, template, prompt, image_names, audio_names,
+        ratio, duration, megapixels, resolution, seed)
+    payload["elapsed"] = round((time.time() - started) * 1000, 2)
+    return payload
+
+
+def _gray_exception(label, exc):
+    """记录一次流水线执行异常（计入不一致并限流输出）。"""
+    with _PIPELINE_GRAY_LOCK:
+        _PIPELINE_GRAY_STATS["mismatch"] += 1
+        _PIPELINE_GRAY_STATS["last"] = "执行异常: %s" % exc
+    log_error("[Gray]  %s | 流水线执行异常: %s" % (label, exc))
+
+
+def pipeline_shadow_cloud_nodes(port_id, wf, mapping, prompt, images, videos,
+                                audios, ratio, duration, megapixels, resolution,
+                                seed, policy, actual_nodes, label=""):
+    """影子对照：按端口绑定重算 nodeInfoList，只比对不生效。"""
+    label = label or str(port_id)
+    cfg = _pipeline_gray_enter("cloud", port_id, label)
+    if cfg is None:
+        return None
+    try:
+        payload = _run_cloud_pipeline(port_id, wf, mapping, prompt, images, videos,
+                                      audios, ratio, duration, megapixels,
+                                      resolution, seed, policy)
+    except Exception as exc:
+        _gray_exception(label, exc)
+        return None
+    shadow_nodes = payload.get("nodes")
+    same = shadow_nodes == actual_nodes
+    detail = "" if same else _first_diff(shadow_nodes, actual_nodes)
+    return _pipeline_gray_finish(cfg, label, same, detail, payload["elapsed"])
+
+
+def pipeline_apply_cloud_nodes(port_id, wf, mapping, prompt, images, videos,
+                               audios, ratio, duration, megapixels, resolution,
+                               seed, policy, actual_nodes, label=""):
+    """运行时入口：影子只对照；正式一致时采用流水线产物，否则回退旧逻辑。"""
+    label = label or str(port_id)
+    cfg = pipeline_gray_cfg()
+    if cfg["mode"] == "active":
+        # 正式模式的参数处理已在请求入口完成，这里不再重建后端参数
+        return actual_nodes
+    cfg = _pipeline_gray_enter("cloud", port_id, label)
+    if cfg is None:
+        return actual_nodes
+    try:
+        payload = _run_cloud_pipeline(port_id, wf, mapping, prompt, images, videos,
+                                      audios, ratio, duration, megapixels,
+                                      resolution, seed, policy)
+    except Exception as exc:
+        _gray_exception(label, exc)
+        return actual_nodes
+    nodes = payload.get("nodes")
+    same = nodes == actual_nodes
+    detail = "" if same else _first_diff(nodes, actual_nodes)
+    _pipeline_gray_finish(cfg, label, same, detail, payload["elapsed"])
+    return actual_nodes
+
+
+def pipeline_shadow_comfy_workflow(port_id, wf, template, prompt, image_names,
+                                   audio_names, ratio, duration, megapixels,
+                                   resolution, seed, actual_workflow, label=""):
+    """影子对照：按端口绑定重算工作流 JSON，只比对不生效。"""
+    label = label or str(port_id)
+    cfg = _pipeline_gray_enter("local", port_id, label)
+    if cfg is None:
+        return None
+    try:
+        payload = _run_comfy_pipeline(port_id, wf, template, prompt, image_names,
+                                      audio_names, ratio, duration, megapixels,
+                                      resolution, seed)
+    except Exception as exc:
+        _gray_exception(label, exc)
+        return None
+    shadow_wf = payload.get("workflow")
+    same = shadow_wf == actual_workflow
+    detail = "" if same else _first_diff(shadow_wf, actual_workflow)
+    return _pipeline_gray_finish(cfg, label, same, detail, payload["elapsed"])
+
+
+def pipeline_apply_comfy_workflow(port_id, wf, template, prompt, image_names,
+                                   audio_names, ratio, duration, megapixels,
+                                   resolution, seed, actual_workflow, label=""):
+    """运行时入口：影子只对照；正式模式由入口的参数处理接管，这里不再重建。"""
+    label = label or str(port_id)
+    cfg = pipeline_gray_cfg()
+    if cfg["mode"] == "active":
+        return actual_workflow
+    cfg = _pipeline_gray_enter("local", port_id, label)
+    if cfg is None:
+        return actual_workflow
+    try:
+        payload = _run_comfy_pipeline(port_id, wf, template, prompt, image_names,
+                                      audio_names, ratio, duration, megapixels,
+                                      resolution, seed)
+    except Exception as exc:
+        _gray_exception(label, exc)
+        return actual_workflow
+    shadow_wf = payload.get("workflow")
+    same = shadow_wf == actual_workflow
+    detail = "" if same else _first_diff(shadow_wf, actual_workflow)
+    _pipeline_gray_finish(cfg, label, same, detail, payload["elapsed"])
+    return actual_workflow
+
+
+# ============================ 参数处理（正式执行） ============================
+
+def _pipeline_backend_name(wf):
+    """端口后端 -> 流水线运行时后端名（CLI 同属本机执行，按 local 处理）。"""
+    backend = str((wf or {}).get("backend") or "")
+    if backend == "comfyui":
+        return "local"
+    if backend == "updream_cli":
+        return "local"
+    return "cloud"
+
+
+def pipeline_merge_transforms(wf, transforms):
+    """把处理链登记的转换方式并进工作流映射，交给后端构建器换算一次。"""
+    if not transforms:
+        return wf
+    merged = dict(wf or {})
+    mapping = dict(merged.get("mapping") or {})
+    mapping["transforms"] = {**(mapping.get("transforms") or {}), **transforms}
+    merged["mapping"] = mapping
+    return merged
+
+
+def pipeline_process_request(port_id, wf, values, label=""):
+    """按端口绑定流水线做参数处理；未启用 / 未绑定 / 无动作时返回 None。
+
+    只改标准层取值（提示词、画幅、时长、画质、参考素材），不重建后端参数；
+    转换类动作以 transforms 返回，由调用方合并进端口映射。
+    """
+    cfg = pipeline_gray_cfg()
+    if not cfg["enabled"] or cfg["mode"] != "active":
+        return None
+    backend = _pipeline_backend_name(wf)
+    if backend not in cfg["backends"]:
+        return None
+    if cfg["ports"] and str(port_id) not in cfg["ports"]:
+        return None
+    try:
+        from updream_core import pipeline_runtime
+        if not pipeline_runtime.has_binding(port_id):
+            return None
+        result = pipeline_runtime.apply_processing(str(port_id), backend, values)
+    except Exception as exc:  # noqa: BLE001 - 处理失败不影响主链路
+        log_error("[Pipeline] %s | 参数处理异常，回退原值: %s"
+                  % (label or port_id, exc))
+        return None
+    if not result.get("applied"):
+        return None
+    log_debug("[Pipeline] %s | 参数处理已应用 | %s | 提示词 %d 字 | %ss | %s | 转换 %s"
+              % (label or port_id, result.get("pipeline_id"),
+                 len(result.get("prompt") or ""), result.get("duration"),
+                 result.get("ratio") or "-",
+                 ",".join("%s=%s" % item for item in (result.get("transforms") or {}).items())
+                 or "无"))
+    return result
+
 
 
 # ============================ 提示词规则版本管理 ============================
@@ -719,7 +934,7 @@ def set_lmstudio_config(base_url=None, model=None, unload_after=None,
     return {"ok": True, **get_lmstudio_config()}
 
 
-# 云端 RunningHub LLM 可选模型；写入 settings.prompt_enhancer_cloud.model，8000 / 8006 共用
+# 云端 RunningHub LLM 可选模型；写入 settings.prompt_enhancer_cloud.model，各视频端口共用
 ENHANCER_MODELS = [
     {"id": "deepseek/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash · 默认"},
     {"id": "bytedance/doubao-seed-2.1-pro", "label": "Doubao Seed 2.1 Pro"},
@@ -764,6 +979,256 @@ def _enhancer_cfg(scope):
         cfg["timeout"] = base["timeout"]
     cfg["llm"] = engine
     return cfg
+
+
+LLM_ENDPOINT_DEFAULTS = [
+    {"id": "lmstudio", "name": "LM Studio（本地）",
+     "base_url": "http://127.0.0.1:1234/v1", "kind": "openai"},
+    {"id": "runninghub", "name": "RunningHub 云端 LLM",
+     "base_url": "https://llm.runninghub.cn/v1", "kind": "openai"},
+    {"id": "comfyui", "name": "ComfyUI 本地 LLM（Qwen3-VL）",
+     "base_url": "", "kind": "comfyui"},
+]
+
+
+def _llm_endpoint_rows(settings):
+    """内置端点 + 用户新增端点；同 id 的配置覆盖内置默认值。"""
+    stored = {}
+    for row in (settings or {}).get("llm_endpoints") or []:
+        if isinstance(row, dict) and row.get("id"):
+            stored[str(row["id"])] = row
+    rows = []
+    for default in LLM_ENDPOINT_DEFAULTS:
+        row = dict(default)
+        row.update(stored.pop(default["id"], {}) or {})
+        row["id"] = default["id"]
+        row.setdefault("kind", default["kind"])
+        rows.append(row)
+    for row in stored.values():
+        row = dict(row)
+        row.setdefault("kind", "openai")
+        rows.append(row)
+    return rows
+
+
+def _find_llm_endpoint(settings, endpoint_id):
+    endpoint_id = str(endpoint_id or "").strip()
+    if not endpoint_id:
+        return None
+    for row in _llm_endpoint_rows(settings):
+        if str(row.get("id")) == endpoint_id:
+            return row
+    return None
+
+
+def _endpoint_api_key(row, base):
+    key = str((row or {}).get("api_key") or "").strip()
+    if key:
+        return key
+    endpoint_id = str((row or {}).get("id") or "")
+    if endpoint_id == "runninghub":
+        key, _source = runtime_plan.runninghub_key({"base": base or {}})
+        return key or ""
+    if endpoint_id == "lmstudio":
+        return "lm-studio"
+    return ""
+
+
+def _endpoint_enhancer_cfg(row, base):
+    """把 LLM 端点转换成提示词优化/长视频拆段可用的配置。"""
+    kind = str((row or {}).get("kind") or "openai").strip().lower()
+    if kind == "comfyui":
+        comfy = (base or {}).get("comfyui") or {}
+        return {
+            "backend": "comfyui",
+            "llm": "comfyui",
+            "comfyui_url": str(comfy.get("url") or "http://127.0.0.1:8188"),
+        }
+    cfg = {
+        "backend": "lmstudio",
+        "llm": "lmstudio",
+        "base_url": str(row.get("base_url") or "").strip().rstrip("/"),
+        "api_key": _endpoint_api_key(row, base),
+        "allow_env_key": (str(row.get("id") or "") == "runninghub"
+                          or "llm.runninghub.cn" in str(row.get("base_url") or "")),
+    }
+    if row.get("model"):
+        cfg["model"] = str(row["model"])
+    elif "llm.runninghub.cn" in cfg["base_url"]:
+        cfg["model"] = DEFAULT_ENHANCER_MODEL
+    else:
+        cfg["model"] = ""
+    for key in ("temperature", "max_tokens", "timeout"):
+        if row.get(key) is not None:
+            cfg[key] = row[key]
+    return cfg
+
+
+def _apply_template_llm_overrides(cfg, template):
+    """模板级模型与高级参数（仅在选择具体端点时生效）。"""
+    if not cfg or not template:
+        return cfg
+    model = str(template.get("llm_model") or "").strip()
+    if model:
+        cfg["model"] = model
+    for source, target in (("llm_temperature", "temperature"),
+                           ("llm_max_tokens", "max_tokens"),
+                           ("llm_timeout", "timeout")):
+        value = template.get(source)
+        if value is not None and value != "":
+            cfg[target] = value
+    if template.get("llm_unload_after") is not None:
+        cfg["unload_after"] = bool(template.get("llm_unload_after"))
+    return cfg
+
+
+def _system_enhancer_cfg(settings=None, base=None):
+    """「跟随系统」：优先使用运行状态里的运行环境 LLM 配置。"""
+    settings = settings if settings is not None else get_settings()
+    base = base if base is not None else (_global_config.get("base") or {})
+    llm = dict((base or {}).get("llm") or {})
+    endpoint_id = str(llm.get("endpoint_id") or "").strip()
+    row = _find_llm_endpoint(settings, endpoint_id) if endpoint_id else None
+    if row:
+        cfg = _endpoint_enhancer_cfg(row, base)
+        if llm.get("model"):
+            cfg["model"] = str(llm["model"])
+        for key in ("temperature", "max_tokens", "timeout"):
+            if llm.get(key) is not None and llm.get(key) != "":
+                cfg[key] = llm[key]
+        return cfg
+    base_url = str(llm.get("base_url") or "").strip()
+    if not base_url:
+        return None
+    if str(llm.get("engine") or "").strip().lower() == "comfyui":
+        return {"backend": "comfyui", "llm": "comfyui", "comfyui_url": base_url}
+    api_key = str(llm.get("api_key") or "").strip()
+    if not api_key and "llm.runninghub.cn" in base_url:
+        api_key, _source = runtime_plan.runninghub_key({"base": base or {}})
+    if not api_key and ("127.0.0.1:1234" in base_url or "localhost:1234" in base_url):
+        api_key = "lm-studio"
+    cfg = {
+        "backend": "lmstudio",
+        "llm": "lmstudio",
+        "base_url": base_url.rstrip("/"),
+        "api_key": api_key,
+        "allow_env_key": "llm.runninghub.cn" in base_url,
+    }
+    if llm.get("model"):
+        cfg["model"] = str(llm["model"])
+    for key in ("temperature", "max_tokens", "timeout"):
+        if llm.get(key) is not None and llm.get(key) != "":
+            cfg[key] = llm[key]
+    return cfg
+
+
+def _template_by_id(kind, template_id):
+    tid = str(template_id or "").strip()
+    if not tid:
+        return {}
+    with _config_lock:
+        _reload_if_changed_locked()
+        for tpl in (_global_config.get("templates") or {}).get(kind) or []:
+            if str(tpl.get("id")) == tid:
+                return dict(tpl)
+    return {}
+
+
+def _port_enhancer_cfg(scope):
+    """执行期提示词优化配置：当前端口的开关与模板优先于全局设置"""
+    cfg = _enhancer_cfg(scope)
+    try:
+        policy = runtime_plan.port_policy(ACTIVE_PORT) or {}
+    except Exception:
+        policy = {}
+    enh = policy.get("enhancer") or {}
+    if "enabled" in enh:
+        cfg["enabled"] = bool(enh.get("enabled"))
+    template = _template_by_id("prompt", enh.get("template"))
+    tpl_file = str(template.get("file") or "").strip()
+    if tpl_file:
+        cfg["rules_file"] = tpl_file
+    settings = get_settings()
+    base = _global_config.get("base") or {}
+    endpoint_id = str(template.get("llm_endpoint") or "").strip()
+    override = None
+    if endpoint_id:
+        row = _find_llm_endpoint(settings, endpoint_id)
+        if row:
+            override = _endpoint_enhancer_cfg(row, base)
+            _apply_template_llm_overrides(override, template)
+    if override is None:
+        override = _system_enhancer_cfg(settings, base)
+    if override:
+        cfg.update(override)
+    return cfg
+
+
+def _free_comfyui_vram_for_llm(cfg):
+    """本地 LLM 优化前先让 ComfyUI 卸载模型，避免显存争抢（队列忙时跳过）"""
+    engine = str(cfg.get("llm") or cfg.get("backend") or "").strip().lower()
+    if engine not in ("lmstudio", "comfyui"):
+        return
+    base = comfy_base_url().rstrip("/")
+    try:
+        queue = httpx.get(base + "/queue", timeout=5).json()
+        if queue.get("queue_running"):
+            log_debug("[Enhancer] ComfyUI 有任务在跑，跳过显存清理")
+            return
+        r = httpx.post(base + "/free",
+                       json={"unload_models": True, "free_memory": True}, timeout=15)
+        if r.status_code < 400:
+            log_info("[Enhancer] 已清理 ComfyUI 显存，避免与本地 LLM 争抢")
+        else:
+            log_debug("[Enhancer] ComfyUI 显存清理返回 HTTP %s" % r.status_code)
+    except Exception as e:
+        log_debug("[Enhancer] ComfyUI 显存清理失败（忽略）: %s" % e)
+
+
+def _clean_image_prompt(text):
+    """图片提示词只保留正文：去掉参考图解读、负面提示词与导演备注等附加段"""
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", s).strip()
+    # 有 PROMPT 标记时只取标记之后的正文
+    m = re.search(r"(?:📌\s*)?PROMPT[^：:\n]*[：:]\s*", s, re.I)
+    if m:
+        s = s[m.end():]
+    # 遇到负面提示词/导演备注等段落即截断
+    cut = re.search(
+        r"(?im)^\s*(?:🚫|💡)?\s*(?:NEGATIVE(?:\s*PROMPT)?|反向提示词|负面提示词|导演备注)\s*[：:]",
+        s)
+    if cut:
+        s = s[:cut.start()]
+    # 去掉残留的标题行
+    s = re.sub(r"(?im)^\s*(?:【[^】]*】|📌.*|🚫.*|💡.*)\s*$", "", s)
+    return "\n".join(line.strip() for line in s.splitlines() if line.strip()).strip()
+
+
+def _clean_video_prompt(text):
+    """视频提示词去掉导演备注、负面提示词等非画面内容，保留分镜正文"""
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    out = []
+    for line in s.splitlines():
+        t = line.strip()
+        if re.match(
+                r"^(?:🚫|💡|📝)?\s*(?:NEGATIVE(?:\s*PROMPT)?|反向提示词|负面提示词|"
+                r"导演备注|导演说明|DIRECTOR'?S?\s*NOTES?|NOTES?)\s*[：:]",
+                t, re.I):
+            continue
+        out.append(line.rstrip())
+    return "\n".join(out).strip()
+
+
+def _enhance_prompt_guarded(*args, **kwargs):
+    """提示词优化入口：本地 LLM 前自动释放 ComfyUI 显存"""
+    cfg = args[4] if len(args) > 4 else (kwargs.get("cfg") or {})
+    _free_comfyui_vram_for_llm(cfg)
+    from prompt_enhancer import enhance_prompt
+    return enhance_prompt(*args, **kwargs)
 
 
 # ============================ 提示词缓存 ============================
@@ -813,10 +1278,10 @@ def _prompt_cache_rule_hash(scope, cfg):
 
 
 def _prompt_cache_key(scope, prompt, duration, ratio, cfg,
-                      n_images=0, n_videos=0, n_audios=0):
-    """同一提示词 + 影响优化输出的参数 -> 稳定 key；不含参考图内容"""
+                      n_images=0, n_videos=0, n_audios=0, media_sig=""):
+    """同一提示词 + 影响优化输出的参数 + 参考图内容 -> 稳定 key"""
     payload = {
-        "v": 1,
+        "v": 2,
         "prompt": (prompt or "").strip(),
         "duration": str(duration),
         "ratio": str(ratio or "").strip().lower(),
@@ -829,13 +1294,14 @@ def _prompt_cache_key(scope, prompt, duration, ratio, cfg,
         "n_images": int(n_images or 0),
         "n_videos": int(n_videos or 0),
         "n_audios": int(n_audios or 0),
+        "media_sig": media_sig or "",
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def prompt_cache_lookup(key):
-    """命中返回条目副本；内存未命中时回落到磁盘（8000/8006 共享）"""
+    """命中返回条目副本；内存未命中时回落到磁盘（各端口共享）"""
     if not key:
         return None
     with _prompt_cache_lock:
@@ -1276,7 +1742,7 @@ def rename_rules_version(scope, name, new_name):
 
 
 class _SettingsFileLock:
-    """跨进程写锁：8000 / 8006 同时改 settings 时串行化读改写"""
+    """跨进程写锁：多个端口同时改 settings 时串行化读改写"""
 
     def __enter__(self):
         self._fp = open(WORKFLOWS_FILE + ".lock", "a+")
@@ -1342,6 +1808,23 @@ def _mutate_settings(mutator):
     return None
 
 
+def _mutate_config(mutator):
+    """基于磁盘最新配置做定向修改（跨进程锁），返回错误字符串或 None"""
+    try:
+        with _SettingsFileLock():
+            with open(WORKFLOWS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            mutator(data)
+            tmp = WORKFLOWS_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, WORKFLOWS_FILE)
+    except Exception as e:
+        return "写入 workflows.json 失败: %s" % e
+    load_config()
+    return None
+
+
 def _update_enhancer_cfg(scope, **updates):
     """更新某套提示词优化配置并写回 workflows.json"""
     key = ENHANCER_CFG_KEYS.get(scope)
@@ -1359,11 +1842,31 @@ def _update_enhancer_cfg(scope, **updates):
     return {"ok": True, "scope": scope}
 
 
+def _set_port_enhancer_enabled(enabled):
+    """把开关同步到当前端口配置，避免端口页与端口管理状态不一致"""
+    try:
+        policy = runtime_plan.port_policy(ACTIVE_PORT)
+    except Exception:
+        policy = None
+    if not policy:
+        return
+    port_id = str(policy.get("id") or "")
+
+    def _m(data):
+        for port in data.get("ports") or []:
+            if str(port.get("id")) == port_id:
+                port.setdefault("enhancer", {})["enabled"] = bool(enabled)
+                break
+
+    _mutate_config(_m)
+
+
 def set_enhancer_enabled(scope, enabled):
-    """开关某套提示词优化，写回 workflows.json"""
+    """开关某套提示词优化，写回 workflows.json；端口页操作同时更新端口配置"""
     r = _update_enhancer_cfg(scope, enabled=bool(enabled))
     if r.get("ok"):
         r["enabled"] = bool(enabled)
+        _set_port_enhancer_enabled(bool(enabled))
     return r
 
 
@@ -1405,9 +1908,9 @@ def set_enhancer_model(model):
 
 
 def set_local_image_mode(mode):
-    """切换本地图片出图模式（standard / fast / qwen / qwen2511 / flux3 / illustrious），写回 workflows.json"""
+    """切换本地图片出图模式（standard / fast / qwen），写回 workflows.json"""
     mode = str(mode or "").strip().lower()
-    if mode not in ("standard", "fast", "qwen", "qwen2511", "flux3", "illustrious"):
+    if mode not in ("standard", "fast", "qwen"):
         return {"ok": False, "error": "不支持的图片模式"}
     if mode not in ("standard", "fast") and (ACTIVE_PORT or 0) != 8004:
         return {"ok": False, "error": "该图片模式仅在 8004 端口可用"}
@@ -1673,309 +2176,7 @@ def parse_seedance_content(content_list):
     return prompt, images, videos, audios
 
 
-def _safe_json(resp):
-    text = resp.text or ""
-    if not text.strip():
-        return None, "响应为空 (HTTP %s)" % resp.status_code
-    try:
-        return resp.json(), None
-    except Exception as e:
-        return None, "响应非 JSON (HTTP %s): %s | body: %s" % (resp.status_code, e, text[:300])
-
-
-# ============================ RunningHub 后端 ============================
-
-def _rh_headers(api_key):
-    return {"Authorization": "Bearer " + (api_key or ""), "Content-Type": "application/json"}
-
-
-def _download_media_bytes(media_url, max_retries=3):
-    """流式下载媒体, 源服务器中途断开时自动重试 (部分图床/CDN 不稳定)"""
-    import time as _time
-    last_err = None
-    for attempt in range(1, max_retries + 1):
-        try:
-            buf = bytearray()
-            with httpx.stream("GET", media_url, timeout=120, follow_redirects=True) as dl:
-                if dl.status_code >= 400:
-                    return None, None, "下载媒体失败 HTTP %s" % dl.status_code
-                ctype = dl.headers.get("content-type", "application/octet-stream")
-                for chunk in dl.iter_bytes():
-                    buf.extend(chunk)
-            return bytes(buf), ctype, None
-        except (httpx.HTTPError,) as e:
-            last_err = str(e)[:200]
-            if attempt < max_retries:
-                _time.sleep(2 * attempt)
-    return None, None, "下载媒体失败(已重试%d次): %s" % (max_retries, last_err)
-
-
-def rh_upload_media(rh_base, api_key, media_url):
-    upload_url = rh_base.rstrip("/") + "/openapi/v2/media/upload/binary"
-    headers = {"Authorization": "Bearer " + (api_key or "")}
-    raw, ctype, err = _download_media_bytes(media_url)
-    if err:
-        return None, err
-    ext = (ctype or "").split("/")[-1].split(";")[0].strip() if "/" in (ctype or "") else "bin"
-    if not ext or len(ext) > 10:
-        ext = "bin"
-    files = {"file": ("ref_%s.%s" % (uuid.uuid4().hex[:8], ext), raw)}
-    resp = httpx.post(upload_url, headers=headers, files=files, timeout=180)
-    if resp.status_code >= 400:
-        return None, "上传媒体失败 HTTP %s: %s" % (resp.status_code, resp.text[:200])
-    data, err = _safe_json(resp)
-    if err:
-        return None, "上传媒体 %s" % err
-    if data.get("code") != 0:
-        return None, "上传媒体失败: %s" % data.get("message", resp.text[:200])
-    file_name = (data.get("data") or {}).get("fileName")
-    if not file_name:
-        return None, "上传媒体返回中缺少 fileName"
-    return file_name, None
-
-
-def url_to_base64_data_uri(url, timeout=60):
-    """下载 URL 内容并转为 base64 data URI (标准模型API需要)"""
-    import base64 as _b64
-    if not url or url == "None":
-        return None, "空 URL"
-    # 已经是 data URI
-    if url.startswith("data:"):
-        return url, None
-    try:
-        r = httpx.get(url, timeout=timeout, follow_redirects=True)
-        if r.status_code >= 400:
-            return None, "下载媒体 HTTP %s" % r.status_code
-        content_type = r.headers.get("content-type", "application/octet-stream").split(";")[0].strip()
-        b64 = _b64.b64encode(r.content).decode("ascii")
-        return "data:%s;base64,%s" % (content_type, b64), None
-    except Exception as e:
-        return None, "下载媒体失败: %s" % str(e)[:200]
-
-
-def rh_upload_bytes(rh_base, api_key, raw_bytes, filename="image.png", mime="image/png"):
-    """直接上传二进制图片到 RunningHub 存储, 返回 fileName"""
-    upload_url = rh_base.rstrip("/") + "/openapi/v2/media/upload/binary"
-    headers = {"Authorization": "Bearer " + (api_key or "")}
-    files = {"file": (filename, raw_bytes, mime)}
-    resp = httpx.post(upload_url, headers=headers, files=files, timeout=180)
-    if resp.status_code >= 400:
-        return None, "上传媒体失败 HTTP %s: %s" % (resp.status_code, resp.text[:200])
-    data, err = _safe_json(resp)
-    if err:
-        return None, "上传媒体 %s" % err
-    if data.get("code") != 0:
-        return None, "上传媒体失败: %s" % data.get("message", resp.text[:200])
-    file_name = (data.get("data") or {}).get("fileName")
-    if not file_name:
-        return None, "上传媒体返回中缺少 fileName"
-    return file_name, None
-
-
-def rh_submit_workflow(rh_base, api_key, workflow_id, node_info_list, instance_type="default", endpoint_type="workflow"):
-    url = rh_base.rstrip("/") + "/openapi/v2/run/" + endpoint_type + "/" + workflow_id
-    body = {"nodeInfoList": node_info_list, "instanceType": instance_type, "addMetadata": False}
-    r = httpx.post(url, headers=_rh_headers(api_key), json=body, timeout=120)
-    log_debug("submit response: %s" % r.text[:500])
-    if r.status_code >= 400:
-        return None, "提交 HTTP %s: %s" % (r.status_code, r.text[:300])
-    data, err = _safe_json(r)
-    if err:
-        return None, "提交响应解析失败: %s" % err
-    task_id = data.get("taskId")
-    if not task_id and isinstance(data.get("data"), dict):
-        task_id = data["data"].get("taskId")
-    if not task_id:
-        return None, "提交响应中未找到 taskId: %s" % r.text[:300]
-    return task_id, None
-
-
-def rh_submit_standard_api(rh_base, api_key, submit_path, node_info_list):
-    """标准模型 API: 直接 POST 到模型 URL, 扁平 JSON 参数"""
-    url = rh_base.rstrip("/") + submit_path
-    # node_info_list -> 扁平 dict
-    body = {}
-    for n in node_info_list:
-        body[n["nodeId"]] = n["fieldValue"]
-    r = httpx.post(url, headers=_rh_headers(api_key), json=body, timeout=120)
-    log_debug("standard submit response: %s" % r.text[:500])
-    if r.status_code >= 400:
-        return None, "提交 HTTP %s: %s" % (r.status_code, r.text[:300])
-    data, err = _safe_json(r)
-    if err:
-        return None, "提交响应解析失败: %s" % err
-    task_id = data.get("taskId")
-    if not task_id and isinstance(data.get("data"), dict):
-        task_id = data["data"].get("taskId")
-    if not task_id:
-        return None, "提交响应中未找到 taskId: %s" % r.text[:300]
-    return task_id, None
-
-
-MAGI2_SUBMIT_PATH = "/openapi/v2/sand-ai/magi-2/reference-to-video"
-MAGI2_RATIOS = ("21:9", "16:9", "4:3", "1:1", "3:4", "9:16")
-
-
-def magi2_ratio(ratio):
-    r = str(ratio or "").strip()
-    if r in MAGI2_RATIOS:
-        return r
-    simple = str(RATIO_MAP.get(r, r) or "").split(" ")[0].strip()
-    return simple if simple in MAGI2_RATIOS else "16:9"
-
-
-def magi2_duration(duration):
-    try:
-        d = int(round(float(duration)))
-    except (TypeError, ValueError):
-        d = 5
-    return max(4, min(30, d))
-
-
-def magi2_payload(prompt, images, videos, audios, duration, ratio, seed=None):
-    body = {
-        "prompt": prompt,
-        "imageUrls": list(images or [])[:10],
-        "videoUrls": list(videos or [])[:5],
-        "audioUrls": list(audios or [])[:5],
-        "duration": magi2_duration(duration),
-        "aspectRatio": magi2_ratio(ratio),
-        "resolution": "1080p",
-        "generateAudio": True,
-    }
-    if seed is not None:
-        try:
-            body["seed"] = int(seed) % 4294967295
-        except (TypeError, ValueError):
-            pass
-    return body
-
-
-def rh_submit_magi2(rh_base, api_key, prompt, images, videos, audios,
-                    duration, ratio, seed=None):
-    """RunningHub 标准模型 API：Magi-2 参考生视频，固定 1080p"""
-    body = magi2_payload(prompt, images, videos, audios, duration, ratio, seed)
-    url = rh_base.rstrip("/") + MAGI2_SUBMIT_PATH
-    r = httpx.post(url, headers=_rh_headers(api_key), json=body, timeout=120)
-    log_debug("magi2 submit response: %s" % r.text[:500])
-    if r.status_code >= 400:
-        return None, "提交 HTTP %s: %s" % (r.status_code, r.text[:300])
-    data, err = _safe_json(r)
-    if err:
-        return None, "提交响应解析失败: %s" % err
-    task_id = data.get("taskId")
-    if not task_id and isinstance(data.get("data"), dict):
-        task_id = data["data"].get("taskId")
-    if not task_id:
-        return None, "提交响应中未找到 taskId: %s" % r.text[:300]
-    return task_id, None
-
-
-def rh_query_task(rh_base, api_key, task_id):
-    url = rh_base.rstrip("/") + "/openapi/v2/query"
-    q = httpx.post(url, headers=_rh_headers(api_key), json={"taskId": task_id}, timeout=30)
-    log_debug("query response: %s" % q.text[:500])
-    if q.status_code >= 400:
-        return None, None, "查询 HTTP %s: %s" % (q.status_code, q.text[:200])
-    d, err = _safe_json(q)
-    if err:
-        return None, None, "查询响应解析失败: %s" % err
-    # 兼容嵌套 data 结构
-    if isinstance(d.get("data"), dict) and "status" in d["data"]:
-        d = d["data"]
-    # 兼容多种结果字段名
-    results = d.get("results") or d.get("outputs") or d.get("files") or d.get("data") or []
-    status = d.get("status")
-    err_msg = d.get("errorMessage") or d.get("errorCode") or d.get("msg")
-    if status not in ("SUCCESS", "FAILED", "RUNNING", "PENDING"):
-        # 兼容小写状态
-        status_map = {"success": "SUCCESS", "failed": "FAILED", "running": "RUNNING", "pending": "PENDING"}
-        status = status_map.get(str(status).lower(), status)
-    return status, results, err_msg
-
-
-AUDIO_EXTS = (".wav", ".mp3", ".pcm", ".ogg", ".opus", ".m4a", ".aac", ".flac")
-
-
-_RH_APP_FIELDS_CACHE = {}
-
-
-def rh_app_fields(rh_base, api_key, app_id):
-    """AI 应用暴露的 (nodeId, fieldName) 集合；查询失败返回 None（不做过滤）"""
-    cache_key = (rh_base.rstrip("/"), str(app_id))
-    cached = _RH_APP_FIELDS_CACHE.get(cache_key)
-    if cached and time.time() - cached[0] < 600:
-        return cached[1]
-    try:
-        url = (rh_base.rstrip("/") + "/api/webapp/apiCallDemo?"
-               + urlencode({"apiKey": api_key, "webappId": app_id}))
-        r = httpx.get(url, timeout=20)
-        data, err = _safe_json(r)
-        if err:
-            return None
-        nodes = (data.get("data") or {}).get("nodeInfoList") or []
-        fields = {(str(n.get("nodeId")), str(n.get("fieldName")))
-                  for n in nodes if n.get("nodeId")}
-        if not fields:
-            return None
-        _RH_APP_FIELDS_CACHE[cache_key] = (time.time(), fields)
-        return fields
-    except Exception:
-        return None
-
-
-def rh_filter_node_info_for_app(rh_base, api_key, app_id, node_info_list):
-    """AI 应用只接受已暴露的输入；其余字段（如 multiple/sel_mode）直接跳过"""
-    fields = rh_app_fields(rh_base, api_key, app_id)
-    if not fields:
-        return node_info_list
-    kept, dropped = [], []
-    for n in node_info_list:
-        if (str(n.get("nodeId")), str(n.get("fieldName"))) in fields:
-            kept.append(n)
-        else:
-            dropped.append("%s.%s" % (n.get("nodeId"), n.get("fieldName")))
-    if dropped:
-        log_debug("AI App %s 未暴露字段已跳过: %s" % (app_id, ", ".join(dropped)))
-    return kept
-
-
-def _h3_inject_audio_note(prompt, def_line, sound_line=None):
-    """把 <Audio 1> 的角色写进 H3 六段式；不是六段式时返回 None"""
-    p = prompt or ""
-    if not p.lstrip().startswith("subject_definitions:"):
-        return None
-    if "\nsummary:" not in p or "\nnon_diegetic_music:" not in p:
-        return None
-    if "<Audio 1>" in p:
-        return p
-    p = p.replace("\nsummary:", "\n" + def_line + "\n\nsummary:", 1)
-    if sound_line and "\noverall_soundscape:" in p:
-        p = p.replace("\nnon_diegetic_music:",
-                      "\n" + sound_line + "\n\nnon_diegetic_music:", 1)
-    return p
-
-
-def annotate_video_prompt(prompt, lang="zh"):
-    """在视频提示词末尾标注：以 <Audio 1> 为最终声音轨"""
-    h3 = _h3_inject_audio_note(
-        prompt,
-        ("<Audio 1> is the complete final soundtrack of the target video, fully_copy; "
-         "all visuals, lip movement and action timing must align to it."),
-        ("The final soundtrack is <Audio 1>, copied in full: dialogue, ambience and "
-         "sound effects are heard from it."))
-    if h3 is not None:
-        return h3
-    if lang == "en":
-        note = ("[SOUNDTRACK] <Audio 1> is the final soundtrack of this video. Visuals, character "
-                "lip movements and action timing must align strictly with <Audio 1>; keep its dialogue, "
-                "ambience and sound effects, and do not regenerate or replace the audio.")
-    else:
-        note = ("[声音轨] <Audio 1> 是本次视频的最终声音轨：画面、人物口型与动作节奏必须与该音频严格对齐，"
-                "对白、环境音和音效沿用该音频，不要重新生成或替换声音。")
-    p = (prompt or "").rstrip()
-    return (p + "\n\n" + note) if p else note
-
+# RunningHub HTTP 客户端与 Magi-2 报文体见 updream_proxy.runninghub_client（入口处已重导出）
 
 
 def rh_build_node_info_list(mapping, prompt, images, videos, audios, ratio, duration,
@@ -2019,7 +2220,10 @@ def rh_build_node_info_list(mapping, prompt, images, videos, audios, ratio, dura
                                           m.get("default_resolution", "1080p"))
                 nodes.append({"nodeId": res_field, "fieldName": FIELD, "fieldValue": res_val})
         else:
-            ratio_map = COMFY_RATIO_MAP if m.get("ratio_labels") == "comfy" else RATIO_MAP
+            ratio_map = (COMFY_RATIO_MAP
+                         if (m.get("ratio_labels") == "comfy"
+                             or _mapping_transform(m, "ratio") == "ratio_comfy")
+                         else RATIO_MAP)
             ar = ratio_map.get(str(ratio or "16:9").strip(), "16:9 (Widescreen)")
             ratio_field = m.get("resolution_ratio_field", "aspect_ratio")
             if ratio_field == "aspectRatio":
@@ -2133,6 +2337,60 @@ def rh_build_node_info_list(mapping, prompt, images, videos, audios, ratio, dura
         fn = FIELD if direct else "audio"
         nodes.append({"nodeId": m["ref_audio_nodes"][i], "fieldName": fn, "fieldValue": aud})
     return nodes
+
+
+# ============================ 生成数量（多图） ============================
+
+MAX_IMAGE_COUNT = 10
+
+
+def image_request_count(body):
+    """从请求体取生成数量（OpenAI n / count / num_images），夹在 1..10。"""
+    if not isinstance(body, dict):
+        return 1
+    raw = body.get("n", body.get("count", body.get("num_images", 1)))
+    if isinstance(raw, bool):
+        return 1
+    try:
+        count = int(raw)
+    except (TypeError, ValueError):
+        return 1
+    if count < 1:
+        return 1
+    try:
+        cap = int(get_settings().get("image_max_count") or MAX_IMAGE_COUNT)
+    except (TypeError, ValueError):
+        cap = MAX_IMAGE_COUNT
+    cap = max(1, min(cap, MAX_IMAGE_COUNT))
+    return min(count, cap)
+
+
+def image_seed_for(body, index, mapping):
+    """多图时给每张换一个种子；没有种子映射时返回 None。"""
+    if not (mapping.get("seed_node") and mapping.get("seed_field")):
+        return None
+    base = body.get("seed") if isinstance(body, dict) else None
+    try:
+        base = int(base)
+    except (TypeError, ValueError):
+        base = None
+    if base is None:
+        return random.randint(0, 2 ** 31 - 1)
+    return base + int(index)
+
+
+def run_image_batch(count, one):
+    """串行执行 N 次单图生成；one(index) -> (url, error)。"""
+    total = max(1, int(count or 1))
+    urls = []
+    for index in range(total):
+        url, error = one(index)
+        if error:
+            return None, "第 %d/%d 张失败：%s" % (index + 1, total, error)
+        if not url:
+            return None, "第 %d/%d 张没有返回图片" % (index + 1, total)
+        urls.append(url)
+    return urls, None
 
 
 # ============================ 本地 ComfyUI 后端 ============================
@@ -2624,7 +2882,7 @@ def comfy_all_upscale_params():
     return {m: comfy_upscale_params(m) for m in ("rtx", "seedvr2", "relayvsr")}
 
 
-# ============================ 输出策略（8000 / 8006 共用） ============================
+# ============================ 输出策略（各端口共用） ============================
 # 只共享出片策略；执行层（ComfyUI 地址/路径、RunningHub Key/工作流 ID/实例）各自独立。
 OUTPUT_POLICY_KEY = "output_policy"
 
@@ -2839,6 +3097,108 @@ def comfy_upscale_stage_video(item):
     if r.status_code >= 400:
         return None, "读取阶段1成片失败 HTTP %s" % r.status_code
     return comfy_upload_bytes(r.content, name)
+
+
+def _port_post_backend(kind):
+    """端口级超分/插帧执行后端：local / cloud；未设置返回空串（跟随任务后端）"""
+    try:
+        policy = runtime_plan.port_policy(ACTIVE_PORT) or {}
+    except Exception:
+        return ""
+    backend = str((policy.get(kind) or {}).get("backend") or "").strip().lower()
+    return backend if backend in ("local", "cloud") else ""
+
+
+def _comfy_output_path(item):
+    """把 ComfyUI 输出条目解析成本机文件路径（不存在返回 None）"""
+    filename = (item or {}).get("filename") or ""
+    if not filename:
+        return None
+    root = resolve_comfyui_dir(get_settings().get("comfyui_dir") or "ComfyUI_windows_portable")
+    sub = str(item.get("subfolder") or "").replace("\\", "/")
+    path = os.path.join(root, "ComfyUI", "output", sub.replace("/", os.sep), filename)
+    return path if os.path.isfile(path) else None
+
+
+def comfy_output_bytes(item):
+    """读取 ComfyUI 成片字节：本地文件优先，失败回退 /view"""
+    path = _comfy_output_path(item)
+    if path:
+        try:
+            with open(path, "rb") as fh:
+                return fh.read(), None
+        except OSError as e:
+            log_debug("[Upscale] 读取本地成片失败: %s" % e)
+    params = {"filename": (item or {}).get("filename") or "",
+              "type": (item or {}).get("type") or "output"}
+    if (item or {}).get("subfolder"):
+        params["subfolder"] = item["subfolder"]
+    try:
+        r = httpx.get(comfy_base_url() + "/view?" + urlencode(params), timeout=300)
+    except Exception as e:
+        return None, "读取成片失败: %s" % e
+    if r.status_code >= 400:
+        return None, "读取成片失败 HTTP %s" % r.status_code
+    return r.content, None
+
+
+def rh_submit_upscale_bytes(raw, plan, rh_base, api_key, filename="updream_up.mp4"):
+    """本地成片上传 RunningHub 并提交超分工作流；返回 (RH taskId, 错误)"""
+    cfg = cloud_upscale_config()
+    key = cloud_upscale_variant_key(plan)
+    if not key:
+        return None, "未识别超分方案"
+    workflow_id = cfg["workflow_ids"].get(key)
+    if _is_placeholder(workflow_id):
+        return None, "云端超分工作流未配置（%s）" % CLOUD_UPSCALE_VARIANT_LABELS.get(key, key)
+    fname, err = rh_upload_bytes(rh_base, api_key, raw, filename=filename, mime="video/mp4")
+    if err:
+        return None, "成片上传失败: %s" % err
+    node_info = cloud_upscale_node_info(key, plan, fname)
+    if cfg["endpoint_type"] == "ai-app":
+        node_info = rh_filter_node_info_for_app(rh_base, api_key, workflow_id, node_info)
+    return rh_submit_workflow(rh_base, api_key, workflow_id, node_info,
+                              cfg["instance_type"], cfg["endpoint_type"])
+
+
+def comfy_upscale_local_file(local_path, plan, timeout=3600, label="本地超分"):
+    """本地成片 -> ComfyUI 超分/插帧（上传 -> 提交 -> 同步等待）-> 返回新文件路径"""
+    try:
+        with open(local_path, "rb") as fh:
+            raw = fh.read()
+    except OSError as e:
+        return None, "读取成片失败: %s" % e
+    ext = os.path.splitext(local_path)[1] or ".mp4"
+    name = "updream_up_%s%s" % (uuid.uuid4().hex[:10], ext)
+    staged, err = comfy_upload_bytes(raw, name)
+    if err:
+        return None, "上传 ComfyUI 失败: %s" % err
+    up_wf = comfy_build_upscale_workflow(staged, plan)
+    prompt_id, err = comfy_submit_workflow(up_wf)
+    if err:
+        return None, "超分提交失败: %s" % err
+    deadline = time.time() + float(timeout or 3600)
+    while True:
+        status, item, qerr = comfy_query_task(prompt_id)
+        if status == "success":
+            break
+        if status == "failed":
+            return None, "超分失败: %s" % (qerr or "unknown")
+        if time.time() >= deadline:
+            return None, "超分超时"
+        time.sleep(2)
+    raw2, rerr = comfy_output_bytes(item)
+    if rerr:
+        return None, rerr
+    out_ext = os.path.splitext((item or {}).get("filename") or "")[1] or ext
+    out_path = os.path.splitext(local_path)[0] + ".up" + out_ext
+    try:
+        with open(out_path, "wb") as fh:
+            fh.write(raw2)
+    except OSError as e:
+        return None, "写入超分成片失败: %s" % e
+    log_info("[Upscale] %s | 完成 -> %s" % (label, os.path.basename(out_path)))
+    return out_path, None
 
 
 def comfy_upscale_chunk_frames(plan):
@@ -3280,6 +3640,11 @@ def comfy_build_workflow(template, wf, prompt, image_names, audio_names, ratio, 
                     mp = float(fixed_mp)
                 except (TypeError, ValueError):
                     pass
+            # 转换插件：分辨率档位 -> 百万像素（仅本地 ComfyUI，且未手工指定像素）
+            if _mapping_transform(m, "megapixels") == "res_mp":
+                tier_mp = resolution_megapixels(resolution)
+                if tier_mp is not None:
+                    mp = max(0.1, min(tier_mp, float(wf.get("max_megapixels") or 4.0)))
         res_node.setdefault("inputs", {})[m.get("resolution_field", "aspect_ratio")] = ar
         res_node["inputs"][m.get("megapixels_field", "megapixels")] = mp
         res_node["inputs"]["multiple"] = 32
@@ -3293,8 +3658,15 @@ def comfy_build_workflow(template, wf, prompt, image_names, audio_names, ratio, 
                                      wf.get("default_megapixels") or COMFY_DEFAULT_MEGAPIXELS)
         dw, dh = comfy_selector_dims(ratio, mp)
         dim_node.setdefault("inputs", {})
-        dim_node["inputs"][m.get("width_field", "width")] = dw
-        dim_node["inputs"][m.get("height_field", "height")] = dh
+        dw_field = m.get("width_field", "width")
+        dh_field = m.get("height_field", "height")
+        # 只覆盖已固定为正数的宽高；连线（由分辨率节点驱动）或 0（自动尺寸）保持原样
+        cur_w = dim_node["inputs"].get(dw_field)
+        cur_h = dim_node["inputs"].get(dh_field)
+        if isinstance(cur_w, (int, float)) and not isinstance(cur_w, bool) and cur_w > 0:
+            dim_node["inputs"][dw_field] = dw
+        if isinstance(cur_h, (int, float)) and not isinstance(cur_h, bool) and cur_h > 0:
+            dim_node["inputs"][dh_field] = dh
 
         # 双遍工作流的一采选择器：像素数按比例缩小
         sec = wf_json.get(str(m.get("secondary_resolution_node") or ""))
@@ -3311,13 +3683,6 @@ def comfy_build_workflow(template, wf, prompt, image_names, audio_names, ratio, 
         if node is None:
             continue
         node.setdefault("inputs", {}).update(fields)
-
-    # 手动 megapixels 且忽略 updream 分辨率：文件名直接标注实际使用的 MP
-    if manual_ignore and mp is not None:
-        save_node = wf_json.get(str(m.get("save_node") or ""))
-        if save_node is not None:
-            save_node.setdefault("inputs", {})["filename_prefix"] = (
-                "video/Pika_H3_Flex_user_mp_%gMP" % mp)
 
     # 收尾: 需要放大时走 RTX；不再按目标比例缩放/居中裁切，保持模型原生画面
     post = m.get("postprocess") or wf.get("postprocess") or {}
@@ -3351,7 +3716,18 @@ def comfy_build_workflow(template, wf, prompt, image_names, audio_names, ratio, 
 
     dur_node = wf_json.get(m.get("duration_node", ""))
     if dur_node is not None:
-        if str(m.get("duration_unit") or "").lower() == "seconds":
+        if _mapping_transform(m, "duration") == "sec_frames":
+            # 转换插件：秒 -> 帧（按工作流 fps，默认 24，不做 17n+5 对齐）
+            try:
+                sec = float(duration)
+            except (TypeError, ValueError):
+                sec = 5.0
+            try:
+                fps = float(m.get("fps") or 24.0)
+            except (TypeError, ValueError):
+                fps = 24.0
+            dur_val = max(1, int(round(sec * fps)))
+        elif str(m.get("duration_unit") or "").lower() == "seconds":
             try:
                 dur_val = float(duration)
             except (TypeError, ValueError):
@@ -3399,76 +3775,24 @@ def comfy_build_workflow(template, wf, prompt, image_names, audio_names, ratio, 
                 if isinstance(v, list) and len(v) == 2 and str(v[0]) in removed:
                     inputs.pop(key)
 
+    # 扩展槽 extra_params：键值对写入固定节点（与 RunningHub 侧 default_params 同构）
+    for nid, value in (m.get("default_params") or {}).items():
+        node = wf_json.get(str(nid))
+        if node is not None:
+            node.setdefault("inputs", {})["value"] = value
+
     return wf_json
 
 
 # ============================ 本地图片 (p-h3-image) ============================
+# 比例吸附与百万像素换算见 updream_proxy.media_math（入口处已重导出）
 
-IMAGE_RATIOS = ["1:1", "4:3", "3:2", "16:9", "3:4", "2:3", "9:16", "21:9"]
-
-
-def nearest_image_ratio(width, height):
-    """把任意宽高吸附到 p-h3-image ResolutionSelector 支持的比例"""
-    try:
-        target = float(width) / float(height)
-    except (TypeError, ValueError, ZeroDivisionError):
-        return "1:1"
-    return min(IMAGE_RATIOS, key=lambda r: abs(
-        (int(r.split(":")[0]) / int(r.split(":")[1])) - target))
-
-
-def image_ratio_from_size(size):
-    size = str(size or "").lower().strip()
-    if ":" in size:
-        w, h = size.split(":", 1)
-        if w.strip().isdigit() and h.strip().isdigit():
-            return nearest_image_ratio(int(w), int(h))
-        if size in IMAGE_RATIOS:
-            return size
-    if "x" in size:
-        try:
-            w, h = size.split("x", 1)
-            return nearest_image_ratio(int(w), int(h))
-        except (TypeError, ValueError):
-            pass
-    return "1:1"
-
-
-def image_ratio_from_bytes(raw):
-    """读参考图真实宽高；失败时返回 None（沿用请求里的 size 比例）"""
-    try:
-        import io as _io
-        from PIL import Image
-        with Image.open(_io.BytesIO(raw)) as im:
-            return nearest_image_ratio(im.width, im.height)
-    except Exception:
-        return None
-
-
-def image_megapixels(quality, resolution, size, default_mp=4.0):
-    """OpenAI Images 的 quality/resolution -> p-h3-image 百万像素（官方 1/4/8MP 档）"""
-    val = str(resolution or quality or "").lower().strip()
-    table = {
-        "low": 1.0, "medium": 4.0, "high": 8.0,
-        "1k": 1.0, "2k": 4.0, "4k": 8.0,
-        "1mp": 1.0, "2mp": 2.0, "4mp": 4.0, "8mp": 8.0,
-    }
-    if val in table:
-        return table[val]
-    try:
-        mp = float(val)
-        if mp > 0:
-            return mp
-    except (TypeError, ValueError):
-        pass
-    size = str(size or "").lower().strip()
-    if "x" in size:
-        try:
-            w, h = size.split("x", 1)
-            return max(0.1, (int(w) * int(h)) / (1024.0 * 1024.0))
-        except (TypeError, ValueError):
-            pass
-    return default_mp
+def _mapping_transform(mapping, slot):
+    """读取端口映射里为某标准槽位选择的转换插件 id（未选择返回空串）。"""
+    raw = (mapping or {}).get("transforms")
+    if not isinstance(raw, dict):
+        return ""
+    return str(raw.get(slot) or "").strip()
 
 
 # ============================ HTTP 服务 ============================
@@ -3479,6 +3803,11 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         """Override: redirect HTTP access logs to file, not console."""
         log_debug("HTTP " + (fmt % args))
+
+    def _send_task_json(self, status, payload, media, raw=None, envelope_status=None):
+        """任务结果/查询响应：旧键保持，附加标准输出信封。"""
+        self._send_json(status, _envelope.attach(
+            payload, media=media, status=envelope_status, raw=raw))
 
     def _send_json(self, status, obj):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -3799,15 +4128,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
         elif path == "/api/local-image-mode":
             body = self._read_body() or {}
             mode = (body.get("mode") or "").strip().lower()
-            if mode not in ("standard", "fast", "qwen", "qwen2511", "flux3", "illustrious"):
-                self._send_json(400, {"ok": False, "error": "mode 只能是 standard / fast / qwen / qwen2511 / flux3 / illustrious"})
+            if mode not in ("standard", "fast", "qwen"):
+                self._send_json(400, {"ok": False, "error": "mode 只能是 standard / fast / qwen"})
                 return
             r = set_local_image_mode(mode)
             if r.get("ok"):
                 log_info("[Task] 本地图片模式已切换为 %s"
                          % {"fast": "快速 6 步", "qwen": "Qwen Image 2.1 Turbo 8 步",
-                            "qwen2511": "Qwen Edit 2511 4 步", "flux3": "FLUX.3 Klein 15 步",
-                            "illustrious": "Illustrious XL 28 步"}.get(mode, "标准 8 步"))
+                            }.get(mode, "标准 8 步"))
             self._send_json(200, r)
         elif path == "/api/long-video":
             body = self._read_body() or {}
@@ -3889,7 +4217,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
         policy = get_output_policy()
         scope = _scope_for_workflow(wf)
         wf_type = _wf_type(wf)
-        enh_cfg = _enhancer_cfg(scope)
+        enh_cfg = _port_enhancer_cfg(scope)
         enh_engine = _enhancer_engine(settings)
         data = {
             "active_workflow": wf.get("name"),
@@ -3959,9 +4287,11 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 "hint": err.get("hint") or "",
             })
             return None
+        bound_id = ""
         with _config_lock:
             _reload_if_changed_locked()
             wf = _find_workflow(decision.get("workflow_id"))
+            bound_id = (wf or {}).get("id") or ""
             if wf:
                 wf = _refine_variant(wf)
         if not wf:
@@ -3976,7 +4306,11 @@ class ProxyHandler(BaseHTTPRequestHandler):
             runtime_plan.BACKEND_LABELS.get(decision.get("backend"),
                                             decision.get("backend") or ""),
             decision.get("reason") or ""))
-        return wf
+        if wf.get("id") != bound_id:
+            log_debug("[Runtime] 端口 %s 变体切换 %s -> %s，使用变体自身映射"
+                      % (ACTIVE_PORT, bound_id, wf.get("id")))
+            return wf
+        return _apply_port_mapping(wf)
 
     def _handle_submit(self):
         body = self._read_body()
@@ -3986,6 +4320,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
         wf = self._resolve_runtime_workflow("video")
         if not wf:
             return
+        _video_count = image_request_count(body)
+        if _video_count > 1:
+            log_info("[Task] 视频端口生成数量固定为 1，已忽略请求的 n=%d" % _video_count)
         if wf.get("backend") == "comfyui":
             self._handle_submit_comfyui(body, wf)
             return
@@ -4027,6 +4364,24 @@ class ProxyHandler(BaseHTTPRequestHandler):
         ratio = body.get("ratio") or body.get("aspect_ratio") or policy["default_ratio"]
         duration = body.get("duration", policy["default_duration"])
         prompt, images, videos, audios = parse_seedance_content(content)
+
+        # 参数处理：按端口绑定流水线的规则改标准层取值（提示词 / 画幅 / 时长 / 画质 / 参考素材）
+        _proc = pipeline_process_request(
+            str(ACTIVE_PORT), wf,
+            {"prompt": prompt, "ratio": ratio, "duration": duration,
+             "resolution": body.get("resolution") or body.get("quality") or "",
+             "megapixels": body.get("megapixels"),
+             "images": images, "videos": videos, "audios": audios},
+            label="%s|%s" % (ACTIVE_PORT, wf.get("id")))
+        if _proc:
+            prompt = _proc["prompt"]
+            ratio = _proc["ratio"] or ratio
+            duration = _proc["duration"]
+            images, videos, audios = _proc["images"], _proc["videos"], _proc["audios"]
+            body = dict(body)
+            body["resolution"] = _proc["resolution"]
+            body["megapixels"] = _proc["megapixels"]
+            wf = pipeline_merge_transforms(wf, _proc["transforms"])
 
         wf_type = wf.get("type", "video")
         if (not images and wf_type == "video"
@@ -4095,13 +4450,13 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
         # 提示词优化: 云端那套（RunningHub LLM），仅视频链路
         media_cache = {}
-        enh_cfg = _enhancer_cfg("cloud")
+        enh_cfg = _port_enhancer_cfg("cloud")
         if enh_cfg.get("enabled") and wf_type == "video":
             cache_key = _prompt_cache_key("cloud", prompt, duration, ratio, enh_cfg,
                                           len(images), len(videos), len(audios))
             cached = prompt_cache_lookup(cache_key)
             if cached and cached.get("prompt"):
-                prompt = cached["prompt"]
+                prompt = _clean_video_prompt(cached["prompt"])
                 prompt_enhanced = True
                 cache_hit = True
                 seed_override = cached.get("seed")
@@ -4112,19 +4467,20 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 log_info("[Cache] 提示词缓存命中 | 跳过优化 | 原文 %d 字 | seed=%d"
                          % (len(raw_prompt), seed_override))
         if enh_cfg.get("enabled") and wf_type == "video" and not cache_hit:
-            from prompt_enhancer import enhance_prompt
             if images:
                 log_debug("[Enhancer] 收到参考图 %d 张，顺位: %s"
                           % (len(images), " | ".join(
                               "%d:%s" % (i + 1, (u or "").split("?")[0][-32:])
                               for i, u in enumerate(images[:9]))))
-            new_prompt, media_cache, enh_err = enhance_prompt(
+            new_prompt, media_cache, enh_err = _enhance_prompt_guarded(
                 prompt, images, videos, audios, enh_cfg, api_key, _download_media_bytes,
                 logger=log_info, duration=duration, ratio=ratio, logger_detail=log_debug)
             if enh_err:
                 log_error("[Enhancer] %s" % enh_err)
                 self._send_json(500, {"error": enh_err})
                 return
+            if new_prompt:
+                new_prompt = _clean_video_prompt(new_prompt)
             if new_prompt and new_prompt != prompt:
                 log_debug("[Enhancer] 原文(%d字): %s" % (len(prompt), prompt[:400]))
                 log_debug("[Enhancer] 优化(%d字): %s" % (len(new_prompt), new_prompt[:800]))
@@ -4147,7 +4503,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
             if err:
                 self._send_json(500, {"error": err})
                 return
-            self._send_json(200, {"id": task_id, "status": "running"})
+            self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
             _task_backend[task_id] = "cloud"
             log_info("[Task] %s | Magi-2 | 1080p | %s | %ds | 参考图 %d 视频 %d 音频 %d"
                      % (task_id, magi2_ratio(ratio), magi2_duration(duration),
@@ -4166,6 +4522,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
         node_info_list = rh_build_node_info_list(mapping, prompt, images, videos, audios,
                                                  ratio, duration, megapixels, resolution,
                                                  wf=wf, seed=seed_override, policy=policy)
+        node_info_list = pipeline_apply_cloud_nodes(
+            str(ACTIVE_PORT), wf, mapping, prompt, images, videos, audios,
+            ratio, duration, megapixels, resolution, seed_override, policy,
+            node_info_list, label="%s|%s" % (ACTIVE_PORT, wf.get("id")))
         if wf.get("endpoint_type") == "ai-app":
             node_info_list = rh_filter_node_info_for_app(rh_base, api_key, workflow_id,
                                                          node_info_list)
@@ -4274,28 +4634,31 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"error": err})
             return
 
-        self._send_json(200, {"id": task_id, "status": "running"})
+        self._send_task_json(200, {"id": task_id, "status": "running"}, wf_type)
         _task_backend[task_id] = "cloud"
         res_display = str(resolution).upper() or str(megapixels or "")
         log_info("[Task] %s | %s | %s | %ds | instance=%s" % (task_id, res_display, ratio, dur_int, instance_type))
 
-        # 云端两阶段超分：生成成功后自动提交超分工作流
+        # 云端两阶段超分：生成成功后自动提交超分工作流（或按端口选择转本地超分）
         if wf_type == "video":
             plan = cloud_upscale_plan(wf, resolution, duration)
             if plan:
                 key = cloud_upscale_variant_key(plan)
                 configured = bool(key) and bool(
                     cloud_upscale_config()["workflow_ids"].get(key))
-                if configured:
+                post_backend = _port_post_backend("upscale")
+                if configured or post_backend == "local":
                     now = time.time()
                     for _k, _v in list(_cloud_jobs.items()):
                         if now - (_v.get("started") or now) > 6 * 3600:
                             _cloud_jobs.pop(_k, None)
                     _cloud_jobs[task_id] = {"stage": "gen", "plan": plan,
+                                            "post": post_backend,
                                             "started": now,
                                             "workflow": wf.get("id")}
-                    log_info("[Upscale] %s | 云端生成后自动超分 | %s %s (%s)"
-                             % (task_id, _upscale_ui_label(plan.get("mode")),
+                    log_info("[Upscale] %s | 生成后自动超分（%s）| %s %s (%s)"
+                             % (task_id, "本地" if post_backend == "local" else "云端",
+                                _upscale_ui_label(plan.get("mode")),
                                 comfy_upscale_label(plan), plan.get("tier")))
                 else:
                     log_info("[Upscale] 云端超分工作流未配置（%s），本任务只返回原片"
@@ -4323,8 +4686,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
             else:
                 resolution, megapixels = _wan3_resolution(resolution, megapixels), None
                 log_info("[LongVideo] 按 UPdream 传参生成 -> wan-3.0 %s" % resolution)
-        enh_cfg = _enhancer_cfg("cloud")
-        llm_cfg = dict(settings.get("prompt_enhancer_cloud") or {})
+        enh_cfg = _port_enhancer_cfg("cloud")
+        llm_cfg = _port_long_video_llm_cfg(settings)
         task_id = "lv" + uuid.uuid4().hex
         root = LONGVIDEO_ROOT
         os.makedirs(root, exist_ok=True)
@@ -4355,7 +4718,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                                 lv_cfg, llm_cfg, enh_cfg)
 
         threading.Thread(target=_worker, name="longvideo-" + task_id, daemon=True).start()
-        self._send_json(200, {"id": task_id, "status": "running"})
+        self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
         log_info("[LongVideo] %s | 已受理 | 忽略 UPdream 时长 %ss | %s | 参考图 %d | 提示词 %d 字"
                  % (task_id, duration, ratio, len(images), len(prompt)))
 
@@ -4396,6 +4759,15 @@ class ProxyHandler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 dur = 4
 
+        seed = body.get("seed")
+        if seed not in (None, ""):
+            try:
+                seed = int(seed)
+            except (TypeError, ValueError):
+                seed = None
+        else:
+            seed = None
+
         task_id = "w3" + uuid.uuid4().hex
         root = LONGVIDEO_ROOT
         os.makedirs(root, exist_ok=True)
@@ -4404,8 +4776,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
         lv_cfg = _port_long_video_cfg(settings)
         lv_cfg["concurrency"] = 1
         lv_cfg["upscale_timing"] = "per_segment"
-        enh_cfg = _enhancer_cfg("cloud")
-        llm_cfg = dict(settings.get("prompt_enhancer_cloud") or {})
+        enh_cfg = _port_enhancer_cfg("cloud")
+        llm_cfg = _port_long_video_llm_cfg(settings)
         job = {
             "status": "running", "stage": "enhancing", "done": 0, "total": 1,
             "started": time.time(), "workflow": wf.get("id") or wf.get("name"),
@@ -4414,7 +4786,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
             "wan3_project": "", "wan3_media": {}, "wan3_media_lock": threading.Lock(),
             "wan3_force_upscale": bool(wan3_cfg["ignore_resolution"]) and not draft,
             "cli_profile": profile, "cli_model": profile.get("key") or "",
-            "draft": draft,
+            "draft": draft, "seed": seed,
         }
         with _long_lock:
             _long_jobs[task_id] = job
@@ -4426,7 +4798,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                                 lv_cfg, llm_cfg, enh_cfg, pre_segments=pre)
 
         threading.Thread(target=_worker, name="wan3-" + task_id, daemon=True).start()
-        self._send_json(200, {"id": task_id, "status": "running"})
+        self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
         log_info("[CLI] %s | 已受理 | %s | %ss | %s | %s | 参考图 %d | 提示词 %d 字"
                  % (task_id, profile.get("label") or profile.get("key") or "wan-3.0",
                     dur, resolution, ratio, len(images), len(prompt)))
@@ -4443,33 +4815,45 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     if (disk.get("status") == "succeeded" and result
                             and os.path.isfile(os.path.join(
                                 LONGVIDEO_ROOT, "results", task_id + ".mp4"))):
-                        self._send_json(200, {"id": task_id, "status": "succeeded",
-                                              "content": {"video_url": result}})
+                        self._send_task_json(
+                            200, {"id": task_id, "status": "succeeded",
+                                  "content": {"video_url": result}},
+                            "video", envelope_status="succeeded")
                         return
                     msg = disk.get("error") or ""
                     if not msg:
                         msg = ("代理已重启，长视频任务中断，请重新提交"
                                if disk.get("status") == "running"
                                else "长视频生成失败")
-                    self._send_json(200, {"id": task_id, "status": "failed",
-                                          "error": {"message": msg}})
+                    self._send_task_json(
+                        200, {"id": task_id, "status": "failed",
+                              "error": {"message": msg}},
+                        "video", envelope_status="failed")
                     return
-                self._send_json(200, {"id": task_id, "status": "failed",
-                                      "error": {"message": "长视频任务不存在或已过期"}})
+                self._send_task_json(
+                    200, {"id": task_id, "status": "failed",
+                          "error": {"message": "长视频任务不存在或已过期"}},
+                    "video", envelope_status="failed")
                 return
             snap = {k: job.get(k) for k in ("status", "stage", "done", "total",
                                             "error", "result_url")}
         if snap["status"] == "succeeded":
-            self._send_json(200, {"id": task_id, "status": "succeeded",
-                                  "content": {"video_url": snap["result_url"]}})
+            self._send_task_json(
+                200, {"id": task_id, "status": "succeeded",
+                      "content": {"video_url": snap["result_url"]}},
+                "video", envelope_status="succeeded")
         elif snap["status"] == "failed":
-            self._send_json(200, {"id": task_id, "status": "failed",
-                                  "error": {"message": snap["error"] or "长视频生成失败"}})
+            self._send_task_json(
+                200, {"id": task_id, "status": "failed",
+                      "error": {"message": snap["error"] or "长视频生成失败"}},
+                "video", envelope_status="failed")
         else:
-            self._send_json(200, {"id": task_id, "status": "running",
-                                  "progress": {"stage": snap["stage"],
-                                               "done": snap["done"],
-                                               "total": snap["total"]}})
+            self._send_task_json(
+                200, {"id": task_id, "status": "running",
+                      "progress": {"stage": snap["stage"],
+                                   "done": snap["done"],
+                                   "total": snap["total"]}},
+                "video")
 
     def _serve_long_video_file(self, name):
         """本地成片回传：/files/longvideo/<taskid>.mp4，支持 Range"""
@@ -4540,6 +4924,22 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "该工作流为参考生视频，必须至少提供 1 张参考图。"})
             return
 
+        # 参数处理：本地视频同样在建工作流前按绑定流水线改标准层取值
+        _proc = pipeline_process_request(
+            str(ACTIVE_PORT), wf,
+            {"prompt": prompt, "ratio": ratio, "duration": duration,
+             "resolution": resolution, "megapixels": megapixels,
+             "images": images, "videos": videos, "audios": audios},
+            label="%s|%s" % (ACTIVE_PORT, wf.get("id")))
+        if _proc:
+            prompt = _proc["prompt"]
+            ratio = _proc["ratio"] or ratio
+            duration = _proc["duration"]
+            resolution = _proc["resolution"]
+            megapixels = _proc["megapixels"]
+            images, videos, audios = _proc["images"], _proc["videos"], _proc["audios"]
+            wf = pipeline_merge_transforms(wf, _proc["transforms"])
+
         mapping = wf.get("mapping", {})
         max_images = len(mapping.get("ref_image_nodes") or [])
         max_audios = len(mapping.get("ref_audio_nodes") or [])
@@ -4554,7 +4954,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
         cache_hit = False
         cache_key = None
         seed_override = None
-        enh_cfg = _enhancer_cfg("local")
+        enh_cfg = _port_enhancer_cfg("local")
         engine = (enh_cfg.get("llm") or "comfyui").strip().lower()
         if engine == "runninghub":
             merged = dict(_enhancer_cfg("cloud"))
@@ -4570,7 +4970,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                                           len(images), len(videos), len(audios))
             cached = prompt_cache_lookup(cache_key)
             if cached and cached.get("prompt"):
-                prompt = cached["prompt"]
+                prompt = _clean_video_prompt(cached["prompt"])
                 seed_override = cached.get("seed")
                 if not seed_override:
                     # 云端写入的条目没有 seed，本地首次命中时补一个并回写
@@ -4585,24 +4985,30 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 log_debug("[Cache] 未命中，重新优化")
         if enh_cfg.get("enabled") and not cache_hit:
             try:
-                from prompt_enhancer import enhance_prompt
-                new_prompt, enh_cache, enh_err = enhance_prompt(
+                new_prompt, enh_cache, enh_err = _enhance_prompt_guarded(
                     prompt, images, videos, audios, enh_cfg, "",
                     _download_media_bytes, logger=log_info,
                     duration=duration, ratio=ratio, logger_detail=log_debug)
                 if enh_err:
                     log_error("[Enhancer] 提示词优化不可用，改用原文: %s" % enh_err)
-                elif new_prompt and new_prompt != prompt:
-                    media_cache = enh_cache or {}
-                    prompt = new_prompt
-                    enhanced = True
-                    seed_override = random.randint(1, 2 ** 50)
-                    prompt_cache_store(cache_key, raw_prompt, new_prompt, seed_override)
-                    log_info("[Cache] 已记录优化结果 | seed=%d" % seed_override)
+                else:
+                    if new_prompt:
+                        new_prompt = _clean_video_prompt(new_prompt)
+                    if new_prompt and new_prompt != prompt:
+                        media_cache = enh_cache or {}
+                        prompt = new_prompt
+                        enhanced = True
+                        seed_override = random.randint(1, 2 ** 50)
+                        prompt_cache_store(cache_key, raw_prompt, new_prompt, seed_override)
+                        log_info("[Cache] 已记录优化结果 | seed=%d" % seed_override)
             except Exception as e:
                 log_info("[Enhancer] 优化异常，改用原文: %s" % e)
         elif not enh_cfg.get("enabled"):
             log_debug("[Enhancer] 未启用提示词优化，使用原文")
+
+        # 未启用优化时没有缓存 seed；显式生成一次，保证真实构建与影子对照使用同一个种子
+        if seed_override is None:
+            seed_override = random.randint(1, 2 ** 50)
 
         def upload_media(media_url, prefix, default_ext):
             cached = media_cache.get(media_url)
@@ -4642,6 +5048,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
         final_wf = comfy_build_workflow(template, wf, prompt, image_names, audio_names,
                                         ratio, duration, megapixels, resolution,
                                         seed=seed_override)
+        final_wf = pipeline_apply_comfy_workflow(
+            str(ACTIVE_PORT), wf, template, prompt, image_names, audio_names,
+            ratio, duration, megapixels, resolution, seed_override, final_wf,
+            label="%s|%s" % (ACTIVE_PORT, wf.get("id")))
         ui_wf = comfy_load_ui_workflow(wf)
         if ui_wf:
             comfy_patch_ui_workflow(ui_wf, final_wf)
@@ -4658,12 +5068,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
         if plan:
             plan["frames"] = comfy_frames(duration)
             plan["fps"] = comfy_create_video_fps(final_wf)
+            post_backend = _port_post_backend("upscale") or "local"
             _comfy_jobs[task_id] = {"stage": "gen", "prompt_id": task_id,
-                                    "plan": plan, "started": time.time()}
+                                    "plan": plan, "post": post_backend,
+                                    "started": time.time()}
 
         _comfy_task_ids.add(task_id)
         _task_backend[task_id] = "local"
-        self._send_json(200, {"id": task_id, "status": "running"})
+        self._send_task_json(200, {"id": task_id, "status": "running"}, _wf_type(wf))
         ar, mp = comfy_resolution(ratio, megapixels, resolution)
         manual_mp = comfy_manual_megapixels(wf)
         if manual_mp is not None:
@@ -4685,22 +5097,73 @@ class ProxyHandler(BaseHTTPRequestHandler):
             q["subfolder"] = item["subfolder"]
         return "http://%s/comfy/view?%s" % (host, urlencode(q))
 
+    def _submit_cloud_upscale_of_local(self, item, job):
+        """本地成片 -> 上传 RunningHub 提交超分；返回 (RH taskId, 错误)"""
+        rh_key = self._extract_api_key() or _default_runninghub_key()
+        if not rh_key:
+            return None, "缺少 RunningHub Key"
+        raw, rerr = comfy_output_bytes(item)
+        if rerr:
+            return None, rerr
+        rh_base = get_settings().get("runninghub_url", "https://www.runninghub.cn")
+        return rh_submit_upscale_bytes(raw, job.get("plan") or {}, rh_base, rh_key)
+
+    def _poll_cloud_upscale_of_local(self, task_id, job):
+        """轮询 RunningHub 超分结果；失败时退回阶段1成片"""
+        rh_key = self._extract_api_key() or _default_runninghub_key()
+        rh_base = get_settings().get("runninghub_url", "https://www.runninghub.cn")
+        host = self.headers.get("Host") or ("127.0.0.1:%d" % self.server.server_address[1])
+        gen_item = job.get("gen_item") or {}
+        orig_url = self._comfy_view_url(host, gen_item) if gen_item.get("filename") else ""
+        status, results, err = rh_query_task(rh_base, rh_key, job.get("rh_task") or "")
+        if status in ("SUCCESS", "FAILED"):
+            _comfy_jobs.pop(task_id, None)
+            _comfy_task_ids.discard(task_id)
+            url = self._extract_video_url(results) if status == "SUCCESS" else ""
+            if url:
+                self._send_task_json(200, {"id": task_id, "status": "succeeded",
+                                           "content": {"video_url": url}}, "video")
+                log_info("[Done]  %s | video ready (云端超分)" % task_id)
+            elif orig_url:
+                self._send_task_json(200, {"id": task_id, "status": "succeeded",
+                                           "content": {"video_url": orig_url}}, "video")
+                log_error("[Warn]  %s | 云端超分未产出视频，返回原片: %s"
+                          % (task_id, err or "unknown"))
+            else:
+                self._send_task_json(200, {"id": task_id, "status": "failed",
+                                           "error": {"message": err or "超分失败"}}, "video")
+            return
+        self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
+
     def _handle_comfy_upscale_job(self, task_id, job):
         """两阶段任务：阶段1生成完成 -> 独立超分 -> 返回最终成片"""
         stage = job.get("stage") or "gen"
+        if stage == "upscale_cloud":
+            self._poll_cloud_upscale_of_local(task_id, job)
+            return
         prompt_id = job.get("prompt_id") or task_id
         status, item, err = comfy_query_task(prompt_id)
         if stage == "gen":
             if status == "failed":
                 _comfy_jobs.pop(task_id, None)
                 _comfy_task_ids.discard(task_id)
-                self._send_json(200, {"id": task_id, "status": "failed",
-                                      "error": {"message": err or "生成失败"}})
+                self._send_task_json(200, {"id": task_id, "status": "failed",
+                                           "error": {"message": err or "生成失败"}}, "video")
                 log_error("[Fail]  %s | %s" % (task_id, err or "unknown"))
                 return
             if status != "success":
-                self._send_json(200, {"id": task_id, "status": "running"})
+                self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
                 return
+            if (job.get("post") or "") == "cloud":
+                rh_task, rerr = self._submit_cloud_upscale_of_local(item, job)
+                if rh_task:
+                    job.update({"stage": "upscale_cloud", "rh_task": rh_task, "gen_item": item})
+                    log_info("[Upscale] %s -> %s | 端口选择云端超分，已提交 RunningHub"
+                             % (task_id, rh_task))
+                    self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
+                    return
+                log_error("[Warn]  %s | 云端超分不可用，回退本地超分: %s"
+                          % (task_id, rerr or "unknown"))
             name, up_err = comfy_upscale_stage_video(item)
             if not up_err:
                 up_wf, up_err = comfy_build_upscale_workflow(name, job.get("plan") or {})
@@ -4711,8 +5174,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 host = self.headers.get("Host") or ("127.0.0.1:%d" % self.server.server_address[1])
                 _comfy_jobs.pop(task_id, None)
                 _comfy_task_ids.discard(task_id)
-                self._send_json(200, {"id": task_id, "status": "succeeded",
-                                      "content": {"video_url": self._comfy_view_url(host, item)}})
+                self._send_task_json(
+                    200, {"id": task_id, "status": "succeeded",
+                          "content": {"video_url": self._comfy_view_url(host, item)}},
+                    "video")
                 log_error("[Warn]  %s | 超分失败，返回原片: %s" % (task_id, up_err))
                 return
             _comfy_task_ids.add(up_id)
@@ -4721,7 +5186,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
             log_info("[Upscale] %s -> %s | %s %s (%s) 已提交"
                      % (task_id, up_id, _upscale_ui_label(plan.get("mode")),
                         comfy_upscale_label(plan), plan.get("tier")))
-            self._send_json(200, {"id": task_id, "status": "running"})
+            self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
             return
 
         # stage == upscale
@@ -4731,8 +5196,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
             _comfy_jobs.pop(task_id, None)
             _comfy_task_ids.discard(task_id)
             _comfy_task_ids.discard(prompt_id)
-            self._send_json(200, {"id": task_id, "status": "succeeded",
-                                  "content": {"video_url": media_url}})
+            self._send_task_json(
+                200, {"id": task_id, "status": "succeeded",
+                      "content": {"video_url": media_url}}, "video")
             log_info("[Done]  %s | video ready (超分)" % task_id)
         elif status == "failed":
             gen_item = job.get("gen_item") or {}
@@ -4741,15 +5207,18 @@ class ProxyHandler(BaseHTTPRequestHandler):
             _comfy_task_ids.discard(task_id)
             _comfy_task_ids.discard(prompt_id)
             if gen_item.get("filename"):
-                self._send_json(200, {"id": task_id, "status": "succeeded",
-                                      "content": {"video_url": self._comfy_view_url(host, gen_item)}})
+                self._send_task_json(
+                    200, {"id": task_id, "status": "succeeded",
+                          "content": {"video_url": self._comfy_view_url(host, gen_item)}},
+                    "video")
                 log_error("[Warn]  %s | 超分失败，返回原片: %s" % (task_id, err or "unknown"))
             else:
-                self._send_json(200, {"id": task_id, "status": "failed",
-                                      "error": {"message": err or "超分失败"}})
+                self._send_task_json(
+                    200, {"id": task_id, "status": "failed",
+                          "error": {"message": err or "超分失败"}}, "video")
                 log_error("[Fail]  %s | %s" % (task_id, err or "unknown"))
         else:
-            self._send_json(200, {"id": task_id, "status": "running"})
+            self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
 
     def _handle_comfy_query(self, task_id):
         job = _comfy_jobs.get(task_id)
@@ -4771,21 +5240,26 @@ class ProxyHandler(BaseHTTPRequestHandler):
             _comfy_task_ids.discard(task_id)
             _task_backend.pop(task_id, None)
             if is_image:
-                self._send_json(200, {"id": task_id, "status": "succeeded",
-                                      "content": {"image_url": media_url}})
+                self._send_task_json(
+                    200, {"id": task_id, "status": "succeeded",
+                          "content": {"image_url": media_url}}, "image")
                 log_info("[Done]  %s | image ready (ComfyUI)" % task_id)
             else:
-                self._send_json(200, {"id": task_id, "status": "succeeded",
-                                      "content": {"video_url": media_url}})
+                self._send_task_json(
+                    200, {"id": task_id, "status": "succeeded",
+                          "content": {"video_url": media_url}}, "video")
                 log_info("[Done]  %s | video ready (ComfyUI)" % task_id)
         elif status == "failed":
             _comfy_task_ids.discard(task_id)
             _task_backend.pop(task_id, None)
-            self._send_json(200, {"id": task_id, "status": "failed",
-                                  "error": {"message": err or "生成失败"}})
+            self._send_task_json(
+                200, {"id": task_id, "status": "failed",
+                      "error": {"message": err or "生成失败"}},
+                "image" if is_image else "video")
             log_error("[Fail]  %s | %s" % (task_id, err or "unknown"))
         else:
-            self._send_json(200, {"id": task_id, "status": "running"})
+            self._send_task_json(200, {"id": task_id, "status": "running"},
+                                 "image" if is_image else "video")
 
     def _handle_comfy_view(self):
         """把 ComfyUI 的 /view 结果经本代理转发，UPdream 只看到一个同源地址"""
@@ -4827,6 +5301,16 @@ class ProxyHandler(BaseHTTPRequestHandler):
         size = _str(body.get("size", "1024x1024"))
         quality = _str(body.get("quality", ""))
         resolution = _str(body.get("resolution", ""))
+
+        # 参数处理：本地图片只改提示词与分辨率，转换方式稍后并入变体映射
+        _proc = pipeline_process_request(
+            str(ACTIVE_PORT), wf,
+            {"prompt": prompt, "ratio": "", "resolution": resolution,
+             "images": [], "videos": [], "audios": []},
+            label="%s|%s" % (ACTIVE_PORT, wf.get("id")))
+        if _proc:
+            prompt = _proc["prompt"]
+            resolution = _proc["resolution"] or resolution
         if not prompt:
             self._send_json(400, {"error": "缺少 prompt"})
             return
@@ -4858,33 +5342,37 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 break
         mode_wf_id = None if port_bound_local else {
             "qwen": "comfyui_local_qwen_image21",
-            "qwen2511": "comfyui_local_qwen2511_edit",
-            "flux3": "comfyui_local_flux3_klein",
-            "illustrious": "comfyui_local_illustrious_xl",
         }.get(image_mode)
         if mode_wf_id:
             mwf = next((w for w in _global_config["workflows"]
                         if w.get("id") == mode_wf_id), None)
             if mwf:
                 wf = mwf
-        if image_mode == "qwen2511" and not items and not port_bound_local:
-            self._send_json(400, {"error": "Qwen Edit 2511 模式只做图片编辑，请带参考图；文生图请切 Qwen 2.1 或 FLUX.3"})
-            return
         mode = "edit" if items else "t2i"
-        variant = dict(wf)
-        variant.update((wf.get("variants") or {}).get(mode) or {})
+        # 变体合并 + 端口中间层映射覆盖（优先于工作流变体自带的默认映射）
+        variant = adapters.local_image_variant(wf, mode, _port_mapping_override())
+        # 单变体端口的能力限制：编辑端口必须带图，文生图端口拒绝参考图
+        if wf.get("require_images") and not items:
+            self._send_json(400, {"error": "该端口只支持图片编辑，请携带参考图"})
+            return
+        if wf.get("allow_images") is False and items:
+            self._send_json(400, {"error": "该端口只支持文生图，请移除参考图"})
+            return
         if image_mode == "fast" and variant.get("workflow_file_fast"):
             variant = dict(variant)
             variant["workflow_file"] = variant["workflow_file_fast"]
         mapping = variant.get("mapping") or {}
+        if _proc and _proc.get("transforms"):
+            mapping = dict(mapping)
+            mapping["transforms"] = {**(mapping.get("transforms") or {}),
+                                     **_proc["transforms"]}
+            variant = dict(variant)
+            variant["mapping"] = mapping
         max_images = int(variant.get("max_images") or len(mapping.get("ref_image_nodes") or []) or 9)
         items = items[:max_images]
 
         mode_label = (wf.get("name") or wf.get("id") or "本地工作流") if port_bound_local else {
             "qwen": "Qwen Image 2.1 Turbo 8 步",
-            "qwen2511": "Qwen Edit 2511 4 步",
-            "flux3": "FLUX.3 Klein 15 步",
-            "illustrious": "Illustrious XL 28 步",
             "fast": "快速 6 步",
         }.get(image_mode, "标准 8 步")
         log_info("[Task] 收到本地图片请求 | %s | %s | %d 张参考图 | 提示词 %d 字"
@@ -4894,6 +5382,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
         # 上传参考图；编辑模式用第一张图的真实比例（输出尺寸跟随源图）
         ratio = image_ratio_from_size(size)
         image_names = []
+        enh_images = []
+        inline_media = {}
+        image_digests = []
         for i, (url, raw, mime) in enumerate(items):
             if url:
                 raw, mime, dl_err = _download_media_bytes(url)
@@ -4904,6 +5395,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 auto_ratio = image_ratio_from_bytes(raw)
                 if auto_ratio:
                     ratio = auto_ratio
+            # 优化模型与出图共用参考图：URL 直接给，multipart 用 inline:// 交给下载器
+            if url:
+                enh_images.append(url)
+            else:
+                inline_key = "inline://%d" % i
+                inline_media[inline_key] = (raw, mime or "image/png")
+                enh_images.append(inline_key)
+            image_digests.append(hashlib.sha256(raw).hexdigest()[:16])
             fname = "updream_img_%d_%s.%s" % (i, uuid.uuid4().hex[:8], _guess_ext(mime, "png"))
             name, up_err = comfy_upload_bytes(raw, fname)
             if up_err:
@@ -4911,27 +5410,34 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 return
             image_names.append(name)
 
-        # 图片提示词优化：与 8002 共用 settings.prompt_enhancer_image 与 prompt_rules_image.md。
-        # 仅 URL 参考图可作多模态输入，multipart 二进制只参与出图，不送 LLM。
-        enh_cfg = _enhancer_cfg("image")
+        # 图片提示词优化：与 8002 共用 settings.prompt_enhancer_image 与所选模板。
+        # 参考图无论 URL 还是 multipart 都作为多模态输入送进优化模型。
+        enh_cfg = _port_enhancer_cfg("image")
         if enh_cfg.get("enabled") and prompt.strip():
-            ref_urls = [u for (u, _raw, _m) in items
-                        if isinstance(u, str) and u.startswith(("http://", "https://"))]
             cache_key = _prompt_cache_key("image", prompt, None, ratio, enh_cfg,
-                                          len(ref_urls), 0, 0)
+                                          len(enh_images), 0, 0,
+                                          ",".join(image_digests))
+
+            def _enh_download(u, _inline=inline_media):
+                if u in _inline:
+                    raw, mime = _inline[u]
+                    return raw, mime, None
+                return _download_media_bytes(u)
+
             cached = prompt_cache_lookup(cache_key)
             if cached and cached.get("prompt"):
-                prompt = cached["prompt"]
+                prompt = _clean_image_prompt(cached["prompt"])
                 log_info("[Cache] 图片提示词缓存命中 | 跳过优化 | 原文 %d 字"
                          % len(cached.get("raw") or ""))
             else:
                 try:
-                    from prompt_enhancer import enhance_prompt
                     raw_prompt = prompt
-                    new_prompt, _enh_media, enh_err = enhance_prompt(
-                        prompt, ref_urls, [], [], enh_cfg, "",
-                        _download_media_bytes, logger=log_info,
+                    new_prompt, _enh_media, enh_err = _enhance_prompt_guarded(
+                        prompt, enh_images, [], [], enh_cfg, "",
+                        _enh_download, logger=log_info,
                         duration=None, ratio=ratio, logger_detail=log_debug)
+                    if new_prompt:
+                        new_prompt = _clean_image_prompt(new_prompt)
                     if enh_err:
                         log_error("[Enhancer] 图片提示词优化不可用，改用原文: %s" % enh_err)
                     elif new_prompt and new_prompt.strip() and new_prompt.strip() != raw_prompt:
@@ -4944,7 +5450,16 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
         mp_max = float(variant.get("max_megapixels", 8.0) or 8.0)
         default_mp = float(variant.get("default_megapixels", 4.0) or 4.0)
-        megapixels = min(image_megapixels(quality, resolution, "", default_mp), mp_max)
+        mp_transform = _mapping_transform(mapping, "megapixels")
+        if mp_transform == "size_mp":
+            # 转换插件：尺寸 -> 像素（优先使用请求里的 size）
+            by_size = size_to_megapixels(size)
+            megapixels = min(by_size if by_size is not None else default_mp, mp_max)
+        elif mp_transform == "res_mp":
+            # 转换插件：分辨率/质量档位 -> 像素（忽略 size）
+            megapixels = min(image_megapixels(quality, resolution, "", default_mp), mp_max)
+        else:
+            megapixels = min(image_megapixels(quality, resolution, size, default_mp), mp_max)
 
         # 官方提示词格式：仅 p-h3-image 编辑用多模态 upsampler 模板，文生图用 Aspect ratio + Request。
         # Qwen 2.1 / Qwen 2511 / FLUX.3 的文本编码节点直接吃自然语言 + 参考图槽位，不能套 <|im_start|> 模板。
@@ -4959,8 +5474,6 @@ class ProxyHandler(BaseHTTPRequestHandler):
                         "<|im_start|>assistant\n<think>\n" % (blocks, prompt))
         elif mode == "t2i" and variant.get("prompt_wrap", True) and not re.match(r"\s*(Aspect ratio:|Request:)", text):
             text = "Aspect ratio: %s\nRequest: %s" % (ratio, prompt)
-        if image_mode == "illustrious" and not text.lower().startswith("masterpiece"):
-            text = "masterpiece, best quality, " + text
 
         wf_file = variant.get("workflow_file", "")
         if not os.path.isabs(wf_file):
@@ -4974,39 +5487,60 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
         final_wf = comfy_build_workflow(template, variant, text, image_names, [],
                                         ratio, None, megapixels, "")
-        # 代理已改写提示词时关掉工作流内置扩写，避免二次扩写（省一次 9B 模型调用）
-        task_id, err = comfy_submit_workflow(final_wf)
-        if err:
-            self._send_json(500, {"error": err})
+        count = image_request_count(body)
+        if count > 1:
+            log_info("[Task] 生成数量 %d：本地 ComfyUI 串行执行 %d 次" % (count, count))
+
+        def _generate_one(index):
+            wf_one = final_wf
+            if count > 1:
+                wf_one = json.loads(json.dumps(final_wf))
+                seed_val = image_seed_for(body, index, mapping)
+                seed_node = str(mapping.get("seed_node") or "")
+                if seed_val is not None and seed_node and seed_node in wf_one:
+                    wf_one[seed_node].setdefault("inputs", {})[
+                        mapping.get("seed_field", "noise_seed")] = seed_val
+            # 代理已改写提示词时关掉工作流内置扩写，避免二次扩写（省一次 9B 模型调用）
+            task_id, err = comfy_submit_workflow(wf_one)
+            if err:
+                return None, err
+            _comfy_task_ids.add(task_id)
+            log_info("[Task] %s | ComfyUI 图片 | %s | %s | %.1fMP | 图%d"
+                     % (task_id, "图片编辑" if image_names else "文生图",
+                        ratio, megapixels, len(image_names)))
+            start = time.time()
+            while time.time() - start < IMAGE_SYNC_TIMEOUT:
+                elapsed = time.time() - start
+                status, image, err_msg = comfy_query_image(task_id)
+                if status == "success":
+                    host = self.headers.get("Host") or (
+                        "127.0.0.1:%d" % self.server.server_address[1])
+                    q = {"filename": image.get("filename", ""),
+                         "type": image.get("type", "output")}
+                    if image.get("subfolder"):
+                        q["subfolder"] = image["subfolder"]
+                    _comfy_task_ids.discard(task_id)
+                    log_info("[Done]  %s | image ready (%.0fs)" % (task_id, elapsed))
+                    return "http://%s/comfy/view?%s" % (host, urlencode(q)), None
+                if status == "failed":
+                    _comfy_task_ids.discard(task_id)
+                    log_error("[Fail]  %s | %s" % (task_id, err_msg or "unknown"))
+                    return None, err_msg or "生成失败"
+                time.sleep(2 if elapsed < 60 else 5)
+            log_error("[Timeout] %s | 等待 %ds 仍未完成；ComfyUI 侧任务可能仍在跑"
+                      % (task_id, IMAGE_SYNC_TIMEOUT))
+            return None, "任务超时 (%ds)" % IMAGE_SYNC_TIMEOUT
+
+        urls, batch_err = run_image_batch(count, _generate_one)
+        if batch_err:
+            self._send_task_json(500, {"error": batch_err}, "image",
+                                 envelope_status="failed")
             return
-        _comfy_task_ids.add(task_id)
-
-        log_info("[Task] %s | ComfyUI 图片 | %s | %s | %.1fMP | 图%d"
-                 % (task_id, "图片编辑" if image_names else "文生图", ratio, megapixels, len(image_names)))
-
-        start = time.time()
-        while time.time() - start < IMAGE_SYNC_TIMEOUT:
-            elapsed = time.time() - start
-            status, image, err_msg = comfy_query_image(task_id)
-            if status == "success":
-                host = self.headers.get("Host") or ("127.0.0.1:%d" % self.server.server_address[1])
-                q = {"filename": image.get("filename", ""), "type": image.get("type", "output")}
-                if image.get("subfolder"):
-                    q["subfolder"] = image["subfolder"]
-                image_url = "http://%s/comfy/view?%s" % (host, urlencode(q))
-                _comfy_task_ids.discard(task_id)
-                self._send_json(200, {"created": int(time.time()), "data": [{"url": image_url}]})
-                log_info("[Done]  %s | image ready (%.0fs)" % (task_id, elapsed))
-                return
-            if status == "failed":
-                _comfy_task_ids.discard(task_id)
-                self._send_json(500, {"error": err_msg or "生成失败"})
-                log_error("[Fail]  %s | %s" % (task_id, err_msg or "unknown"))
-                return
-            time.sleep(2 if elapsed < 60 else 5)
-
-        log_error("[Timeout] %s | 等待 %ds 仍未完成；ComfyUI 侧任务可能仍在跑" % (task_id, IMAGE_SYNC_TIMEOUT))
-        self._send_json(500, {"error": "任务超时 (%ds)" % IMAGE_SYNC_TIMEOUT, "taskId": task_id})
+        self._send_task_json(
+            200, {"created": int(time.time()),
+                  "data": [{"url": url} for url in urls]},
+            "image", envelope_status="succeeded")
+        log_info("[Done]  本地图片 %d/%d 张已返回" % (len(urls), count))
 
     def _handle_openai_images(self):
         """OpenAI Images API 协议: POST /images/generations 或 /images/edits (同步)"""
@@ -5034,7 +5568,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
         prompt = _str(body.get("prompt", ""))
         size = _str(body.get("size", "1024x1024"))
         quality = _str(body.get("quality", ""))
-        log_debug("openai_images prompt=%r size=%r quality=%r" % (prompt[:50], size, quality))
+        log_debug("openai_images prompt=%r size=%r quality=%r resolution=%r"
+                  % (prompt[:50], size, quality, _str(body.get("resolution", ""))))
 
         # 提取参考图: multipart 二进制 + JSON URL
         binary_images = list(body.get("__images__", []) or [])
@@ -5078,36 +5613,46 @@ class ProxyHandler(BaseHTTPRequestHandler):
             except Exception:
                 ratio = "1:1"
 
-        # quality -> resolution (GPT-Image-2 只接受 1k/2k/4k)
-        resolution_map = {
-            "low": "1k", "medium": "2k", "high": "4k",
-            "480p": "1k", "720p": "1k", "1080p": "2k", "2k": "2k", "4k": "4k",
-            "1k": "1k",
-        }
-        res_lower = _str(body.get("resolution") or quality).lower().strip()
-        resolution = resolution_map.get(res_lower, "2k")
+        # resolution / size / quality -> 1k/2k/4k（UPdream 的 4K 只体现在 size 上）
+        resolution = image_resolution_from_request(
+            _str(body.get("resolution", "")), quality, size)
+
+        # 参数处理：图片端口按绑定流水线处理提示词 / 参考图 / 转换方式
+        _proc = pipeline_process_request(
+            str(ACTIVE_PORT), wf,
+            {"prompt": prompt, "ratio": ratio, "resolution": resolution,
+             "images": images, "videos": [], "audios": []},
+            label="%s|%s" % (ACTIVE_PORT, wf.get("id")))
+        if _proc:
+            prompt = _proc["prompt"]
+            resolution = _proc["resolution"] or resolution
+            images = _proc["images"]
+            wf = pipeline_merge_transforms(wf, _proc["transforms"])
 
         # 图片提示词优化：与 8004 共用 settings.prompt_enhancer_image 与 prompt_rules_image.md。
         # 仅 URL 参考图可作多模态输入；失败不阻断出图，回退原文。
-        enh_cfg = _enhancer_cfg("image")
+        enh_cfg = _port_enhancer_cfg("image")
         if enh_cfg.get("enabled") and prompt.strip():
             ref_urls = [u for u in images if isinstance(u, str)
                         and u.startswith(("http://", "https://"))]
             cache_key = _prompt_cache_key("image", prompt, None, ratio, enh_cfg,
-                                          len(ref_urls), 0, 0)
+                                          len(ref_urls), 0, 0,
+                                          ",".join(hashlib.sha256(u.encode("utf-8")).hexdigest()[:16]
+                                                   for u in ref_urls))
             cached = prompt_cache_lookup(cache_key)
             if cached and cached.get("prompt"):
-                prompt = cached["prompt"]
+                prompt = _clean_image_prompt(cached["prompt"])
                 log_info("[Cache] 图片提示词缓存命中 | 跳过优化 | 原文 %d 字"
                          % len(cached.get("raw") or ""))
             else:
                 try:
-                    from prompt_enhancer import enhance_prompt
                     raw_prompt = prompt
-                    new_prompt, _enh_media, enh_err = enhance_prompt(
+                    new_prompt, _enh_media, enh_err = _enhance_prompt_guarded(
                         prompt, ref_urls, [], [], enh_cfg, api_key,
                         _download_media_bytes, logger=log_info,
                         duration=None, ratio=ratio, logger_detail=log_debug)
+                    if new_prompt:
+                        new_prompt = _clean_image_prompt(new_prompt)
                     if enh_err:
                         log_error("[Enhancer] 图片提示词优化不可用，改用原文: %s" % enh_err)
                     elif new_prompt and new_prompt.strip() and new_prompt.strip() != raw_prompt:
@@ -5151,38 +5696,65 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 return
             node_info_list.append({"nodeId": ref_nodes[used_count + i], "fieldName": "image", "fieldValue": file_name})
 
-        task_id, err = rh_submit_workflow(rh_base, api_key, workflow_id, node_info_list, instance_type,
-                                          wf.get("endpoint_type", "workflow"))
-        if err:
-            self._send_json(500, {"error": err})
+        count = image_request_count(body)
+        if count > 1:
+            log_info("[Task] 生成数量 %d：RunningHub 串行执行 %d 次" % (count, count))
+
+        def _generate_one(index):
+            nodes = json.loads(json.dumps(node_info_list))
+            seed_val = image_seed_for(body, index, mapping)
+            seed_node = str(mapping.get("seed_node") or "")
+            if seed_val is not None and seed_node:
+                field = mapping.get("seed_field") or "noise_seed"
+                found = False
+                for node in nodes:
+                    if str(node.get("nodeId")) == seed_node:
+                        node["fieldName"] = field
+                        node["fieldValue"] = seed_val
+                        found = True
+                        break
+                if not found:
+                    nodes.append({"nodeId": seed_node, "fieldName": field,
+                                  "fieldValue": seed_val})
+            task_id, err = rh_submit_workflow(rh_base, api_key, workflow_id, nodes,
+                                              instance_type,
+                                              wf.get("endpoint_type", "workflow"))
+            if err:
+                return None, err
+            log_info("[Task] %s | image | %s | %s | instance=%s"
+                     % (task_id, resolution, ratio, instance_type))
+            # 同步轮询 (最多 300 秒, GPT-Image-2 图生图较慢)
+            start = time.time()
+            while time.time() - start < IMAGE_SYNC_TIMEOUT:
+                elapsed = time.time() - start
+                status, results, err_msg = rh_query_task(rh_base, api_key, task_id)
+                if status == "SUCCESS":
+                    image_url = self._extract_image_url(results)
+                    if image_url:
+                        log_info("[Done]  %s | image ready (%.0fs)" % (task_id, elapsed))
+                        return image_url, None
+                    log_error("[Warn] %s | 任务成功但未解析出图片 URL: %s"
+                              % (task_id, str(results)[:200]))
+                    return None, "任务成功但未返回图片结果"
+                if status == "FAILED":
+                    log_error("[Fail]  %s | %s" % (task_id, err_msg or "unknown"))
+                    return None, err_msg or "生成失败"
+                # 前 60 秒每 2 秒查一次, 之后每 5 秒查一次
+                time.sleep(2 if elapsed < 60 else 5)
+            log_error("[Timeout] %s | 等待 %ds 仍未完成；RunningHub 侧任务可能仍在跑"
+                      % (task_id, IMAGE_SYNC_TIMEOUT))
+            return None, "任务超时 (%ds)" % IMAGE_SYNC_TIMEOUT
+
+        urls, batch_err = run_image_batch(count, _generate_one)
+        if batch_err:
+            self._send_task_json(500, {"error": batch_err}, "image",
+                                 envelope_status="failed")
             return
-
-        log_info("[Task] %s | image | %s | %s | instance=%s" % (task_id, resolution, ratio, instance_type))
-
-        # 同步轮询 (最多 300 秒, GPT-Image-2 图生图较慢)
-        import time as _time
-        start = _time.time()
-        while _time.time() - start < IMAGE_SYNC_TIMEOUT:
-            elapsed = _time.time() - start
-            status, results, err_msg = rh_query_task(rh_base, api_key, task_id)
-            if status == "SUCCESS":
-                image_url = self._extract_image_url(results)
-                if image_url:
-                    self._send_json(200, {"created": int(_time.time()), "data": [{"url": image_url}]})
-                    log_info("[Done]  %s | image ready (%.0fs)" % (task_id, elapsed))
-                    return
-                log_error("[Warn] %s | 任务成功但未解析出图片 URL: %s" % (task_id, str(results)[:200]))
-                self._send_json(500, {"error": "任务成功但未返回图片结果", "raw_results": results})
-                return
-            elif status == "FAILED":
-                self._send_json(500, {"error": err_msg or "生成失败"})
-                log_error("[Fail]  %s | %s" % (task_id, err_msg or "unknown"))
-                return
-            # 前 60 秒每 2 秒查一次, 之后每 5 秒查一次
-            _time.sleep(2 if elapsed < 60 else 5)
-
-        log_error("[Timeout] %s | 等待 %ds 仍未完成；RunningHub 侧任务可能仍在跑" % (task_id, IMAGE_SYNC_TIMEOUT))
-        self._send_json(500, {"error": "任务超时 (%ds)" % IMAGE_SYNC_TIMEOUT, "taskId": task_id})
+        self._send_task_json(
+            200, {"created": int(time.time()),
+                  "data": [{"url": url} for url in urls]},
+            "image", envelope_status="succeeded")
+        log_info("[Done]  RunningHub 图片 %d/%d 张已返回" % (len(urls), count))
 
     def _handle_query(self, task_id):
         if task_id in _long_jobs or task_id.startswith(("lv", "w3")):
@@ -5205,6 +5777,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
         settings = get_settings()
         rh_base = settings.get("runninghub_url", "https://www.runninghub.cn")
         job = _cloud_jobs.get(task_id)
+        if job and job.get("stage") == "upscale_local":
+            self._poll_local_upscale_of_cloud(task_id, job)
+            return
         poll_id = task_id
         if job and job.get("stage") == "upscale" and job.get("upscale_task"):
             poll_id = job["upscale_task"]
@@ -5214,10 +5789,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
             if wf_type == "image":
                 image_url = self._extract_image_url(results)
                 if not image_url:
-                    import json as _json
-                    self._send_json(500, {"error": "任务成功但未返回图片结果", "raw_results": results})
+                    self._send_task_json(
+                        500, {"error": "任务成功但未返回图片结果", "raw_results": results},
+                        "image", raw=results, envelope_status="failed")
                     return
-                self._send_json(200, {"id": task_id, "status": "succeeded", "content": {"image_url": image_url}})
+                self._send_task_json(
+                    200, {"id": task_id, "status": "succeeded",
+                          "content": {"image_url": image_url}},
+                    "image", envelope_status="succeeded")
                 _task_backend.pop(task_id, None)
                 log_info("[Done]  %s | image ready" % task_id)
             else:
@@ -5226,20 +5805,43 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     if job and job.get("stage") == "upscale" and job.get("gen_url"):
                         _cloud_jobs.pop(task_id, None)
                         _task_backend.pop(task_id, None)
-                        self._send_json(200, {"id": task_id, "status": "succeeded",
-                                              "content": {"video_url": job["gen_url"]}})
+                        self._send_task_json(
+                            200, {"id": task_id, "status": "succeeded",
+                                  "content": {"video_url": job["gen_url"]}},
+                            "video", envelope_status="succeeded")
                         log_error("[Warn]  %s | 超分结果无视频，返回原片" % task_id)
                         return
-                    import json as _json
-                    self._send_json(500, {"error": "任务成功但未返回视频结果", "raw_results": results})
+                    self._send_task_json(
+                        500, {"error": "任务成功但未返回视频结果", "raw_results": results},
+                        "video", raw=results, envelope_status="failed")
+                    return
+                if job and job.get("stage") == "gen" and (job.get("post") or "") == "local":
+                    # 端口选择本地超分：下载云端成片 -> 交给本地 ComfyUI 超分/插帧
+                    job["gen_url"] = video_url
+                    up_id, up_err = self._submit_local_upscale_of_cloud(job)
+                    if up_err:
+                        _cloud_jobs.pop(task_id, None)
+                        _task_backend.pop(task_id, None)
+                        self._send_task_json(
+                            200, {"id": task_id, "status": "succeeded",
+                                  "content": {"video_url": video_url}},
+                            "video", envelope_status="succeeded")
+                        log_error("[Warn]  %s | 本地超分不可用，返回原片: %s" % (task_id, up_err))
+                        return
+                    job.update({"stage": "upscale_local", "comfy_id": up_id})
+                    log_info("[Upscale] %s -> %s | 云端成片转本地超分，已提交 ComfyUI"
+                             % (task_id, up_id))
+                    self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
                     return
                 if job and job.get("stage") == "gen":
                     up_id, up_err = self._cloud_submit_upscale(job, video_url, rh_base, api_key)
                     if up_err:
                         _cloud_jobs.pop(task_id, None)
                         _task_backend.pop(task_id, None)
-                        self._send_json(200, {"id": task_id, "status": "succeeded",
-                                              "content": {"video_url": video_url}})
+                        self._send_task_json(
+                            200, {"id": task_id, "status": "succeeded",
+                                  "content": {"video_url": video_url}},
+                            "video", envelope_status="succeeded")
                         log_error("[Warn]  %s | 云端超分失败，返回原片: %s" % (task_id, up_err))
                         return
                     job.update({"stage": "upscale", "upscale_task": up_id,
@@ -5248,31 +5850,38 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     log_info("[Upscale] %s -> %s | %s %s (%s) 已提交"
                              % (task_id, up_id, _upscale_ui_label(plan.get("mode")),
                                 comfy_upscale_label(plan), plan.get("tier")))
-                    self._send_json(200, {"id": task_id, "status": "running"})
+                    self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
                     return
                 if job and job.get("stage") == "upscale":
                     _cloud_jobs.pop(task_id, None)
                     log_info("[Done]  %s | video ready (云端超分)" % task_id)
                 else:
                     log_info("[Done]  %s | video ready" % task_id)
-                self._send_json(200, {"id": task_id, "status": "succeeded",
-                                      "content": {"video_url": video_url}})
+                self._send_task_json(
+                    200, {"id": task_id, "status": "succeeded",
+                          "content": {"video_url": video_url}},
+                    "video", envelope_status="succeeded")
                 _task_backend.pop(task_id, None)
         elif status == "FAILED":
             gen_url = (job or {}).get("gen_url")
             if job and job.get("stage") == "upscale" and gen_url:
                 _cloud_jobs.pop(task_id, None)
                 _task_backend.pop(task_id, None)
-                self._send_json(200, {"id": task_id, "status": "succeeded",
-                                      "content": {"video_url": gen_url}})
+                self._send_task_json(
+                    200, {"id": task_id, "status": "succeeded",
+                          "content": {"video_url": gen_url}},
+                    "video", envelope_status="succeeded")
                 log_error("[Warn]  %s | 云端超分失败，返回原片: %s" % (task_id, err_msg or "unknown"))
                 return
             _cloud_jobs.pop(task_id, None)
             _task_backend.pop(task_id, None)
-            self._send_json(200, {"id": task_id, "status": "failed", "error": {"message": err_msg or "生成失败"}})
+            self._send_task_json(
+                200, {"id": task_id, "status": "failed",
+                      "error": {"message": err_msg or "生成失败"}},
+                "video", envelope_status="failed")
             log_error("[Fail]  %s | %s" % (task_id, err_msg or "unknown"))
         else:
-            self._send_json(200, {"id": task_id, "status": "running"})
+            self._send_task_json(200, {"id": task_id, "status": "running"}, wf_type)
 
     def _cloud_submit_upscale(self, job, video_url, rh_base, api_key):
         """阶段1成片 -> 上传 RunningHub -> 提交对应超分工作流；返回 (新 taskId, 错误)"""
@@ -5295,6 +5904,56 @@ class ProxyHandler(BaseHTTPRequestHandler):
         if err:
             return None, "超分工作流提交失败: %s" % err
         return task_id, None
+
+    def _submit_local_upscale_of_cloud(self, job):
+        """云端成片 -> 本地 ComfyUI 超分/插帧；返回 (ComfyUI promptId, 错误)"""
+        url = job.get("gen_url") or ""
+        if not url:
+            return None, "缺少云端成片地址"
+        raw, _ctype, derr = _download_media_bytes(url)
+        if derr:
+            return None, "下载云端成片失败: %s" % derr
+        staged, err = comfy_upload_bytes(raw, "updream_up_%s.mp4" % uuid.uuid4().hex[:10])
+        if err:
+            return None, err
+        up_wf, err = comfy_build_upscale_workflow(staged, job.get("plan") or {})
+        if err:
+            return None, err
+        job["upscale_started"] = time.time()
+        return comfy_submit_workflow(up_wf)
+
+    def _poll_local_upscale_of_cloud(self, task_id, job):
+        """轮询本地 ComfyUI 超分；失败/超时退回云端原片"""
+        host = self.headers.get("Host") or ("127.0.0.1:%d" % self.server.server_address[1])
+        gen_url = job.get("gen_url") or ""
+        started = job.get("upscale_started") or time.time()
+        expired = time.time() - started > 7200
+        status, item, err = comfy_query_task(job.get("comfy_id") or "")
+        if status == "success":
+            _cloud_jobs.pop(task_id, None)
+            _task_backend.pop(task_id, None)
+            self._send_task_json(
+                200, {"id": task_id, "status": "succeeded",
+                      "content": {"video_url": self._comfy_view_url(host, item)}},
+                "video", envelope_status="succeeded")
+            log_info("[Done]  %s | video ready (本地超分)" % task_id)
+            return
+        if status == "failed" or expired:
+            _cloud_jobs.pop(task_id, None)
+            _task_backend.pop(task_id, None)
+            if gen_url:
+                self._send_task_json(
+                    200, {"id": task_id, "status": "succeeded",
+                          "content": {"video_url": gen_url}},
+                    "video", envelope_status="succeeded")
+                log_error("[Warn]  %s | 本地超分%s，返回原片: %s"
+                          % (task_id, "超时" if expired else "失败", err or "unknown"))
+            else:
+                self._send_task_json(
+                    200, {"id": task_id, "status": "failed",
+                          "error": {"message": err or "超分失败"}}, "video")
+            return
+        self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
 
     @staticmethod
     def _extract_video_url(results):
@@ -5599,9 +6258,15 @@ def _wan3_produce_segment(task_id, job, wf, api_key, ratio, resolution,
     project_id = job.get("wan3_project") or wan3_cfg.get("project") or ""
     if not project_id:
         return None, "段 %d %s 失败: 项目未创建" % (idx, profile.get("label") or "CLI")
+    raw_max_videos = profile.get("max_reference_videos")
+    raw_max_audios = profile.get("max_reference_audios")
+    max_videos = int(raw_max_videos) if raw_max_videos is not None else None
+    max_audios = int(raw_max_audios) if raw_max_audios is not None else None
+    videos = list(videos or [])[:max_videos] if max_videos is not None else list(videos or [])
+    audios = list(audios or [])[:max_audios] if max_audios is not None else list(audios or [])
     if videos or audios:
-        log_error("[Wan3] %s | 段 %d | 警告: CLI 暂不转发视频/音频参考，仅使用图片 %d 张"
-                  % (task_id, idx, len(images)))
+        log_info("[Wan3] %s | 段 %d | 参考视频 %d / 参考音频 %d"
+                 % (task_id, idx, len(videos), len(audios)))
     lock = job.get("wan3_media_lock") or threading.Lock()
     with lock:
         attempts = job.setdefault("wan3_attempts", {})
@@ -5609,8 +6274,20 @@ def _wan3_produce_segment(task_id, job, wf, api_key, ratio, resolution,
         attempt = attempts[idx]
         image_urls, ierr = updream_wan3.prepare_images(
             cli, project_id, images, job.setdefault("wan3_media", {}), logger=log_info)
+        video_urls, verr = (updream_wan3.prepare_media(
+            cli, project_id, videos, "video",
+            job.setdefault("wan3_media_video", {}), logger=log_info)
+            if not ierr else ([], None))
+        audio_urls, aerr = (updream_wan3.prepare_media(
+            cli, project_id, audios, "audio",
+            job.setdefault("wan3_media_audio", {}), logger=log_info)
+            if not (ierr or verr) else ([], None))
     if ierr:
         return None, "段 %d 参考图准备失败: %s" % (idx, ierr)
+    if verr:
+        return None, "段 %d 参考视频准备失败: %s" % (idx, verr)
+    if aerr:
+        return None, "段 %d 参考音频准备失败: %s" % (idx, aerr)
 
     # wan-3.0 云端队列满时最多等 120 分钟；每次重试换幂等键，避免 CONFLICT
     deadline = time.time() + 7200
@@ -5621,7 +6298,9 @@ def _wan3_produce_segment(task_id, job, wf, api_key, ratio, resolution,
                             .encode("utf-8")).hexdigest()
         url, cli_task, gerr = updream_wan3.generate_video(
             cli, project_id, model, prompt, image_urls,
-            duration, res, _wan3_ratio(ratio), idem, logger=log_info,
+            duration, res, _wan3_ratio(ratio), idem,
+            videos=video_urls, audios=audio_urls, seed=job.get("seed"),
+            logger=log_info,
             extra_params=extra_params, allowed_resolutions=allowed_resolutions,
             resolution_format=resolution_format,
             slot_map=profile.get("slot_map") or {})
@@ -5649,6 +6328,22 @@ def _wan3_produce_segment(task_id, job, wf, api_key, ratio, resolution,
         src_fps = _probe_video_fps(raw_path)
         if src_fps:
             plan["fps"] = src_fps
+    post_backend = _port_post_backend("upscale") or "cloud"
+    if plan and post_backend == "local":
+        # 端口选择本地超分：直接用本地 ComfyUI 处理下载好的段
+        try:
+            plan["frames"] = max(1, int(round(float(duration) * float(plan.get("fps") or 24.0))))
+        except (TypeError, ValueError):
+            plan["frames"] = max(1, int(round(float(duration) * 24.0)))
+        up_path, uerr = comfy_upscale_local_file(raw_path, plan,
+                                                 label="%s 段 %d" % (task_id, idx))
+        if uerr:
+            log_error("[Wan3] %s | 段 %d 本地超分失败，保留原片: %s"
+                      % (task_id, idx, uerr))
+        else:
+            log_info("[Wan3] %s | 段 %d 本地超分完成" % (task_id, idx))
+            return Path(up_path).as_uri(), None
+        return Path(raw_path).as_uri(), None
     key = cloud_upscale_variant_key(plan) if plan else None
     up_id = (cloud_upscale_config().get("workflow_ids") or {}).get(key) if key else ""
     if plan and key and up_id and not _is_placeholder(up_id):
@@ -5691,7 +6386,7 @@ def _long_video_produce_segment(task_id, job, wf, api_key, policy, ratio,
                                       len(images), len(videos), len(audios))
         cached = prompt_cache_lookup(cache_key)
         if cached and cached.get("prompt"):
-            prompt = cached["prompt"]
+            prompt = _clean_video_prompt(cached["prompt"])
             seed = cached.get("seed")
             if not seed:
                 seed = random.randint(1, 2 ** 50)
@@ -5699,18 +6394,18 @@ def _long_video_produce_segment(task_id, job, wf, api_key, policy, ratio,
             log_debug("[LongVideo] %s | 段 %d 提示词缓存命中 | seed=%d"
                       % (task_id, idx, seed))
     if enh_cfg.get("enabled") and seed is None:
-        from prompt_enhancer import enhance_prompt
-
         def _dl(url):
             raw, mime, derr = _long_video_download_cached(job, url)
             return raw, mime, derr
 
-        new_prompt, _media_cache, enh_err = enhance_prompt(
+        new_prompt, _media_cache, enh_err = _enhance_prompt_guarded(
             prompt, images, videos, audios, enh_cfg, api_key, _dl,
             logger=log_info, duration=duration, ratio=ratio, logger_detail=log_debug,
             extra_instruction=long_video.LONG_VIDEO_ASSET_INSTRUCTION)
         if enh_err:
             return None, "段 %d 提示词优化失败: %s" % (idx, enh_err)
+        if new_prompt:
+            new_prompt = _clean_video_prompt(new_prompt)
         if new_prompt and new_prompt != prompt:
             prompt = new_prompt
             seed = random.randint(1, 2 ** 50)
@@ -5816,6 +6511,29 @@ def _long_video_produce_segment(task_id, job, wf, api_key, policy, ratio,
 
     if cfg.get("upscale_timing") == "per_segment":
         plan = cloud_upscale_plan(wf, resolution, duration)
+        if plan and (_port_post_backend("upscale") or "cloud") == "local":
+            # 端口选择本地超分：下载段 -> 本地 ComfyUI 超分 -> 返回本地文件
+            raw, _ctype, derr = _download_media_bytes(video_url)
+            if derr:
+                log_error("[LongVideo] %s | 段 %d 本地超分前下载失败，使用原片: %s"
+                          % (task_id, idx, derr))
+            else:
+                seg_path = os.path.join(job.get("work_dir") or ".",
+                                        "raw_seg_%02d.mp4" % idx)
+                try:
+                    with open(seg_path, "wb") as fh:
+                        fh.write(raw)
+                    up_path, uerr = comfy_upscale_local_file(
+                        seg_path, plan, label="%s 段 %d" % (task_id, idx))
+                except OSError as e:
+                    up_path, uerr = None, "写入分段失败: %s" % e
+                if uerr:
+                    log_error("[LongVideo] %s | 段 %d 本地超分失败，使用原片: %s"
+                              % (task_id, idx, uerr))
+                else:
+                    log_info("[LongVideo] %s | 段 %d 本地超分完成" % (task_id, idx))
+                    video_url = Path(up_path).as_uri()
+            return video_url, None
         key = cloud_upscale_variant_key(plan) if plan else None
         up_id = cloud_upscale_config()["workflow_ids"].get(key) if key else ""
         if plan and key and not _is_placeholder(up_id):
@@ -5978,6 +6696,19 @@ def _run_long_video_job(task_id, job, wf, api_key, policy, ratio, resolution,
             settings = get_settings()
             rh_base = settings.get("runninghub_url", "https://www.runninghub.cn")
             plan = cloud_upscale_plan(wf, resolution, total_sec)
+            if plan and (_port_post_backend("upscale") or "cloud") == "local":
+                _progress(job["total"], job["total"], "upscale")
+                up_path, uerr = comfy_upscale_local_file(
+                    job["result_path"], plan, label="%s 整片" % task_id)
+                if uerr:
+                    log_error("[LongVideo] %s | 整片本地超分失败，保留原片: %s"
+                              % (task_id, uerr))
+                elif up_path and os.path.isfile(up_path):
+                    try:
+                        os.replace(up_path, job["result_path"])
+                    except OSError as e:
+                        log_error("[LongVideo] %s | 整片超分回写失败: %s" % (task_id, e))
+                plan = None
             key = cloud_upscale_variant_key(plan) if plan else None
             up_id = cloud_upscale_config()["workflow_ids"].get(key) if key else ""
             if plan and key and not _is_placeholder(up_id):
@@ -6277,25 +7008,6 @@ __VIDEO_MODE_OPTIONS__
     <span class="rules-meta" id="local-mode-hint" style="display:block;margin-top:6px;"></span>
     __WAN3_CARD__
 
-    <div id="user-mp-card" style="display:none;margin-top:12px;padding-top:12px;border-top:1px dashed #e5e7eb;">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <span style="font-size:13px;color:#374151;">__TXT_user_mp_title__</span>
-        <input id="user-mp-range" type="range" min="0.2" max="0.98" step="0.01" value="0.98"
-               oninput="syncUserMpRange(this.value)" onchange="setUserMp(this.value)"
-               style="flex:1;min-width:180px;max-width:360px;accent-color:#2563eb;">
-        <input id="user-mp" type="number" min="0.1" max="4" step="0.01" value="0.98"
-               onchange="setUserMp(this.value)"
-               style="width:90px;padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;">
-        <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#374151;cursor:pointer;">
-          <input id="user-mp-ignore" type="checkbox" onchange="setUserMpIgnore(this.checked)">
-          __TXT_user_mp_ignore__
-        </label>
-      </div>
-      <span class="rules-meta" id="user-mp-hint" style="display:block;margin-top:6px;"></span>
-      <div class="rules-meta" style="display:block;margin-top:6px;">__TXT_user_mp_hint__</div>
-      <div class="rules-meta" style="display:block;margin-top:6px;">__USER_MP_REF_TABLE__</div>
-    </div>
-
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;">
       <span style="font-size:13px;color:#374151;">__TXT_upscale_label__</span>
       <select id="local-upscale" onchange="setUpscale(this.value)"
@@ -6498,7 +7210,6 @@ LOCAL_MODE_JS = """
 const LOCAL_MODE_LABELS = __MODE_LABELS__;
 const LOCAL_UPSCALE_LABELS = __UPSCALE_LABELS__;
 const MODE_HINTS = __MODE_HINTS__;
-const USER_MP_MODE = 'pika_ref2va_user_mp';
 function setLocalModeHint(mode) {
   const el = document.getElementById('local-mode-hint');
   if (!el) return;
@@ -6511,10 +7222,6 @@ function selectorDims(mp) {
     Math.max(multiple, Math.round(Math.sqrt(total * aspect) / multiple) * multiple),
     Math.max(multiple, Math.round(Math.sqrt(total / aspect) / multiple) * multiple)
   ];
-}
-function toggleUserMpCard(mode) {
-  const el = document.getElementById('user-mp-card');
-  if (el) el.style.display = (mode === USER_MP_MODE) ? 'block' : 'none';
 }
 const WAN3_MODE = 'updream_wan3.0';
 function toggleWan3Card(mode) {
@@ -6734,7 +7441,6 @@ async function setLocalMode(mode) {
     const label = LOCAL_MODE_LABELS[mode] || mode;
     showToast('已切换：' + label + '，下一个任务生效');
     setLocalModeHint(mode);
-    toggleUserMpCard(mode);
     toggleWan3Card(mode);
   } else {
     showToast(r.error || '切换失败', 'error');
@@ -6742,7 +7448,7 @@ async function setLocalMode(mode) {
 }
 (function(){
   const s = document.getElementById('local-mode');
-  if (s) { s.value = '__MODE__'; setLocalModeHint(s.value); toggleUserMpCard(s.value); toggleWan3Card(s.value); }
+  if (s) { s.value = '__MODE__'; setLocalModeHint(s.value); toggleWan3Card(s.value); }
 })();
 """
 
@@ -6768,9 +7474,6 @@ IMAGE_MODE_CARD_HTML = """
         <option value="standard">__TXT_image_mode_standard__</option>
         <option value="fast">__TXT_image_mode_fast__</option>
         <option value="qwen">__TXT_image_mode_qwen__</option>
-        <option value="qwen2511">__TXT_image_mode_qwen2511__</option>
-        <option value="flux3">__TXT_image_mode_flux3__</option>
-        <option value="illustrious">__TXT_image_mode_illustrious__</option>
       </select>
       <span class="rules-meta" id="image-mode-hint"></span>
     </div>
@@ -6784,10 +7487,7 @@ function setImageModeHint(mode) {
   el.textContent = {
     standard: 'p-h3-image 8 步，质量最稳',
     fast: 'p-h3-image 6 步蒸馏，约快 25%',
-    qwen: 'Qwen 2.1 Turbo 无审查：8 步，文生图 / 图片编辑',
-    qwen2511: 'Qwen Edit 2511 无审查：4 步，仅图片编辑（最多 3 图）',
-    flux3: 'FLUX.3 Klein 无审查：文生图 15 步 / 图片编辑（最多 9 图）',
-    illustrious: 'Illustrious XL 无审查：28 步，文生图 / 0.55 降噪重绘'
+    qwen: 'Qwen 2.1 Turbo 无审查：8 步，文生图 / 图片编辑'
   }[mode] || '';
 }
 async function setImageMode(mode) {
@@ -6795,8 +7495,7 @@ async function setImageMode(mode) {
   if (r.ok) {
     const label = {
       standard: 'p-h3-image 标准 8 步', fast: 'p-h3-image 快速 6 步',
-      qwen: 'Qwen 2.1 Turbo', qwen2511: 'Qwen Edit 2511',
-      flux3: 'FLUX.3 Klein', illustrious: 'Illustrious XL'
+      qwen: 'Qwen 2.1 Turbo'
     }[mode] || mode;
     showToast('已切换：' + label + '，下一个任务生效');
     setImageModeHint(mode);
@@ -7131,7 +7830,7 @@ loadLongVideo();
 
 def render_webui(wf, port):
     """按端口职责渲染，不再提供切换：
-    8000 云端视频、8006 本地视频、8002 云端图片、8004 本地图片"""
+    8000 云端视频、8030 本地视频、8002 云端图片、8004 本地图片"""
     pinned = get_active_workflow() or wf
     is_local = pinned.get("backend") == "comfyui"
     is_video = _wf_type(pinned) != "image"
@@ -7147,7 +7846,7 @@ def render_webui(wf, port):
     if is_local and is_video:
         icon = "🖥️"
         title = ui_texts["page_title_local_video"]
-        subtitle = ("UPdream → %d → ComfyUI · 单条视频 · 模式：%s · 提示词优化：%s（模式与 8000 共用）"
+        subtitle = ("UPdream → %d → ComfyUI · 单条视频 · 模式：%s · 提示词优化：%s（视频模式全局共用）"
                     % (port, mode_label,
                        "RunningHub LLM" if local_llm == "runninghub" else "本地 Qwen3-VL"))
         footer = ("UPdream 配置：协议 seedance · API 地址 http://127.0.0.1:%d · "
@@ -7157,9 +7856,6 @@ def render_webui(wf, port):
         title = ui_texts["page_title_local_image"]
         local_image_label = {
             "qwen": "Qwen 2.1 Turbo 8 步（无审查）",
-            "qwen2511": "Qwen Edit 2511 4 步（无审查，仅编辑）",
-            "flux3": "FLUX.3 Klein 15 步（无审查）",
-            "illustrious": "Illustrious XL 28 步（无审查）",
             "fast": "p-h3-image 快速 6 步",
         }.get(image_mode, "p-h3-image 标准 8 步")
         subtitle = "UPdream → %d → ComfyUI · 文生图 / 图片编辑 · %s" % (
@@ -7172,7 +7868,7 @@ def render_webui(wf, port):
         cloud_mode_label = _html_label(ui_labels["local_video_modes"].get(
             cloud_mode, ui_texts.get("cloud_mode_" + cloud_mode, cloud_mode)))
         cloud_llm = (_enhancer_cfg("cloud").get("llm") or "runninghub").strip().lower()
-        subtitle = ("UPdream → %d → RunningHub · Seedance 2.5 · 模式：%s · 提示词优化：%s（模式与 8006 共用）"
+        subtitle = ("UPdream → %d → RunningHub · Seedance 2.5 · 模式：%s · 提示词优化：%s（视频模式全局共用）"
                     % (port, cloud_mode_label,
                        "RunningHub LLM" if cloud_llm == "runninghub" else "本地 Qwen3-VL"))
         footer = ("UPdream 配置：协议 seedance · API 地址 http://127.0.0.1:%d · "
@@ -7224,9 +7920,7 @@ def render_webui(wf, port):
               .replace("__SCOPE_LABEL__", scope_label))
         if is_video:
             video_modes = list(LOCAL_MODE_ORDER)
-            if is_local:
-                video_modes += list(H3_EXPERIMENT_MODES)
-            else:
+            if not is_local:
                 video_modes += list(CLOUD_EXTRA_MODES)
             video_opts = "\n".join(
                 '        <option value="%s">%s</option>'
@@ -7236,28 +7930,13 @@ def render_webui(wf, port):
                 '        <option value="%s">%s</option>'
                 % (k, _html_label(ui_labels["local_upscale"][k]))
                 for k in LOCAL_UPSCALE_ORDER)
-            mp_rows = []
-            for _mp in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.98):
-                _w, _h = comfy_selector_dims("16:9", _mp)
-                _tag = "（official 768p）" if _mp == 0.98 else ""
-                mp_rows.append("<code>%g</code> → %d×%d%s" % (_mp, _w, _h, _tag))
-            user_mp_ref = "%s：%s" % (
-                _html_label(ui_texts.get("user_mp_ref_title", "16:9 参考（multiple=32）")),
-                " · ".join(mp_rows))
             if is_local:
                 mode_title = ui_texts["local_mode_title"]
                 mode_hint = ui_texts["local_mode_hint"]
-                mode_badge = "8006"
+                mode_badge = str(port)
                 mode_hints = {
                     "standard": "25 步，质量最稳",
                     "ultrafast4v80": "社区极速版：需 Dasiwa 4turbo 模型 / fp16 VAE / Spectrum 节点",
-                    "pika_ref2va": "Pika H3 Flex：参考图生视频，pika LoRA + int8 VAE",
-                    "pika_ref2va_user_mp": "Pika 6步：megapixels 手动调节，可勾选忽略 updream 分辨率",
-                    "pika_taomate": "Pika 双遍：按 updream 分辨率自动选 480P / 720P（1080P=720P），无 RTX",
-                    "h3_exp_01_encoder": "标准底模 + 无审查编码器；25 步，改动最小",
-                    "h3_exp_02_10eros_fl2va": "10Eros fl2va int8 + 无审查编码器；25 步，文生/首尾帧",
-                    "h3_exp_03_10eros_ref2va": "10Eros ref2va int8 + 无审查编码器；25 步，多参考图",
-                    "h3_exp_04_eros_lora": "标准底模 + Eros turbo LoRA 0.5；euler 10 步快试",
                 }
                 deploy_html = ""
             else:
@@ -7267,9 +7946,6 @@ def render_webui(wf, port):
                 mode_hints = {
                     "standard": ui_texts.get("cloud_hint_standard", ""),
                     "ultrafast4v80": ui_texts.get("cloud_hint_ultrafast4v80", ""),
-                    "pika_ref2va": ui_texts.get("cloud_hint_pika_ref2va", ""),
-                    "pika_ref2va_user_mp": "Pika 6步 + 手动 megapixels（沿用 Pika 云端工作流）",
-                    "pika_taomate": "Pika 双遍 TaoMate（需部署 cloud_export 中的工作流并填入 ID）",
                     "updream_wan3.0": "Updream CLI wan-3.0：可选忽略分辨率，480P 生成后走 RunningHub 超分",
                     "magi2": "Magi-2：参考图/视频/音频生视频，1080p，原生音效，4~30 秒",
                 }
@@ -7295,12 +7971,10 @@ def render_webui(wf, port):
                     .replace("__MODE_CARD_DEPLOY__", deploy_html)
                     .replace("__VIDEO_MODE_OPTIONS__", video_opts)
                     .replace("__UPSCALE_OPTIONS__", upscale_opts)
-                    .replace("__WAN3_CARD__", "" if is_local else WAN3_CARD_HTML)
-                    .replace("__USER_MP_REF_TABLE__", user_mp_ref)) + card
-            # 8006 不认识云端专属模式，下拉回退到实际生效的本地标准模式
+                    .replace("__WAN3_CARD__", "" if is_local else WAN3_CARD_HTML)) + card
+            # 本地端口不认识云端专属模式，下拉回退到实际生效的本地标准模式
             mode_value = ("standard"
-                          if ((is_local and variant in CLOUD_EXTRA_MODES)
-                              or ((not is_local) and variant in H3_EXPERIMENT_MODES))
+                          if (is_local and variant in CLOUD_EXTRA_MODES)
                           else variant)
             js = (LOCAL_MODE_JS
                   .replace("__MODE_LABELS__", _js_json(ui_labels["local_video_modes"]))
@@ -7370,13 +8044,13 @@ def main():
     wf_type = wf.get("type", "video")
     server = ThreadingHTTPServer((args.host, args.port), ProxyHandler)
     log_info("=" * 50)
-    log_info("comfyui_For_updream_by bailocat" if wf.get("backend") == "comfyui"
-             else "RunningHub_For_updream_by bailocat")
+    log_info("UpComfyUI · ComfyUI" if wf.get("backend") == "comfyui"
+             else "UpComfyUI · RunningHub")
     log_info("  Listen   : http://%s:%d" % (args.host, args.port))
     log_info("  Web UI   : http://%s:%d/" % (args.host, args.port))
     log_info("  Workflow : %s (%s / %s)" % (wf["name"], wf_type, wf.get("backend", "runninghub")))
     if wf_type == "image" and args.port == 8004:
-        log_info("  ImgMode  : %s | 可选 standard / fast / qwen / qwen2511 / flux3 / illustrious"
+        log_info("  ImgMode  : %s | 可选 standard / fast / qwen"
                  % (_global_config["settings"].get("local_image_mode") or "standard"))
     log_info("  ImgWait  : %ds" % IMAGE_SYNC_TIMEOUT)
     log_info("  Log file : %s" % _LOG_PATH)
@@ -7385,7 +8059,7 @@ def main():
     log_info("UPdream: %s | http://%s:%d" % (proto, args.host, args.port))
     if wf_type in ("video", "image"):
         _scope = _scope_for_workflow(wf)
-        _cfg = _enhancer_cfg(_scope)
+        _cfg = _port_enhancer_cfg(_scope)
         log_info("[NOTE] 提示词优化(%s): %s | 规则 %s"
                  % ({"cloud": "云端", "local": "本地", "image": "图片"}.get(_scope, _scope),
                     "开启" if _cfg.get("enabled") else "关闭",

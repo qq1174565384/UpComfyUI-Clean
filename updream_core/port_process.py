@@ -319,12 +319,21 @@ def start_comfyui(comfy_base):
         log_file.flush()
     except OSError:
         pass
-    # TEMP/TMP 跟随项目目录，中文系统下同时强制 UTF-8，避免日志 emoji 编码失败
+    # TEMP/TMP 默认跟随项目目录；ComfyUI 的匿名临时文件需要支持稀疏文件的卷
+    comfy_temp = paths.comfy_temp_dir()
+    if os.path.normcase(os.path.abspath(comfy_temp)) != os.path.normcase(
+            os.path.abspath(paths.TEMP_DIR)):
+        try:
+            log_file.write(("[TEMP] 项目临时目录不支持稀疏文件，ComfyUI 使用系统临时目录：%s\n"
+                            % comfy_temp).encode("utf-8"))
+            log_file.flush()
+        except OSError:
+            pass
     env = paths.child_env({
         "PYTHONUNBUFFERED": "1",
         "PYTHONUTF8": "1",
         "PYTHONIOENCODING": "utf-8",
-    })
+    }, temp_dir=comfy_temp)
     try:
         proc = subprocess.Popen(["cmd", "/c", launcher], cwd=comfy_dir,
                                 stdin=subprocess.DEVNULL,

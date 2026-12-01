@@ -32,7 +32,7 @@ const ROUTES = {
     sub: "ComfyUI、LLM 与 RunningHub 的运行状态与配置；所有校验和生成都依赖这里",
   },
   longvideo: {
-    title: "长视频",
+    title: "长视频任务",
     sub: "选择业务端口提交生成任务，查看实时队列与结果",
   },
   workflows: {
@@ -53,11 +53,47 @@ const ROUTES = {
   },
   ports: {
     title: "端口管理",
-    sub: "端口、提示词优化模板、超分与插帧统一在这里配置；端口决定协议与任务类型",
+    sub: "管理视频与图片生成入口，以及每个端口绑定的工作流、协议和启停状态",
+  },
+  chain: {
+    title: "参数链路",
+    sub: "一个端口一行：UPdream 参数 → 处理节点 → ComfyUI 字段 / CLI 参数",
+  },
+  mapping: {
+    title: "参数链路",
+    sub: "传入、处理、传出已合并到同一页",
+  },
+  pipelines: {
+    title: "参数链路",
+    sub: "传入、处理、传出已合并到同一页",
+  },
+  flow: {
+    title: "执行流程",
+    sub: "客户端 → api 端口 → UpComfyUI（内置前/后处理）→ ComfyUI / RunningHub 工作流；端口绑定与执行记录集中在此",
+  },
+  "updream-models": {
+    title: "参数链路",
+    sub: "传入、处理、传出已合并到同一页",
+  },
+  "ports-upscale": {
+    title: "设置",
+    sub: "配置超分与插帧模型、参数与云端工作流 ID",
   },
   prompts: {
-    title: "提示词模板",
-    sub: "长视频拆段、视频提示词优化、图片提示词优化三类模板",
+    title: "提示词管理",
+    sub: "视频、图片与长视频提示词模板；每个模板可单独指定 LLM",
+  },
+  "prompts-longvideo": {
+    title: "提示词管理",
+    sub: "维护长视频拆段规则，并为每条规则单独指定 LLM",
+  },
+  "prompts-video": {
+    title: "提示词管理",
+    sub: "维护视频提示词模板，并为每个模板单独指定 LLM",
+  },
+  "prompts-image": {
+    title: "提示词管理",
+    sub: "维护图片提示词模板，并为每个模板单独指定 LLM",
   },
   settings: {
     title: "设置",
@@ -76,6 +112,14 @@ const ROUTES = {
     sub: "查看 ComfyUI 与各业务端口的实时运行日志",
   },
 };
+
+// 端口「传入api参数类型」与传入管理只展示当前接入的 UPdream 模型
+const UPDREAM_MODEL_KEYS = {
+  video: ["sed2-5", "sed2"],
+  image: ["gpt-image-2"],
+};
+const keepUpdreamModel = (model) =>
+  (UPDREAM_MODEL_KEYS[(model && model.type) || "video"] || []).includes(model && model.key);
 
 /* ---------------- 基础工具 ---------------- */
 
@@ -157,25 +201,8 @@ function sourceBadge(source) {
   return badge(label[source] || source || "未知", map[source] || "");
 }
 
-function backendBadges(backends) {
-  const out = [];
-  if (backends && backends.local) out.push(badge("本地", "local"));
-  if (backends && backends.cloud) out.push(badge("云端", "cloud"));
-  if (backends && backends.cli) out.push(badge("CLI", "cli"));
-  return out.join(" ") || badge("未启用", "off");
-}
 
-function onlineDot(online) {
-  return `<span class="dot ${online ? "ok" : "err"}"></span>`;
-}
 
-function optionsHtml(items, selected, placeholder) {
-  const rows = [`<option value="">${esc(placeholder || "请选择")}</option>`];
-  for (const item of items || []) {
-    rows.push(`<option value="${esc(item.id)}" ${String(item.id) === String(selected || "") ? "selected" : ""}>${esc(item.name || item.id)}</option>`);
-  }
-  return rows.join("");
-}
 
 function shortJson(obj) {
   try {
@@ -217,17 +244,6 @@ function downloadJson(data, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-function downloadText(text, filename) {
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
 
 function updreamPortConfigText(port, isLocal) {
   const type = port.type || "video";
@@ -359,10 +375,28 @@ function uiConfirm(message, options = {}) {
 
 /* ---------------- 路由 ---------------- */
 
+function defaultRoute() {
+  const fallback = (document.body.dataset.defaultRoute || "bases").trim();
+  return ROUTES[fallback] ? fallback : "bases";
+}
+
+function routeParts() {
+  const raw = (location.hash || "").replace(/^#\/?/, "");
+  const clean = raw.split("?")[0].replace(/\/+$/, "");
+  return clean ? clean.split("/") : [];
+}
+
 function currentRoute() {
-  const raw = (location.hash || "#bases").replace(/^#\/?/, "");
-  const route = raw.split("?")[0].replace(/\/+$/, "") || "bases";
-  return ROUTES[route] ? route : "bases";
+  const parts = routeParts();
+  if (!parts.length) return defaultRoute();
+  if ((parts[0] === "mapping" || parts[0] === "chain") && parts[1]) return parts[0];
+  return ROUTES[parts[0]] ? parts[0] : defaultRoute();
+}
+
+function currentRouteParam() {
+  const parts = routeParts();
+  return (parts[0] === "mapping" || parts[0] === "chain")
+    ? decodeURIComponent(parts[1] || "") : "";
 }
 
 async function navigate() {
@@ -374,15 +408,22 @@ async function navigate() {
     clearInterval(state.longVideoTimer);
     state.longVideoTimer = null;
   }
+  if (state.portStateTimer) {
+    clearInterval(state.portStateTimer);
+    state.portStateTimer = null;
+  }
   let route = currentRoute();
-  if (route === "prompts") {
-    state.portsTab = "templates";
-    location.replace("#/ports");
+  // 三个旧页面已合并：统一跳到参数链路，保留端口号
+  if (route === "updream-models" || route === "pipelines" || route === "mapping" || route === "flow") {
+    const keep = route === "mapping" ? currentRouteParam() : "";
+    location.replace("#/chain" + (keep ? "/" + encodeURIComponent(keep) : ""));
     return;
   }
-  if (route === "settings") {
-    state.portsTab = "upscale";
-    location.replace("#/ports");
+  if (["prompts", "prompts-video", "prompts-image", "settings", "ports-upscale", "workflows", "rh-workflows", "cli"].includes(route)) {
+    const pane = ["workflows", "rh-workflows", "cli"].includes(route) ? "models"
+      : (["prompts", "prompts-video", "prompts-image"].includes(route) ? "prompts" : "settings");
+    try { sessionStorage.setItem("updream.chainPane", pane); } catch (err) { /* 无痕模式忽略 */ }
+    location.replace("#/chain");
     return;
   }
   state.route = route;
@@ -392,27 +433,14 @@ async function navigate() {
   $$(".nav-item").forEach((node) => {
     node.classList.toggle("active", node.dataset.route === route);
   });
-  const envRoutes = ["bases", "workflows", "rh-workflows", "cli", "ports", "backup",
-    "help", "diagnostics", "consoles"];
-  const envGroup = $("#nav-group-env");
-  const envSub = $("#nav-sub-env");
-  const inEnv = envRoutes.includes(route);
-  if (envGroup) envGroup.classList.toggle("active", inEnv);
-  if (inEnv && envSub && envSub.classList.contains("collapsed")) {
-    envSub.classList.remove("collapsed");
-    if (envGroup) envGroup.classList.remove("collapsed");
-    localStorage.setItem("navEnvCollapsed", "0");
-  }
   const view = $("#view");
   view.innerHTML = loadingHtml();
   try {
     if (route === "bases") await renderBases(view);
     else if (route === "longvideo") await renderLongVideo(view);
-    else if (route === "workflows") await renderWorkflows(view, "comfyui");
-    else if (route === "rh-workflows") await renderWorkflows(view, "runninghub");
-    else if (route === "cli") await renderCli(view);
     else if (route === "backup") await renderBackup(view);
-    else if (route === "ports") await renderPorts(view);
+    else if (route === "ports") await renderPorts(view, "ports");
+    else if (route === "chain") await renderChain(view, currentRouteParam());
     else if (route === "help") renderHelp(view);
     else if (route === "diagnostics") await renderDiagnostics(view);
     else if (route === "consoles") await renderConsoles(view);
@@ -428,13 +456,7 @@ $("#nav").addEventListener("click", (event) => {
   const btn = event.target.closest(".nav-item");
   if (!btn || !btn.dataset.route) return;
   const target = "#/" + btn.dataset.route;
-  if (location.hash === target) {
-    if (btn.dataset.route === "ports") {
-      state.portsTab = "ports";
-      renderPorts($("#view"));
-    }
-    return;
-  }
+  if (location.hash === target) return;
   location.hash = target;
 });
 
@@ -453,87 +475,28 @@ function nextPortId(existing) {
   return "8200";
 }
 
-function portTemplateOptions(kind, media) {
-  const items = (state.ports && state.ports.options && state.ports.options.templates &&
-    state.ports.options.templates[kind]) || [];
-  return items.filter((item) => !media || item.media === "both" || item.media === media);
-}
 
-/* ---------------- 端口管理（端口 / 提示词优化模板 / 超分插帧） ---------------- */
-
-const PORTS_TABS = [
-  ["ports", "端口"],
-  ["templates", "提示词优化模板"],
-  ["upscale", "超分 / 插帧"],
-];
-
-const PROMPT_CATS = [
-  ["video", "视频模板"],
-  ["image", "图片模板"],
-  ["long", "长视频模板"],
-];
+/* ---------------- 端口管理（端口 / 超分插帧） ---------------- */
 
 let portsPanelSeq = 0;
 
-async function renderPorts(view) {
-  const tab = PORTS_TABS.some(([key]) => key === state.portsTab) ? state.portsTab : "ports";
-  state.portsTab = tab;
-  view.innerHTML = `
-    <div class="tpl-shell">
-      <div class="tabs">
-        ${PORTS_TABS.map(([key, label]) =>
-          `<button class="tab ${key === tab ? "active" : ""}" data-ports-tab="${key}">${label}</button>`).join("")}
-      </div>
-      <div id="ports-panel" style="margin-top:14px">${loadingHtml()}</div>
-    </div>`;
-  $$("[data-ports-tab]", view).forEach((node) => node.addEventListener("click", () => {
-    if (node.dataset.portsTab === state.portsTab) return;
-    state.portsTab = node.dataset.portsTab;
-    renderPortsPanel(view);
-  }));
-  await renderPortsPanel(view);
+async function renderPorts(view, tab = "ports") {
+  view.innerHTML = `<div class="tpl-shell"><div id="ports-panel">${loadingHtml()}</div></div>`;
+  await renderPortsPanel(view, tab);
 }
 
-// 只切换面板内容，不重建标签栏；保留滚动位置与面板高度，避免闪烁和跳回顶部
-async function renderPortsPanel(view) {
+// 只切换面板内容，不重建导航；保留滚动位置与面板高度，避免闪烁和跳回顶部
+async function renderPortsPanel(view, tab = "ports") {
   const panel = $("#ports-panel", view);
   if (!panel) return;
-  const tab = state.portsTab;
+  const nextTab = tab === "upscale" ? "upscale" : "ports";
   const seq = ++portsPanelSeq;
-  $$("[data-ports-tab]", view).forEach((node) =>
-    node.classList.toggle("active", node.dataset.portsTab === tab));
   const scrollY = window.scrollY;
   const prevHeight = panel.offsetHeight;
   if (prevHeight) panel.style.minHeight = prevHeight + "px";
   try {
-    if (tab === "ports") {
+    if (nextTab === "ports") {
       await renderPortsBody(panel);
-    } else if (tab === "templates") {
-      if (!PROMPT_CATS.some(([key]) => key === state.promptCategory)) {
-        state.promptCategory = "video";
-      }
-      state.promptTemplateId = state.promptTemplateId || "";
-      // 先取齐数据再替换面板，避免加载过程中旧内容被清空造成闪烁
-      let prefetched = null;
-      try {
-        const [info, endpoints, tplData] = await Promise.all([
-          api("/settings/llm"),
-          loadLlmEndpoints().catch(() => []),
-          api("/templates"),
-        ]);
-        prefetched = { info, endpoints, data: tplData };
-      } catch (err) {
-        prefetched = { info: null, endpoints: [], error: err.message };
-      }
-      if (seq !== portsPanelSeq) return;
-      panel.innerHTML = `
-        ${sectionHead("提示词优化 LLM", "提示词优化与长视频拆段共用这个 LLM，与运行环境 LLM 完全独立；端点列表共用，模型与参数分别保存。")}
-        <div id="ports-tpl-llm"></div>
-        <div id="ports-tpl-body"></div>`;
-      await Promise.all([
-        renderPromptLlmPanel($("#ports-tpl-llm", panel), prefetched),
-        renderTemplates($("#ports-tpl-body", panel), true, { data: prefetched.data }),
-      ]);
     } else {
       await renderSettings(panel, true);
     }
@@ -548,6 +511,111 @@ async function renderPortsPanel(view) {
   }
 }
 
+/* ---------------- 端口表：手动拖动列宽 ---------------- */
+
+const PORT_COL_STORAGE = "updream.portCols.v1";
+const PORT_COL_MIN = [86, 78, 150, 92, 150, 96, 96, 118, 30, 128];
+
+function applyPortColumnWidths(table) {
+  const cols = Array.from(table.querySelectorAll("colgroup col"));
+  if (!cols.length) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(PORT_COL_STORAGE) || "null"); } catch (err) { saved = null; }
+  if (Array.isArray(saved) && saved.length === cols.length + 1) saved = saved.slice(1);
+  if (!Array.isArray(saved) || saved.length !== cols.length) return;
+  const total = saved.reduce((sum, value) => sum + (Number(value) || 0), 0);
+  if (!total) return;
+  cols.forEach((col, index) => {
+    col.style.width = ((Number(saved[index]) || 0) / total * 100).toFixed(4) + "%";
+  });
+}
+
+function startPortColumnDrag(event, table, index) {
+  if (event.button !== 0) return;
+  const headRow = table.tHead && table.tHead.rows[0];
+  if (!headRow) return;
+  const cells = Array.from(headRow.cells);
+  const cols = Array.from(table.querySelectorAll("colgroup col"));
+  const tableWidth = table.getBoundingClientRect().width;
+  if (!tableWidth || index + 1 >= cells.length) return;
+  const widths = cells.map((cell) => cell.getBoundingClientRect().width);
+  const startLeft = widths[index];
+  const startRight = widths[index + 1];
+  const pairWidth = startLeft + startRight;
+  const minLeft = PORT_COL_MIN[index] || 40;
+  const minRight = PORT_COL_MIN[index + 1] || 40;
+  if (pairWidth < minLeft + minRight) return;
+  event.preventDefault();
+  const startX = event.clientX;
+  let moved = false;
+  const onMove = (moveEvent) => {
+    moved = true;
+    const delta = moveEvent.clientX - startX;
+    const left = Math.max(minLeft, Math.min(startLeft + delta, pairWidth - minRight));
+    const right = pairWidth - left;
+    widths.forEach((width, colIndex) => {
+      const px = colIndex === index ? left : (colIndex === index + 1 ? right : width);
+      cols[colIndex].style.width = (px / tableWidth * 100).toFixed(4) + "%";
+    });
+  };
+  const onUp = () => {
+    document.removeEventListener("mousemove", onMove);
+    document.removeEventListener("mouseup", onUp);
+    document.body.classList.remove("col-resizing");
+    if (!moved) return;
+    const fractions = cols.map((col) => parseFloat(col.style.width) || 0);
+    const total = fractions.reduce((sum, value) => sum + value, 0);
+    if (!total) return;
+    try {
+      localStorage.setItem(PORT_COL_STORAGE, JSON.stringify(fractions.map((value) => value / total)));
+    } catch (err) { /* 存储失败时只影响本次 */ }
+  };
+  document.body.classList.add("col-resizing");
+  document.addEventListener("mousemove", onMove);
+  document.addEventListener("mouseup", onUp);
+}
+
+function initPortColumns(view) {
+  const table = view.querySelector(".port-table");
+  if (!table || !table.tHead) return;
+  const cols = table.querySelectorAll("colgroup col");
+  applyPortColumnWidths(table);
+  Array.from(table.tHead.rows[0].cells).forEach((cell, index) => {
+    if (index >= cols.length - 1) return;
+    if (cell.querySelector(".col-resizer")) return;
+    cell.classList.add("col-resizable");
+    const grip = document.createElement("span");
+    grip.className = "col-resizer";
+    grip.title = "拖动调整列宽；双击恢复默认";
+    grip.addEventListener("mousedown", (event) => startPortColumnDrag(event, table, index));
+    grip.addEventListener("dblclick", () => {
+      try { localStorage.removeItem(PORT_COL_STORAGE); } catch (err) { /* 忽略 */ }
+      table.querySelectorAll("colgroup col").forEach((col) => col.style.removeProperty("width"));
+    });
+    cell.appendChild(grip);
+  });
+}
+
+async function renderPrompts(view, category) {
+  const nextCategory = PROMPT_CATEGORIES[category] ? category : "video";
+  if (state.promptCategory !== nextCategory) {
+    state.promptCategory = nextCategory;
+    state.promptTemplateId = "";
+  }
+  state.promptTemplateId = state.promptTemplateId || "";
+  view.innerHTML = loadingHtml();
+  try {
+    const [data, endpoints] = await Promise.all([
+      api("/templates"),
+      loadLlmEndpoints().catch(() => []),
+    ]);
+    view.innerHTML = `<div id="prompts-body"></div>`;
+    await renderTemplates($("#prompts-body", view), { data, endpoints, category: nextCategory });
+  } catch (err) {
+    view.innerHTML = errorHtml(err.message || String(err));
+  }
+}
+
 async function renderPortsBody(view) {
   const data = await api("/ports");
   state.ports = data;
@@ -555,6 +623,22 @@ async function renderPortsBody(view) {
     state.cliRegistry = (await api("/cli/models")).registry;
   } catch (err) {
     state.cliRegistry = null;
+  }
+  let updreamModels = [];
+  state.updreamSelected = {};
+  try {
+    const payload = await api("/updream/models");
+    updreamModels = payload.models || [];
+    state.updreamSelected = payload.selected || {};
+  } catch (err) {
+    updreamModels = [];
+  }
+  state.portStatus = {};
+  try {
+    const live = await api("/ports/status");
+    for (const item of live.ports || []) state.portStatus[String(item.id)] = item;
+  } catch (err) {
+    state.portStatus = {};
   }
   const options = data.options || {};
   const ports = data.ports || [];
@@ -569,7 +653,7 @@ async function renderPortsBody(view) {
     .filter((tpl) => (includeOff || tpl.id !== "off")
       && (tpl.media === "both" || tpl.media === type));
 
-  const workflowOptions = (type, current) => {
+  const workflowOptions = (type, current, onlyKind) => {
     const parts = ['<option value="">请选择工作流 / CLI</option>'];
     const seen = new Set();
     const groups = [
@@ -577,18 +661,31 @@ async function renderPortsBody(view) {
       ["cloud", "云端 RunningHub", "runninghub", "云端"],
     ];
     for (const [kind, groupLabel, backend, tag] of groups) {
+      if (onlyKind && kind !== onlyKind) continue;
       const items = (options.workflows || []).filter(
         (wf) => wf.backend === backend && wf.type === type);
-      if (!items.length) continue;
-      parts.push(`<optgroup label="${groupLabel}">${items.map((wf) => {
-        const value = `${kind}:${wf.id}`;
-        seen.add(value);
-        return `<option value="${esc(value)}" data-wf-type="${esc(type)}" ${value === current ? "selected" : ""}>【${tag}】${esc(wf.name || wf.id)}</option>`;
-      }).join("")}</optgroup>`);
+      if (items.length) {
+        parts.push(`<optgroup label="${groupLabel}">${items.map((wf) => {
+          const value = `${kind}:${wf.id}`;
+          seen.add(value);
+          return `<option value="${esc(value)}" data-wf-type="${esc(type)}" ${value === current ? "selected" : ""}>【${tag}】${esc(wf.name || wf.id)}</option>`;
+        }).join("")}</optgroup>`);
+      }
+      if (kind === "local" && type === "video") {
+        const features = (options.workflows || []).filter(
+          (wf) => wf.backend === "comfyui" && wf.type === "other");
+        if (features.length) {
+          parts.push(`<optgroup label="功能">${features.map((wf) => {
+            const value = `local:${wf.id}`;
+            seen.add(value);
+            return `<option value="${esc(value)}" data-wf-type="other" ${value === current ? "selected" : ""}>【功能】${esc(wf.name || wf.id)}</option>`;
+          }).join("")}</optgroup>`);
+        }
+      }
     }
     const cliModels = ((state.cliRegistry || {}).models || []).filter(
       (model) => model.type === type && model.usable === true && model.enabled !== false);
-    if (cliModels.length) {
+    if (cliModels.length && (!onlyKind || onlyKind === "cli")) {
       parts.push(`<optgroup label="CLI 模型">${cliModels.map((model) => {
         const value = `cli:${model.key}`;
         seen.add(value);
@@ -605,7 +702,8 @@ async function renderPortsBody(view) {
         ? ((state.cliRegistry || {}).models || []).some((model) =>
           model.key === workflowId && model.type === type && model.usable === true)
         : (options.workflows || []).some((wf) =>
-          String(wf.id) === workflowId && wf.type === type && wf.backend === backend);
+          String(wf.id) === workflowId && wf.backend === backend
+          && (wf.type === type || (type === "video" && wf.type === "other")));
       if (valid) {
         parts.push(`<option value="${esc(current)}" data-wf-type="${esc(type)}" selected>当前配置（${esc(current)}）</option>`);
       }
@@ -635,26 +733,42 @@ async function renderPortsBody(view) {
     if (port.cli_model && port.cli_model.model) return `cli:${port.cli_model.model}`;
     return "";
   };
-  const optionalTemplateOptions = (field, type, current, scopeLabel) => {
+  // 超分/插帧执行后端：云端 RunningHub / 本地 ComfyUI，可独立于生成后端选择
+  const POST_BACKEND_LABELS = { cloud: "云端", local: "本地" };
+  const POST_BACKEND_ORDER = ["cloud", "local"];
+  const optionalTemplateOptions = (field, type, current, backend) => {
     const items = templatesFor(field, type, false);
     const preferred = field === "upscale" ? "rtx" : "rtx_2x";
     const ids = items.map((tpl) => tpl.id);
-    let value = ids.includes(current) ? current
+    const tplId = ids.includes(current) ? current
       : (ids.includes(preferred) ? preferred : (ids[0] || ""));
+    const postBackend = backend === "local" ? "local" : "cloud";
     return items.map((tpl) => {
       const raw = tpl.name || tpl.id;
       const short = /^RTX/i.test(raw) ? "RTX" : raw;
       const label = field === "interp" ? short.replace(/\s*插帧\s*$/, "") : short;
-      const suffix = scopeLabel ? `（${scopeLabel}）` : "";
-      return `<option value="${esc(tpl.id)}" ${tpl.id === value ? "selected" : ""}>${esc(label + suffix)}</option>`;
+      return POST_BACKEND_ORDER.map((kind) => {
+        const value = `${tpl.id}@${kind}`;
+        const selected = tpl.id === tplId && kind === postBackend;
+        return `<option value="${esc(value)}" ${selected ? "selected" : ""}>${esc(`${label}(${POST_BACKEND_LABELS[kind]})`)}</option>`;
+      }).join("");
     }).join("");
+  };
+
+  const updreamModelOptions = (type, current) => {
+    const items = updreamModels
+      .filter((model) => (model.type || "video") === type)
+      .filter(keepUpdreamModel);
+    return items.map((model) =>
+      `<option value="${esc(model.key)}" ${model.key === current ? "selected" : ""}>${esc(model.label || model.key)}</option>`).join("");
   };
 
   const rowHtml = (port, isNew) => {
     const type = port.type || "video";
+    const typeText = type === "image" ? "图片" : "视频";
     const promptOn = !!(port.enhancer && port.enhancer.enabled);
     const promptTpl = (port.enhancer && port.enhancer.template) || "";
-    const longOn = !!(port.long_video && port.long_video.enabled);
+    const promptTplLabel = ((templatesFor("prompt", type, true).find((tpl) => tpl.id === promptTpl) || {}).name) || promptTpl;
     const upTpl = (port.upscale && port.upscale.template) || "off";
     const interpTpl = (port.interp && port.interp.template) || "off";
     const upOn = upTpl !== "off";
@@ -662,59 +776,85 @@ async function renderPortsBody(view) {
     const upAvailable = templatesFor("upscale", type, false).length > 0;
     const interpAvailable = templatesFor("interp", type, false).length > 0;
     const backends = port.backends || {};
-    const scopeLabel = backends.local && backends.cloud ? "本地/云端"
-      : (backends.cloud ? "云端" : (backends.local ? "本地" : ""));
-    return `<tr data-port-row data-original-id="${isNew ? "" : esc(port.id)}">
-      <td class="port-drag-cell">${isNew ? "" : `<span class="port-drag" draggable="true" title="拖动调整顺序">⠿</span>`}</td>
-      <td>
-        <div class="port-inline">
-          <input class="port-name" data-f="name" type="text" value="${esc(port.label || (isNew ? "新端口" : `端口 ${port.id}`))}">
-          <button class="btn sm primary port-sync-btn" data-sync-name title="按所选工作流/CLI 模型自动命名">自动命名</button>
-        </div>
-      </td>
-      <td>
-        <input class="port-id mono" data-f="id" type="text" value="${esc(port.id)}">
-      </td>
-      <td>
-        <div class="port-inline">
-          <select data-f="type" title="视频：Seedance 协议；图片：OpenAI Images 协议">
+    const kind = backends.cli ? "cli" : (backends.cloud ? "cloud" : "local");
+    // 未显式选择时跟随端口生成后端：本地 → 本地，云端 / CLI → 云端（CLI 的超分走 RunningHub）
+    const postDefault = kind === "local" ? "local" : "cloud";
+    const upBackend = (port.upscale && port.upscale.backend) || postDefault;
+    const interpBackend = (port.interp && port.interp.backend) || postDefault;
+    const currentWf = selectedWorkflow(port);
+    const modelKey = port.updream_model || "";
+    const liveItem = (state.portStatus || {})[String(port.id)];
+    const online = liveItem ? !!liveItem.online : null;
+    const runningWf = (liveItem && liveItem.status && liveItem.status.active_workflow) || "";
+    const wfId = currentWf.split(":")[1] || "";
+    const cfgWf = ((options.workflows || []).find((wf) => String(wf.id) === String(wfId)) || {}).name || "";
+    const pendingRestart = !!(online && cfgWf && runningWf && runningWf !== cfgWf);
+    const stateClass = online === null ? "unknown" : (online ? (pendingRestart ? "warn" : "on") : "off");
+    const stateTitle = online === null ? "状态未知"
+      : (online ? (pendingRestart ? "运行中，但配置已改，需重启端口" : "运行中") : "未监听");
+    return `<tr data-port-row data-original-id="${isNew ? "" : esc(port.id)}" data-kind="${kind}">
+      <td class="port-id-cell">
+        <div class="port-id-row">
+          ${isNew ? "" : `<span class="port-drag" draggable="true" title="拖动调整顺序">⠿</span>`}
+          <span class="port-state ${stateClass}" data-port-state="${esc(port.id)}" title="${esc(stateTitle)}"></span>
+          <input class="port-id mono" data-f="id" type="text" value="${esc(port.id)}">
+          <select data-f="type" hidden>
             <option value="video" ${type === "video" ? "selected" : ""}>视频</option>
             <option value="image" ${type === "image" ? "selected" : ""}>图片</option>
           </select>
-          <label class="port-check port-long" data-long-wrap ${type === "image" ? "hidden" : ""}>
-            <input type="checkbox" data-f="long" ${longOn && type === "video" ? "checked" : ""}> 长视频（忽略传入时长）
-          </label>
+          <button class="port-type-tag" type="button" data-type-switch data-kind="${type}" title="点击切换视频 / 图片（会重置端口协议）">${typeText}</button>
         </div>
       </td>
       <td>
+        <select class="port-updream port-model-mini" data-f="updream_model"
+          title="端口级 UPdream 模型；跟随表示使用「参数链路」里的媒体级选择">${updreamModelOptions(type, modelKey)}</select>
+      </td>
+      <td class="port-opt-cell">
         <div class="port-inline">
           <label class="port-check" title="提示词优化"><input type="checkbox" data-f="enhancer" aria-label="提示词优化" ${promptOn ? "checked" : ""}></label>
-          <select class="port-tpl" data-f="prompt-template" ${promptOn ? "" : "hidden"}>${promptOptions(type, promptTpl)}</select>
+          <select class="port-tpl" data-f="prompt-template" ${promptOn ? "" : "disabled"} title="${esc(promptTplLabel || "默认")}">${promptOptions(type, promptTpl)}</select>
+        </div>
+      </td>
+      <td class="port-backend-cell">
+        <div class="port-backend">
+          ${["local", "cloud", "cli"].map((k) => `<button type="button" class="port-be ${k === kind ? "on" : ""}"
+            data-backend="${k}" title="${k === "local" ? "本机 ComfyUI" : (k === "cloud" ? "云端 RunningHub" : "本机 CLI 模型")}">${
+            k === "local" ? "本地" : (k === "cloud" ? "云端" : "CLI")}</button>`).join("")}
         </div>
       </td>
       <td>
-        <select class="port-wf" data-f="workflow">${workflowOptions(type, selectedWorkflow(port))}</select>
+        <select class="port-wf" data-f="workflow" title="当前：${esc(cfgWf || "未选择")}">${workflowOptions(type, currentWf, kind)}</select>
       </td>
-      <td>
+      <td class="port-opt-cell">
         <div class="port-inline" data-opt-wrap="upscale" ${type === "image" ? "hidden" : ""}>
-          <label class="port-check" title="超分"><input type="checkbox" data-f="upscale" aria-label="超分" ${upOn && type !== "image" ? "checked" : ""} ${upAvailable && type !== "image" ? "" : "disabled"}></label>
-          <select class="port-opt-tpl" data-f="upscale-template" ${upOn && upAvailable && type !== "image" ? "" : "hidden"} ${upAvailable ? "" : "disabled"}>${optionalTemplateOptions("upscale", type, upTpl, scopeLabel)}</select>
+          <label class="port-check" title="超分"><input type="checkbox" data-f="upscale" aria-label="超分" ${upOn ? "checked" : ""} ${upAvailable ? "" : "disabled"}></label>
+          <select class="port-opt-tpl" data-f="upscale-template" title="${esc(upTpl || "关闭")}" ${upOn && upAvailable ? "" : "disabled"} ${upAvailable ? "" : "disabled"}>${optionalTemplateOptions("upscale", type, upTpl, upBackend)}</select>
         </div>
-        <span class="faint" data-opt-na="upscale" ${type === "image" ? "" : "hidden"}>—</span>
+        <span class="faint port-opt-na" data-opt-na="upscale" ${type === "image" ? "" : "hidden"}>—</span>
       </td>
-      <td>
+      <td class="port-opt-cell">
         <div class="port-inline" data-opt-wrap="interp" ${type === "image" ? "hidden" : ""}>
-          <label class="port-check" title="插帧"><input type="checkbox" data-f="interp" aria-label="插帧" ${interpOn && type !== "image" ? "checked" : ""} ${interpAvailable && type !== "image" ? "" : "disabled"}></label>
-          <select class="port-opt-tpl" data-f="interp-template" ${interpOn && interpAvailable && type !== "image" ? "" : "hidden"} ${interpAvailable ? "" : "disabled"}>${optionalTemplateOptions("interp", type, interpTpl, scopeLabel)}</select>
+          <label class="port-check" title="插帧"><input type="checkbox" data-f="interp" aria-label="插帧" ${interpOn ? "checked" : ""} ${interpAvailable ? "" : "disabled"}></label>
+          <select class="port-opt-tpl" data-f="interp-template" title="${esc(interpTpl || "关闭")}" ${interpOn && interpAvailable ? "" : "disabled"} ${interpAvailable ? "" : "disabled"}>${optionalTemplateOptions("interp", type, interpTpl, interpBackend)}</select>
         </div>
-        <span class="faint" data-opt-na="interp" ${type === "image" ? "" : "hidden"}>—</span>
+        <span class="faint port-opt-na" data-opt-na="interp" ${type === "image" ? "" : "hidden"}>—</span>
+      </td>
+      <td class="port-name-cell">
+        <div class="port-inline">
+          <input class="port-name" data-f="name" type="text" title="${esc(port.label || (isNew ? "新端口" : `端口 ${port.id}`))}" value="${esc(port.label || (isNew ? "新端口" : `端口 ${port.id}`))}">
+          <button class="btn sm port-sync-btn" data-sync-name title="按所选工作流/CLI 模型自动命名">↻</button>
+        </div>
+      </td>
+      <td class="port-enable-cell">
+        <label class="port-check" title="${port.enabled !== false ? "已启用" : "已停用"}"><input type="checkbox" data-f="enabled" ${port.enabled !== false ? "checked" : ""}></label>
       </td>
       <td class="right">
         <div class="port-actions">
           ${isNew ? `<button class="btn sm primary" data-port-save>创建</button>
             <button class="btn sm ghost" data-port-cancel>取消</button>`
-            : `<button class="btn sm danger" data-port-delete>删除</button>
-               <button class="btn sm" data-port-updream title="打开 UPdream API 配置">UPdreamAPI配置</button>`}
+            : `<button class="btn sm" data-port-mapping="${esc(port.id)}" title="打开该端口的参数链路（传入 / 处理 / 传出）">链路</button>
+               <button class="btn sm" data-port-updream title="打开 UPdream API 配置">API</button>
+               <button class="btn sm danger" data-port-delete>删除</button>`}
         </div>
       </td>
     </tr>`;
@@ -726,76 +866,40 @@ async function renderPortsBody(view) {
     const draft = state.portDraft && (state.portDraft.type || "video") === type
       ? rowHtml(state.portDraft, true) : "";
     const body = list.map((port) => rowHtml(port, false)).join("") + draft;
-    return `<tr class="port-group-row" data-group="${esc(type)}"><td colspan="9">${label}<span class="port-group-count">${list.length}</span></td></tr>`
-      + (body || `<tr><td colspan="9"><div class="empty">没有${label}</div></td></tr>`);
+    return `<tr class="port-group-row" data-group="${esc(type)}"><td colspan="10">${label}<span class="port-group-count">${list.length}</span></td></tr>`
+      + (body || `<tr><td colspan="10"><div class="empty">没有${label}</div></td></tr>`);
   }).join("");
-  const videoPorts = ports.filter((port) => (port.type || "video") === "video").length;
-  const imagePorts = ports.filter((port) => port.type === "image").length;
-  const enabledPorts = ports.filter((port) => port.enabled !== false).length;
-  const boundPorts = ports.filter((port) => {
-    const defaults = port.default_workflow || {};
-    return Boolean(defaults.local || defaults.cloud || (port.cli_model && port.cli_model.model));
-  }).length;
   view.innerHTML = `
-    ${sectionHead("端口概览", "端口是 UPdream 生成请求的唯一入口：每个端口绑定一条工作流和一种协议，视频端口走 Seedance 异步协议，图片端口走 OpenAI Images 同步协议。")}
-    ${overviewTiles([
-      {
-        name: "端口总数",
-        value: ports.length,
-        badge: badge(enabledPorts === ports.length && ports.length ? "全部启用" : `${enabledPorts} 个启用`, enabledPorts ? "ok" : "off"),
-        desc: "已配置的业务端口数量；新增、删除与排序都在下方列表中完成。",
-        meta: `启用 ${enabledPorts} 个 · 停用 ${Math.max(0, ports.length - enabledPorts)} 个`,
-        tone: enabledPorts ? "" : "warn",
-      },
-      {
-        name: "视频端口",
-        value: videoPorts,
-        desc: "支持长视频、超分与插帧的视频生成入口。",
-        meta: "Seedance 异步协议",
-      },
-      {
-        name: "图片端口",
-        value: imagePorts,
-        desc: "用于图片生成与编辑，不参与长视频与超分/插帧。",
-        meta: "OpenAI Images 协议",
-      },
-      {
-        name: "已绑定工作流",
-        value: `${boundPorts}/${ports.length}`,
-        badge: badge(boundPorts === ports.length && ports.length ? "全部就绪" : "有待绑定", boundPorts === ports.length && ports.length ? "ok" : "warn"),
-        desc: "端口必须绑定本地、云端或 CLI 工作流后才能接收任务。",
-        meta: boundPorts === ports.length && ports.length ? "可以接收任务" : "未绑定的端口无法生成",
-        tone: boundPorts === ports.length && ports.length ? "ok" : "warn",
-      },
-    ])}
-    <div class="card" style="padding:0;margin-top:14px">
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 18px;gap:12px">
+    <div class="card ports-page" style="padding:0">
+      <div class="ports-head">
         <div>
           <div class="card-title">端口列表</div>
-          <div class="card-sub">一行对应一个端口和一个工作流；可直接在列表内编辑，修改即自动保存，业务端口重启后生效。</div>
+          <div class="card-sub">一行对应一个端口和一个工作流；可直接在列表内编辑，修改即自动保存，业务端口重启后生效。拖动表头分隔线可调整列宽（双击恢复默认）。</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           <button class="btn primary" id="btn-add-port">新增端口</button>
-          <button class="btn" id="btn-import-updream">导入到 updream</button>
-          <button class="btn danger" id="btn-reset-updream">清空并重建 API</button>
+          <button class="btn" id="btn-import-updream">导入到 UPdream</button>
+          <button class="btn danger" id="btn-reset-updream">同步到 UPdream</button>
         </div>
       </div>
       <div class="table-wrap" style="border-left:0;border-right:0;border-bottom:0;border-radius:0">
         <table class="port-table">
           <colgroup>
-            <col class="col-drag"><col class="col-name"><col class="col-port"><col class="col-type"><col class="col-prompt">
-            <col class="col-workflow"><col class="col-up"><col class="col-interp"><col class="col-actions">
+            <col class="col-port"><col class="col-model"><col class="col-prompt"><col class="col-backend"><col class="col-workflow">
+            <col class="col-up"><col class="col-interp"><col class="col-name"><col class="col-enable"><col class="col-actions">
           </colgroup>
-          <thead><tr><th class="port-drag-cell"></th><th>名称</th><th>端口</th><th>类型 / 协议</th><th>提示词优化</th><th>工作流</th><th class="col-up-head" title="云端端口走云端超分，本地端口走本地超分">超分（云端/本地）</th><th class="col-interp-head" title="云端端口走云端插帧，本地端口走本地插帧">插帧（云端/本地）</th><th></th></tr></thead>
+          <thead><tr><th>端口</th><th title="该端口使用的 UPdream 模型；跟随表示使用「参数链路」里的媒体级选择">UPdream 模型</th><th title="提示词优化（LLM 改写）">提示词优化</th><th title="本机 ComfyUI / 云端 RunningHub / 本机 CLI 模型">后端</th><th>工作流</th><th title="超分辨率后处理">超分</th><th title="插帧后处理">插帧</th><th>名称</th><th>启用</th><th></th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
     </div>
   `;
 
+  initPortColumns(view);
+
   const togglePrompt = (row) => {
     const on = row.querySelector('[data-f="enhancer"]').checked;
-    row.querySelector('[data-f="prompt-template"]').hidden = !on;
+    row.querySelector('[data-f="prompt-template"]').disabled = !on;
   };
   const refreshTypeControls = (row) => {
     const type = row.querySelector('[data-f="type"]').value;
@@ -803,21 +907,26 @@ async function renderPortsBody(view) {
     const currentWf = wfSelect.value;
     wfSelect.innerHTML = workflowOptions(type, "");
     if ([...wfSelect.options].some((opt) => opt.value === currentWf)) wfSelect.value = currentWf;
+    const updreamSelect = row.querySelector('[data-f="updream_model"]');
+    if (updreamSelect) {
+      const currentModel = updreamSelect.value;
+      const keep = updreamModels.some((model) => model.key === currentModel
+        && (model.type || "video") === type) ? currentModel : "";
+      updreamSelect.innerHTML = updreamModelOptions(type, keep);
+    }
     const promptSelect = row.querySelector('[data-f="prompt-template"]');
     const currentTpl = promptSelect.value;
     promptSelect.innerHTML = promptOptions(type, "");
     if ([...promptSelect.options].some((opt) => opt.value === currentTpl)) promptSelect.value = currentTpl;
-    const longWrap = row.querySelector("[data-long-wrap]");
-    const longBox = row.querySelector('[data-f="long"]');
-    longWrap.hidden = type === "image";
-    if (type === "image") longBox.checked = false;
+    const promptOption = promptSelect.options[promptSelect.selectedIndex];
+    promptSelect.title = promptOption ? promptOption.textContent : "";
     for (const key of ["upscale", "interp"]) {
       const box = row.querySelector(`[data-f="${key}"]`);
       const wrap = row.querySelector(`[data-opt-wrap="${key}"]`);
       const na = row.querySelector(`[data-opt-na="${key}"]`);
       const available = templatesFor(key, type, false).length > 0;
-      wrap.hidden = type === "image";
-      na.hidden = type !== "image";
+      if (wrap) wrap.hidden = type === "image";
+      if (na) na.hidden = type !== "image";
       box.disabled = !available || type === "image";
       if (!available || type === "image") box.checked = false;
       const templateSelect = row.querySelector(`[data-f="${key}-template"]`);
@@ -827,17 +936,21 @@ async function renderPortsBody(view) {
         templateSelect.value = currentTemplate;
       }
       templateSelect.disabled = !available;
-      templateSelect.hidden = !box.checked || !available || type === "image";
+      templateSelect.disabled = !box.checked || !available || type === "image";
     }
   };
 
   $$("[data-port-row]", view).forEach((row) => {
     row.querySelector('[data-f="type"]').addEventListener("change", () => refreshTypeControls(row));
     row.querySelector('[data-f="enhancer"]').addEventListener("change", () => togglePrompt(row));
+    row.querySelector('[data-f="prompt-template"]').addEventListener("change", (event) => {
+      const option = event.target.options[event.target.selectedIndex];
+      event.target.title = option ? option.textContent : "";
+    });
     for (const key of ["upscale", "interp"]) {
       row.querySelector(`[data-f="${key}"]`).addEventListener("change", (event) => {
         const templateSelect = row.querySelector(`[data-f="${key}-template"]`);
-        templateSelect.hidden = !event.target.checked || templateSelect.disabled;
+        templateSelect.disabled = !event.target.checked || event.target.disabled;
       });
     }
     row.querySelector("[data-sync-name]").addEventListener("click", () => {
@@ -985,14 +1098,25 @@ async function renderPortsBody(view) {
     };
     const upscaleOn = type !== "image" && row.querySelector('[data-f="upscale"]').checked;
     const interpOn = type !== "image" && row.querySelector('[data-f="interp"]').checked;
-    const upscaleTemplate = row.querySelector('[data-f="upscale-template"]').value;
-    const interpTemplate = row.querySelector('[data-f="interp-template"]').value;
+    const splitPost = (value, fallback, preferred) => {
+      const raw = String(value || "");
+      const [tpl, backend] = raw.split("@");
+      return {
+        template: (tpl || "").trim() || pickTemplate(fallback, (base[fallback] || {}).template, preferred),
+        backend: backend === "local" ? "local" : (backend === "cloud" ? "cloud" : ""),
+      };
+    };
+    const upscalePick = splitPost(row.querySelector('[data-f="upscale-template"]').value, "upscale", "rtx");
+    const interpPick = splitPost(row.querySelector('[data-f="interp-template"]').value, "interp", "rtx_2x");
     const baseLong = base.long_video || {};
     const payload = {
       id,
       original_id: originalId,
       label,
-      enabled: base.enabled !== false,
+      enabled: (() => {
+        const box = row.querySelector('[data-f="enabled"]');
+        return box ? box.checked : base.enabled !== false;
+      })(),
       type,
       protocol: typeProtocol(type),
       backends: {
@@ -1006,6 +1130,7 @@ async function renderPortsBody(view) {
         cloud: kind === "cloud" ? workflowId : "",
         cli: "",
       },
+      updream_model: row.querySelector('[data-f="updream_model"]').value || "",
       cli_model: { type, model: kind === "cli" ? workflowId : "" },
       enhancer: {
         ...(base.enhancer || {}),
@@ -1014,17 +1139,17 @@ async function renderPortsBody(view) {
       },
       upscale: {
         ...(base.upscale || {}),
-        template: upscaleOn
-          ? (upscaleTemplate || pickTemplate("upscale", (base.upscale || {}).template, "rtx")) : "off",
+        template: upscaleOn ? upscalePick.template : "off",
+        backend: upscalePick.backend,
       },
       interp: {
         ...(base.interp || {}),
-        template: interpOn
-          ? (interpTemplate || pickTemplate("interp", (base.interp || {}).template, "rtx_2x")) : "off",
+        template: interpOn ? interpPick.template : "off",
+        backend: interpPick.backend,
       },
       long_video: {
         ...baseLong,
-        enabled: type === "video" && row.querySelector('[data-f="long"]').checked,
+        enabled: false,
         mode: baseLong.mode || "keyword",
         keyword: baseLong.keyword || "长视频：",
         template: baseLong.template || "long_video_default",
@@ -1074,6 +1199,7 @@ async function renderPortsBody(view) {
       protocol: typeProtocol("video"),
       backends: { local: false, cloud: false, cli: false, local_concurrency: 1 },
       default_workflow: { local: "", cloud: "", cli: "" },
+      updream_model: "",
       cli_model: { type: "video", model: "" },
       enhancer: { enabled: false, template: "" },
       upscale: { template: "off" },
@@ -1088,6 +1214,7 @@ async function renderPortsBody(view) {
         <td>${esc(item.port)}</td>
         <td>${item.action === "inserted" ? "新增" : (item.action === "skipped" ? "跳过" : "更新")}</td>
         <td>${esc(item.name || "")}</td>
+        <td class="small">${esc(item.provider || "—")} · ${esc(item.model || "—")}</td>
         <td>${esc(item.base_url || "")}</td>
       </tr>`).join("");
     const client = res.client || {};
@@ -1101,7 +1228,7 @@ async function renderPortsBody(view) {
       center: true,
       wide: true,
       body: `<div class="small muted" style="margin-bottom:10px">${esc(lead)}${esc(clientText)}</div>
-        <div class="table-wrap"><table><thead><tr><th>端口</th><th>动作</th><th>名称</th><th>地址</th></tr></thead><tbody>${rows}</tbody></table></div>`,
+        <div class="table-wrap"><table><thead><tr><th>端口</th><th>动作</th><th>名称</th><th>厂商 · 模型</th><th>地址</th></tr></thead><tbody>${rows}</tbody></table></div>`,
       footer: `<button class="btn primary" data-close="1">知道了</button>`,
     });
   };
@@ -1136,7 +1263,7 @@ async function renderPortsBody(view) {
     if (!(await uiConfirm(
       "将删除 Updream 中全部 API 配置，再按当前 " + ports.length + " 个端口重新写入。\n"
       + "自定义名称会丢失（API Key 尽量沿用旧值），继续？",
-      { title: "清空并重建 API", okText: "清空重建" }))) return;
+      { title: "同步到updream", okText: "开始同步" }))) return;
     const button = $("#btn-reset-updream");
     button.disabled = true;
     try {
@@ -1145,7 +1272,7 @@ async function renderPortsBody(view) {
         toast(res.error || "重建失败", "err");
         return;
       }
-      showUpdreamResult("已清空并重建 API", res,
+      showUpdreamResult("已同步到updream", res,
         `已删除 ${res.deleted} 条，重新写入 ${res.inserted} 条。`);
     } catch (err) {
       toast(err.message, "err");
@@ -1153,6 +1280,77 @@ async function renderPortsBody(view) {
       button.disabled = false;
     }
   });
+  $$("[data-port-mapping]", view).forEach((button) => {
+    button.addEventListener("click", () => {
+      const portId = button.dataset.portMapping;
+      if (portId) location.hash = "#/mapping/" + encodeURIComponent(portId);
+    });
+  });
+
+  $$("[data-port-inmodel]", view).forEach((button) => {
+    button.addEventListener("click", () => { location.hash = "#/updream-models"; });
+  });
+
+  // 后端三态：切过去后按新后端重建工作流候选，并落库
+  $$("[data-backend]", view).forEach((button) => {
+    button.addEventListener("click", async () => {
+      const row = button.closest("[data-port-row]");
+      if (!row) return;
+      const kind = button.dataset.backend;
+      if (row.dataset.kind === kind) return;
+      const typeSelect = row.querySelector('[data-f="type"]');
+      const type = typeSelect ? typeSelect.value : "video";
+      const select = row.querySelector('[data-f="workflow"]');
+      const html = workflowOptions(type, "", kind);
+      if (!html.includes('value="' + kind + ':')) {
+        toast("该后端还没有可用的工作流或 CLI 模型", "err");
+        return;
+      }
+      row.dataset.kind = kind;
+      $$("[data-backend]", row).forEach((b) => b.classList.toggle("on", b.dataset.backend === kind));
+      select.innerHTML = html;
+      const first = [...select.options].find((opt) => opt.value && opt.value.startsWith(kind + ":"));
+      if (first) {
+        select.value = first.value;
+        await saveRow(row);
+      }
+    });
+  });
+
+  $$("[data-type-switch]", view).forEach((button) => {
+    button.addEventListener("click", async () => {
+      const row = button.closest("[data-port-row]");
+      const select = row ? row.querySelector('[data-f="type"]') : null;
+      if (!select) return;
+      const next = select.value === "image" ? "video" : "image";
+      if (!(await uiConfirm(
+        "切换为" + (next === "image" ? "图片" : "视频") + "端口会重置协议与字段映射，已配置的映射可能需要重做。继续？",
+        { title: "切换端口类型", okText: "切换" }))) return;
+      select.value = next;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  });
+
+  // 增强项收进弹层
+  // 运行状态灯：5 秒轮询一次，只更新灯不重绘表格
+  const refreshPortStates = async () => {
+    try {
+      const live = await api("/ports/status");
+      const map = {};
+      for (const item of live.ports || []) map[String(item.id)] = item;
+      state.portStatus = map;
+      $$("[data-port-state]", view).forEach((dot) => {
+        const item = map[dot.dataset.portState];
+        const online = item ? !!item.online : null;
+        dot.className = "port-state " + (online === null ? "unknown" : (online ? "on" : "off"));
+        dot.title = online === null ? "状态未知" : (online ? "运行中" : "未监听");
+      });
+    } catch (err) {
+      /* 轮询失败静默，保留上一次状态 */
+    }
+  };
+  clearInterval(state.portStateTimer);
+  state.portStateTimer = setInterval(refreshPortStates, 5000);
   $$("[data-port-save]", view).forEach((button) => {
     button.addEventListener("click", () => saveRow(button.closest("[data-port-row]")));
   });
@@ -1219,264 +1417,234 @@ async function renderPortsBody(view) {
   });
 }
 
-function portWfOptions(type, backend, current) {
-  const items = ((state.ports.options || {}).workflows || [])
-    .filter((wf) => wf.type === type && wf.backend === backend);
-  if (current && !items.some((wf) => wf.id === current)) {
-    items.unshift({ id: current, name: current + "（当前配置，工作流不存在）", type, backend });
+
+
+
+
+/* ---------------- 端口映射设置 ---------------- */
+
+const MAPPING_MANAGED_KEYS = [
+  "prompt_node", "prompt_field", "negative_prompt_node", "negative_prompt_field",
+  "resolution_node", "resolution_field", "resolution_ratio_field", "default_resolution",
+  "dimension_node", "width_field", "height_field",
+  "megapixels_node", "megapixels_field", "resolution_mp_field",
+  "duration_node", "duration_field", "duration_unit",
+  "seed_node", "seed_field",
+  "ref_image_nodes", "ref_video_nodes", "ref_audio_nodes",
+  "first_frame_node", "last_frame_node", "mask_node", "save_node",
+];
+
+const MAPPING_READONLY_SLOTS = new Set([
+  "quality", "count", "generate_type", "audio_capability", "model",
+]);
+
+function mappingDeriveCliBindings(cliMapping) {
+  const out = {};
+  for (const [slot, param] of Object.entries(cliMapping || {})) {
+    if (param) out[slot] = { kind: "cli", param: String(param) };
   }
-  return items.map((wf) => {
-    const extra = wf.generate_type && !GEN_TYPE_RE.test(wf.name || "")
-      ? `（${wf.generate_type}）` : "";
-    return `<option value="${esc(wf.id)}" ${wf.id === current ? "selected" : ""}>${esc((wf.name || wf.id) + extra)}</option>`;
-  }).join("");
+  return out;
 }
 
-function portCliModelOptions(type, current) {
-  const models = ((state.cliRegistry || {}).models || []).filter((m) => m.type === type);
-  const platformNames = {};
-  for (const p of ((state.ports.options || {}).cli_platforms || [])) platformNames[p.id] = p.name;
-  const rows = models.map((m) => {
-    const label = `${platformNames[m.platform || "updream"] || "UPdream"} CLI · ${m.label || m.key}`;
-    return `<option value="${esc(m.key)}" ${m.key === current ? "selected" : ""}>${esc(label)}${m.enabled ? "" : "（未启用）"}</option>`;
-  });
-  if (current && !models.some((m) => m.key === current)) {
-    rows.unshift(`<option value="${esc(current)}" selected>${esc(current)}（当前配置）</option>`);
+function mappingCompileCliBindings(bindings, cleared) {
+  const out = {};
+  for (const [slot, binding] of Object.entries(bindings || {})) {
+    if (binding && binding.param) out[slot] = String(binding.param);
   }
-  return rows.join("");
+  for (const slot of cleared || []) {
+    if (!out[slot]) out[slot] = "";
+  }
+  return out;
 }
 
-function renderPortEditorInline(port, isNew) {
-  const box = $("#port-editor");
-  if (!box) return;
-  const options = (state.ports && state.ports.options) || {};
-  const rhKey = (state.ports && state.ports.runninghub_key) || {};
-  const editing = !!port && !port.__isNew && !isNew;
-  const p = port || {
-    __isNew: true,
-    id: nextPortId((state.ports.ports || [])),
-    label: "新端口",
-    enabled: true,
-    type: "video",
-    protocol: "seedance_async",
-    backends: { local: true, cloud: false, cli: false, local_concurrency: 1 },
-    default_workflow: { local: "", cloud: "" },
-    cli_model: { type: "video", model: "" },
-    enhancer: { enabled: false, template: "video_default" },
-    upscale: { template: "off" },
-    interp: { template: "off" },
-    long_video: { enabled: false, mode: "keyword", keyword: "长视频：", template: "long_video_default", max_total_seconds: 90 },
-    updream_client: {},
+function mappingDeriveBindings(mapping) {
+  const src = mapping || {};
+  const out = {};
+  const addSingle = (slot, nodeKey, fieldKey, extra = {}) => {
+    const node = src[nodeKey];
+    if (!node) return;
+    out[slot] = {
+      kind: "single",
+      node: String(node),
+      field: fieldKey && src[fieldKey] ? String(src[fieldKey]) : "",
+      ...extra,
+    };
   };
-  const type = p.type || "video";
-  const media = type;
-  const promptTpls = portTemplateOptions("prompt", media);
-  const upscaleTpls = portTemplateOptions("upscale", media);
-  const interpTpls = portTemplateOptions("interp", media);
-  const lvTpls = portTemplateOptions("long_video", media);
-  const client = p.updream_client || {};
-  const upOn = (p.upscale && p.upscale.template && p.upscale.template !== "off");
-  const interpOn = (p.interp && p.interp.template && p.interp.template !== "off");
-  const lv = p.long_video || {};
-
-  box.innerHTML = `
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <div class="card-title">${editing ? "编辑端口 " + esc(p.id) : "新增端口"}</div>
-          <div class="card-sub">按 ① 端口 → ② 长视频 → ③ 提示词优化 → ④ 工作流 → ⑤ 超分 → ⑥ 插帧 的顺序配置</div>
-        </div>
-        <div class="row-actions">
-          ${editing ? `<button class="btn sm danger" id="pe-delete">删除端口</button>` : ""}
-        </div>
-      </div>
-
-      <div class="section-title">① 端口 <span class="line"></span></div>
-      <div class="field-row three">
-        <div class="field"><label>端口号</label><input id="pe-id" type="text" value="${esc(p.id)}" placeholder="例如 8012"></div>
-        <div class="field"><label>显示名称</label><input id="pe-label" type="text" value="${esc(p.label || "")}"></div>
-        <div class="field"><label>启用</label><label class="check-line"><input id="pe-enabled" type="checkbox" ${p.enabled !== false ? "checked" : ""}> 参与调度与状态探测</label></div>
-      </div>
-      <div class="field-row three">
-        <div class="field"><label>任务类型</label>
-          <select id="pe-type">
-            <option value="video" ${type === "video" ? "selected" : ""}>视频</option>
-            <option value="image" ${type === "image" ? "selected" : ""}>图片</option>
-          </select>
-        </div>
-        <div class="field"><label>协议</label>
-          <select id="pe-protocol">
-            ${(options.protocols || []).map((item) => `<option value="${esc(item.id)}" ${p.protocol === item.id ? "selected" : ""}>${esc(item.label)}</option>`).join("")}
-          </select>
-        </div>
-        <div class="field"><label>本地并发上限</label><input id="pe-concurrency" type="number" min="1" max="16" value="${esc((p.backends && p.backends.local_concurrency) || 1)}"></div>
-      </div>
-      <div class="field-row three">
-        <div class="field"><label>UPdream API 地址</label><input id="pe-client-base" type="text" value="${esc(client.api_base || ("http://127.0.0.1:" + p.id))}"></div>
-        <div class="field"><label>UPdream 模型名</label><input id="pe-client-model" type="text" value="${esc(client.model_name || "")}" placeholder="例如 minimax-h3 / gpt-image-2"></div>
-        <div class="field"><label>API Key</label><input id="pe-client-key" type="password" value="" placeholder="${client.api_key_set ? "已配置：" + esc(client.api_key_masked || "") + "，留空不变" : "未配置"}"></div>
-      </div>
-
-      <div class="section-title">② 长视频 <span class="line"></span></div>
-      <div class="field-row three">
-        <div class="field"><label>启用</label><label class="check-line"><input id="pe-lv-on" type="checkbox" ${lv.enabled ? "checked" : ""}> 该端口先走长视频流程</label></div>
-        <div class="field"><label>触发方式</label>
-          <select id="pe-lv-mode">
-            <option value="keyword" ${lv.mode !== "force" ? "selected" : ""}>关键词触发</option>
-            <option value="force" ${lv.mode === "force" ? "selected" : ""}>强制所有任务</option>
-          </select>
-        </div>
-        <div class="field"><label>触发关键词</label><input id="pe-lv-keyword" type="text" value="${esc(lv.keyword || "长视频：")}"></div>
-      </div>
-      <div class="field-row">
-        <div class="field"><label>拆分提示词模板</label>
-          <select id="pe-lv-tpl">${lvTpls.map((t) => `<option value="${esc(t.id)}" ${t.id === (lv.template || "long_video_default") ? "selected" : ""}>${esc(t.name || t.id)}</option>`).join("")}</select>
-          <span class="hint">模板在「端口管理 → 提示词优化模板 → 长视频模板」里维护。</span>
-        </div>
-        <div class="field"><label>总时长上限（秒）</label><input id="pe-lv-max" type="number" min="5" max="600" value="${esc(lv.max_total_seconds || 90)}"></div>
-      </div>
-
-      <div class="section-title">③ 提示词优化 <span class="line"></span></div>
-      <div class="field-row">
-        <div class="field"><label>状态</label><label class="check-line"><input id="pe-enh-on" type="checkbox" ${p.enhancer && p.enhancer.enabled ? "checked" : ""}> 启用提示词优化</label></div>
-        <div class="field"><label>优化提示词模板</label>
-          <select id="pe-enh-tpl">${promptTpls.map((t) => `<option value="${esc(t.id)}" ${t.id === (p.enhancer && p.enhancer.template) ? "selected" : ""}>${esc(t.name || t.id)}</option>`).join("")}</select>
-          <span class="hint">模板在「端口管理 → 提示词优化模板」里维护；图片/视频模板分开。</span>
-        </div>
-      </div>
-
-      <div class="section-title">④ 工作流 <span class="line"></span></div>
-      <div class="field-row three">
-        <div class="field"><label class="check-line"><input id="pe-local" type="checkbox" ${p.backends && p.backends.local ? "checked" : ""}> 本地 ComfyUI</label>
-          <select id="pe-local-wf">${portWfOptions(type, "comfyui", (p.default_workflow || {}).local)}</select>
-        </div>
-        <div class="field"><label class="check-line"><input id="pe-cloud" type="checkbox" ${p.backends && p.backends.cloud ? "checked" : ""}> 云端 RunningHub <span class="hint">${rhKey.configured ? "Key 已配置" : "Key 未配置"}</span></label>
-          <select id="pe-cloud-wf">${portWfOptions(type, "runninghub", (p.default_workflow || {}).cloud)}</select>
-        </div>
-        <div class="field"><label class="check-line"><input id="pe-cli" type="checkbox" ${p.backends && p.backends.cli ? "checked" : ""}> CLI</label>
-          <select id="pe-cli-wf">${portWfOptions(type, "updream_cli", (p.default_workflow || {}).cli)}</select>
-          <select id="pe-cli-model">${portCliModelOptions(type, (p.cli_model || {}).model)}</select>
-        </div>
-      </div>
-      <div class="hint">本地/云端同时勾选时：本地 ComfyUI 空闲走本地，本地占用或不可达走云端；只勾一个则固定走该后端。CLI 走 UPdream 命令行。</div>
-
-      <div class="section-title">⑤ 超分 <span class="line"></span></div>
-      <div class="field-row">
-        <div class="field"><label>状态</label><label class="check-line"><input id="pe-up-on" type="checkbox" ${upOn ? "checked" : ""}> 生成后执行超分</label></div>
-        <div class="field"><label>超分模型 / 模板</label>
-          <select id="pe-up-tpl" ${upOn ? "" : "disabled"}>${upscaleTpls.filter((t) => t.id !== "off").map((t) => `<option value="${esc(t.id)}" ${t.id === (p.upscale || {}).template ? "selected" : ""}>${esc(t.name || t.id)}</option>`).join("")}</select>
-          <span class="hint">模型参数在「端口管理 → 超分 / 插帧」里统一维护。</span>
-        </div>
-      </div>
-
-      <div class="section-title">⑥ 插帧 <span class="line"></span></div>
-      <div class="field-row">
-        <div class="field"><label>状态</label><label class="check-line"><input id="pe-interp-on" type="checkbox" ${interpOn ? "checked" : ""}> 生成后执行插帧</label></div>
-        <div class="field"><label>插帧模板</label>
-          <select id="pe-interp-tpl" ${interpOn ? "" : "disabled"}>${interpTpls.filter((t) => t.id !== "off").map((t) => `<option value="${esc(t.id)}" ${t.id === (p.interp || {}).template ? "selected" : ""}>${esc(t.name || t.id)}</option>`).join("")}</select>
-        </div>
-      </div>
-
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px">
-        <button class="btn ghost" id="pe-cancel">取消</button>
-        <button class="btn primary" id="pe-save">保存端口</button>
-      </div>
-    </div>
-  `;
-
-  $("#pe-up-on").addEventListener("change", () => {
-    $("#pe-up-tpl").disabled = !$("#pe-up-on").checked;
-  });
-  $("#pe-interp-on").addEventListener("change", () => {
-    $("#pe-interp-tpl").disabled = !$("#pe-interp-on").checked;
-  });
-  $("#pe-type").addEventListener("change", () => {
-    state.portDraft = collectPortEditor(p);
-    renderPortEditorInline(state.portDraft, !editing);
-  });
-  $("#pe-cancel").addEventListener("click", () => {
-    state.portDraft = null;
-    renderPorts($("#view"));
-  });
-  $("#pe-save").addEventListener("click", async () => {
-    const payload = collectPortEditor(p);
-    if (!payload) return;
-    try {
-      await api("/ports", { method: "POST", body: payload });
-      toast("端口已保存", "ok");
-      state.portDraft = null;
-      state.selectedPortId = String(payload.id);
-      await renderPorts($("#view"));
-    } catch (err) {
-      toast(err.message, "err");
+  addSingle("prompt", "prompt_node", "prompt_field");
+  addSingle("negative_prompt", "negative_prompt_node", "negative_prompt_field");
+  addSingle("seed", "seed_node", "seed_field");
+  addSingle("save", "save_node", "");
+  addSingle("first_frame", "first_frame_node", "");
+  addSingle("last_frame", "last_frame_node", "");
+  addSingle("mask", "mask_node", "");
+  if (src.duration_node) {
+    out.duration = {
+      kind: "single",
+      node: String(src.duration_node),
+      field: src.duration_field ? String(src.duration_field) : "length",
+      unit: src.duration_unit || "frames",
+    };
+  }
+  if (src.dimension_node) {
+    out.size = {
+      kind: "pair",
+      node: String(src.dimension_node),
+      widthField: src.width_field || "width",
+      heightField: src.height_field || "height",
+    };
+  }
+  if (src.megapixels_node) {
+    out.megapixels = {
+      kind: "single",
+      node: String(src.megapixels_node),
+      field: src.megapixels_field ? String(src.megapixels_field) : "megapixels",
+      mode: "node",
+    };
+  } else if (src.resolution_node && src.resolution_mp_field) {
+    out.megapixels = {
+      kind: "single",
+      node: String(src.resolution_node),
+      field: String(src.resolution_mp_field),
+      mode: "resolution",
+    };
+  }
+  if (src.resolution_node) {
+    out.resolution = {
+      kind: "single",
+      node: String(src.resolution_node),
+      field: src.resolution_field ? String(src.resolution_field) : "",
+      defaultResolution: src.default_resolution ? String(src.default_resolution) : "",
+    };
+    if (src.resolution_ratio_field) {
+      out.ratio = {
+        kind: "single",
+        node: String(src.resolution_node),
+        field: String(src.resolution_ratio_field),
+      };
     }
-  });
-  if (editing) {
-    $("#pe-delete").addEventListener("click", async () => {
-      try {
-        await api("/ports/" + encodeURIComponent(p.id), { method: "DELETE" });
-        toast("端口已删除", "ok");
-        state.selectedPortId = "";
-        await renderPorts($("#view"));
-      } catch (err) {
-        toast(err.message, "err");
-      }
-    });
   }
+  for (const [slot, key] of [["reference_images", "ref_image_nodes"],
+    ["reference_videos", "ref_video_nodes"],
+    ["reference_audios", "ref_audio_nodes"]]) {
+    const nodes = (src[key] || []).map(String).filter(Boolean);
+    if (nodes.length) out[slot] = { kind: "list", nodes };
+  }
+  return out;
 }
 
-function collectPortEditor(base) {
-  const id = ($("#pe-id").value || "").trim();
-  if (!/^\d+$/.test(id)) {
-    toast("端口号必须是数字", "err");
-    return null;
+function mappingCompileBindings(bindings, baseMapping) {
+  const out = {};
+  for (const [key, value] of Object.entries(baseMapping || {})) {
+    if (!MAPPING_MANAGED_KEYS.includes(key)) out[key] = value;
   }
-  const type = $("#pe-type").value;
-  const upOn = $("#pe-up-on").checked;
-  const interpOn = $("#pe-interp-on").checked;
-  const upTpl = $("#pe-up-tpl").value || "rtx";
-  const interpTpl = $("#pe-interp-tpl").value || "rtx_2x";
-  const payload = {
-    id,
-    original_id: base && !base.__isNew ? String(base.id) : "",
-    label: ($("#pe-label").value || "").trim(),
-    enabled: $("#pe-enabled").checked,
-    type,
-    protocol: $("#pe-protocol").value,
-    backends: {
-      local: $("#pe-local").checked,
-      cloud: $("#pe-cloud").checked,
-      cli: $("#pe-cli").checked,
-      local_concurrency: Number($("#pe-concurrency").value || 1),
-    },
-    default_workflow: {
-      local: $("#pe-local-wf").value || "",
-      cloud: $("#pe-cloud-wf").value || "",
-      cli: $("#pe-cli-wf").value || "",
-    },
-    cli_model: { type, model: $("#pe-cli-model").value || "" },
-    enhancer: { enabled: $("#pe-enh-on").checked, template: $("#pe-enh-tpl").value || "" },
-    upscale: { template: upOn ? upTpl : "off" },
-    interp: { template: interpOn ? interpTpl : "off" },
-    long_video: {
-      enabled: $("#pe-lv-on").checked,
-      mode: $("#pe-lv-mode").value,
-      keyword: ($("#pe-lv-keyword").value || "长视频：").trim(),
-      template: $("#pe-lv-tpl").value || "long_video_default",
-      max_total_seconds: Number($("#pe-lv-max").value || 90),
-    },
-    updream_client: {
-      api_base: ($("#pe-client-base").value || "").trim(),
-      model_name: ($("#pe-client-model").value || "").trim(),
-      api_key: $("#pe-client-key").value,
-    },
+  const setSingle = (slot, nodeKey, fieldKey, unitKey) => {
+    const binding = bindings[slot];
+    if (!binding || !binding.node) return;
+    out[nodeKey] = String(binding.node);
+    if (fieldKey && binding.field) out[fieldKey] = String(binding.field);
+    if (unitKey) out[unitKey] = binding.unit === "seconds" ? "seconds" : "frames";
   };
-  return payload;
+  setSingle("prompt", "prompt_node", "prompt_field");
+  setSingle("negative_prompt", "negative_prompt_node", "negative_prompt_field");
+  setSingle("seed", "seed_node", "seed_field");
+  setSingle("duration", "duration_node", "duration_field", "duration_unit");
+  setSingle("save", "save_node");
+  setSingle("first_frame", "first_frame_node");
+  setSingle("last_frame", "last_frame_node");
+  setSingle("mask", "mask_node");
+  const resolution = bindings.resolution;
+  const ratio = bindings.ratio;
+  const resolutionNode = (resolution && resolution.node) || (ratio && ratio.node) || "";
+  if (resolutionNode) {
+    out.resolution_node = String(resolutionNode);
+    if (resolution && resolution.field) out.resolution_field = String(resolution.field);
+    if (ratio && ratio.field) out.resolution_ratio_field = String(ratio.field);
+    if (resolution && resolution.defaultResolution) {
+      out.default_resolution = String(resolution.defaultResolution);
+    }
+  }
+  if (bindings.size && bindings.size.node) {
+    out.dimension_node = String(bindings.size.node);
+    out.width_field = bindings.size.widthField || "width";
+    out.height_field = bindings.size.heightField || "height";
+  }
+  const megapixels = bindings.megapixels;
+  if (megapixels && megapixels.node) {
+    if (megapixels.mode === "resolution") {
+      out.resolution_node = out.resolution_node || String(megapixels.node);
+      out.resolution_mp_field = megapixels.field || "megapixels";
+    } else {
+      out.megapixels_node = String(megapixels.node);
+      out.megapixels_field = megapixels.field || "megapixels";
+    }
+  }
+  for (const [slot, key] of [["reference_images", "ref_image_nodes"],
+    ["reference_videos", "ref_video_nodes"],
+    ["reference_audios", "ref_audio_nodes"]]) {
+    const binding = bindings[slot];
+    if (binding && Array.isArray(binding.nodes) && binding.nodes.length) {
+      out[key] = binding.nodes.map(String);
+    }
+  }
+  return out;
 }
+
+
+const MAPPING_FIELD_CN = {
+  prompt: "提示词", text: "文本", clip_l: "文本编码", t5xxl: "文本编码",
+  image: "图片", video: "视频", audio: "音频", mask: "蒙版",
+  width: "宽度", height: "高度", size: "尺寸",
+  resolution: "分辨率", megapixels: "百万像素",
+  aspect_ratio: "画面比例", ratio: "比例",
+  length: "时长（帧）", num_frames: "帧数", duration: "时长", fps: "帧率",
+  seed: "随机种子", noise_seed: "随机种子", quality: "质量", value: "数值",
+};
+
+
+const MAPPING_TYPE_CN = {
+  text: "文本", media: "媒体", media_list: "媒体列表", enum: "枚举",
+  number: "数值", int: "整数", bool: "布尔", size: "尺寸", node: "节点",
+};
+
+function mappingTypeCn(type) {
+  return MAPPING_TYPE_CN[String(type || "")] || "参数";
+}
+
+
+
+
+
+
+/* ---------------- 映射工作台：三页共用页头 ---------------- */
+
+const MAPPING_STAGES = [
+  { key: "updream-models", no: "01", label: "传入", hint: "模型参数 → 标准槽位" },
+  { key: "pipelines", no: "02", label: "处理", hint: "改值 / 单位换算" },
+  { key: "mapping", no: "03", label: "传出", hint: "标准槽位 → 后端字段" },
+];
+
+// 传入 → 处理 → 传出：三页共用同一套阶段导航，点击可互相跳转
+
+// context：左侧上下文与下拉；actions：右侧按钮；meta：统计胶囊行
+
+function wbStat(value, label, tone = "") {
+  return `<span class="wb-stat ${tone}"><b>${esc(String(value))}</b>${esc(label)}</span>`;
+}
+
+
+/* ---------------- UPdream 传入管理 ---------------- */
+
+
 
 /* ---------------- 工作流库 ---------------- */
 
+let workflowLibHost = null;
+let workflowLibSource = "";
+let cliLibHost = null;
+
 async function renderWorkflows(view, fixedSource) {
+  workflowLibHost = view;
+  workflowLibSource = fixedSource || "";
   const data = await api("/workflows");
   state.workflows = (data.workflows || []).filter(
     (wf) => !fixedSource || wf.backend === fixedSource);
@@ -1532,7 +1700,7 @@ async function renderWorkflows(view, fixedSource) {
         meta: "云端执行 · 同步返回",
       },
       {
-        name: "超分 / 插帧",
+        name: "超分与插帧",
         value: `${configuredOthers}/${others.length}`,
         tone: configuredOthers === others.length && others.length ? "ok" : (configuredOthers ? "warn" : ""),
         badge: badge(configuredOthers ? "部分已配置" : "未配置", configuredOthers ? "warn" : "off"),
@@ -1588,37 +1756,37 @@ async function renderWorkflows(view, fixedSource) {
       : "本地 ComfyUI 工作流在这里集中管理；导入后会自动解析映射并发布，右侧可上传新的 API JSON。")
     + overviewTiles(libTiles) + scanPanel + `
     <div class="card" style="padding:0;margin-top:14px">
-      <div style="display:flex;align-items:center;gap:10px;padding:14px 18px">
-        <div class="card-title">视频</div>
-        <span class="small muted">共 ${videos.length} 个</span>
+      <div class="wf-group-head">
+        <span class="wf-group-badge">视频</span>
+        <span class="wf-group-sub">Seedance 异步协议 · 共 ${videos.length} 个</span>
       </div>
       <div class="table-wrap" style="border-left:0;border-right:0;border-bottom:0;border-radius:0">
         <table class="wf-table">
-          <thead><tr><th>名称 / ID</th><th>来源</th><th>能力</th><th>状态</th><th>文件</th><th></th></tr></thead>
+          <thead><tr><th>名称 / ID</th><th title="本机 ComfyUI 或云端 RunningHub">来源</th><th title="取自「传出」映射：标准槽位实际连到的工作流字段">能力</th><th title="已发布 / 已归档">状态</th><th title="工作流引用的模型与节点文件是否在位">文件</th><th></th></tr></thead>
           <tbody id="wf-video-tbody"></tbody>
         </table>
       </div>
     </div>
     <div class="card" style="padding:0;margin-top:14px">
-      <div style="display:flex;align-items:center;gap:10px;padding:14px 18px">
-        <div class="card-title">图片</div>
-        <span class="small muted">共 ${images.length} 个</span>
+      <div class="wf-group-head">
+        <span class="wf-group-badge image">图片</span>
+        <span class="wf-group-sub">OpenAI Images 同步协议 · 共 ${images.length} 个</span>
       </div>
       <div class="table-wrap" style="border-left:0;border-right:0;border-bottom:0;border-radius:0">
         <table class="wf-table">
-          <thead><tr><th>名称 / ID</th><th>来源</th><th>能力</th><th>状态</th><th>文件</th><th></th></tr></thead>
+          <thead><tr><th>名称 / ID</th><th title="本机 ComfyUI 或云端 RunningHub">来源</th><th title="取自「传出」映射：标准槽位实际连到的工作流字段">能力</th><th title="已发布 / 已归档">状态</th><th title="工作流引用的模型与节点文件是否在位">文件</th><th></th></tr></thead>
           <tbody id="wf-image-tbody"></tbody>
         </table>
       </div>
     </div>
     <div class="card" style="padding:0;margin-top:14px">
-      <div style="display:flex;align-items:center;gap:10px;padding:14px 18px">
-        <div class="card-title">其他类别</div>
-        <span class="small muted">超分 / 插帧 · 共 ${others.length + otherWfs.length} 个</span>
+      <div class="wf-group-head">
+        <span class="wf-group-badge other">功能</span>
+        <span class="wf-group-sub">超分 / 插帧引擎 · 共 ${others.length + otherWfs.length} 个</span>
       </div>
       <div class="table-wrap" style="border-left:0;border-right:0;border-bottom:0;border-radius:0">
         <table class="wf-table">
-          <thead><tr><th>名称 / ID</th><th>来源</th><th>能力</th><th>状态</th><th>文件</th><th></th></tr></thead>
+          <thead><tr><th>名称 / ID</th><th title="本机 ComfyUI 或云端 RunningHub">来源</th><th title="取自「传出」映射：标准槽位实际连到的工作流字段">能力</th><th title="已发布 / 已归档">状态</th><th title="工作流引用的模型与节点文件是否在位">文件</th><th></th></tr></thead>
           <tbody id="wf-other-tbody"></tbody>
         </table>
       </div>
@@ -1628,6 +1796,24 @@ async function renderWorkflows(view, fixedSource) {
     </div>
     <div class="hint" style="margin-top:10px">重命名会同时更新旧版 WebUI 显示名称；「导出」会生成可迁移的 JSON（含映射与工作流文件内容）。RTX 超分/补帧为内置工作流，不支持重命名与删除。</div>
   `;
+
+  // 能力列的统计来源：wf.mapping 就是「传出」映射（标准槽位 → 工作流字段）
+  const CAP_NAMES = {
+    prompt: "提示词", negative_prompt: "负向", resolution: "分辨率",
+    megapixels: "像素", duration: "时长", seed: "种子",
+    images: "参考图", videos: "参考视频", audios: "参考音频",
+    switch: "切换", save: "输出", first_frame: "首帧", last_frame: "尾帧",
+  };
+  const mappingCaps = (wf) => {
+    const map = wf.mapping || {};
+    const count = (key) => (Array.isArray(map[key]) ? map[key].length : 0);
+    const tags = [];
+    for (const [key, val] of Object.entries(map)) {
+      if (!Array.isArray(val) || !val.length) continue;
+      tags.push(CAP_NAMES[key] || key);
+    }
+    return { total: tags.length, images: count("images"), audios: count("audios"), videos: count("videos"), tags };
+  };
 
   function rowHtml(wf) {
     const caps = wf.capabilities || {};
@@ -1651,8 +1837,20 @@ async function renderWorkflows(view, fixedSource) {
         <td class="small wf-caps">
           ${isOther
             ? `<div>${esc(caps.label || "超分 / 插帧")}</div><div class="faint">超分 / 插帧引擎</div>`
-            : `<div>图${caps.max_images || 0} · 音${caps.max_audios || 0} · 视频${caps.max_videos || 0}</div>
-          <div class="faint">${capsLine}</div>`}
+            : (() => {
+                const mc = mappingCaps(wf);
+                if (!mc.total) {
+                  return `<div class="faint">未配置传出映射</div>`;
+                }
+                const hasMedia = (mc.images + mc.audios + mc.videos) > 0;
+                const media = hasMedia
+                  ? `图${mc.images} · 音${mc.audios} · 视频${mc.videos}`
+                  : `共 ${mc.total} 项参数`;
+                const shown = mc.tags.slice(0, 5);
+                const rest = mc.tags.length - shown.length;
+                return `<div class="cap-media">${media}</div>
+                  <div class="faint">${shown.join(" · ")}${rest > 0 ? ` +${rest}` : ""}</div>`;
+              })()}
         </td>
         <td>${wf.archived ? badge("已归档", "off") : badge("已发布", "ok")}${wf.cloud && wf.cloud.workflow_id ? `<div class="small mono faint wf-status-id" title="${esc(wf.cloud.workflow_id)}">${esc(wf.cloud.workflow_id)}</div>` : ""}</td>
         <td class="small wf-file">${missing.length ? badge(missing.length + " 个缺失", "err") : badge("完整", "ok")}<div class="mono faint">${esc(files[0] ? files[0].path : (wf.backend === "comfyui" ? "-" : "云端引用"))}</div></td>
@@ -1704,9 +1902,8 @@ async function renderWorkflows(view, fixedSource) {
 
   function bindWorkflowActions() {
     $$("[data-open-ports-tab]").forEach((node) => node.addEventListener("click", () => {
-      state.portsTab = node.dataset.openPortsTab || "ports";
-      if (location.hash === "#/ports") renderPorts($("#view"));
-      else location.hash = "#/ports";
+      const tab = node.dataset.openPortsTab || "ports";
+      location.hash = tab === "upscale" ? "#/ports-upscale" : "#/ports";
     }));
     $$("[data-wf-repair]").forEach((node) => node.addEventListener("click", async () => {
       const action = node.dataset.wfRepair;
@@ -1716,7 +1913,7 @@ async function renderWorkflows(view, fixedSource) {
       try {
         const data = await api("/repair/" + encodeURIComponent(action), { method: "POST" });
         showRepairResult(data);
-        await renderWorkflows($("#view"), fixedSource);
+        await renderWorkflows(workflowLibHost || $("#view"), fixedSource);
       } catch (err) {
         toast(err.message, "err");
       } finally {
@@ -1740,7 +1937,7 @@ async function renderWorkflows(view, fixedSource) {
       try {
         await api("/workflows/" + encodeURIComponent(id), { method: "DELETE" });
         toast("工作流已删除", "ok");
-        await renderWorkflows($("#view"), fixedSource);
+        await renderWorkflows(workflowLibHost || $("#view"), fixedSource);
       } catch (err) {
         toast(err.message, "err");
       }
@@ -1757,7 +1954,7 @@ async function renderWorkflows(view, fixedSource) {
         body: { import: true, bind_ports: true, sync_updream: true, start_ports: true },
       });
       showWorkflowScanResult(data);
-      await renderWorkflows($("#view"), fixedSource);
+      await renderWorkflows(workflowLibHost || $("#view"), fixedSource);
     } catch (err) {
       toast(err.message, "err");
       scanButton.disabled = false;
@@ -1849,7 +2046,7 @@ function openRenameWorkflow(workflowId) {
       await api("/workflows/" + encodeURIComponent(workflowId) + "/rename", { method: "POST", body: { name } });
       toast("已重命名", "ok");
       closeModal();
-      await renderWorkflows($("#view"), state.route === "rh-workflows" ? "runninghub" : "comfyui");
+      await renderWorkflows(workflowLibHost || $("#view"), workflowLibSource || "comfyui");
     } catch (err) {
       toast(err.message, "err");
     }
@@ -2077,7 +2274,7 @@ async function openWorkflowDetail(workflowId) {
           { method: "POST", body: payload });
         toast("能力设置已保存", "ok");
         closeModal();
-        await renderWorkflows($("#view"), state.route === "rh-workflows" ? "runninghub" : "comfyui");
+        await renderWorkflows(workflowLibHost || $("#view"), workflowLibSource || "comfyui");
       } catch (err) {
         toast(err.message, "err");
         button.disabled = false;
@@ -2175,7 +2372,7 @@ async function openWorkflowDetail(workflowId) {
           { method: "POST", body: { scope, mapping } });
         toast("映射槽位已保存", "ok");
         closeModal();
-        await renderWorkflows($("#view"), state.route === "rh-workflows" ? "runninghub" : "comfyui");
+        await renderWorkflows(workflowLibHost || $("#view"), workflowLibSource || "comfyui");
       } catch (err) {
         toast(err.message, "err");
         button.disabled = false;
@@ -2204,11 +2401,17 @@ const MAPPING_SLOTS = [
 
 const PROMPT_CATEGORIES = {
   long: { label: "长视频拆段逻辑", kind: "long_video", media: "video",
-          hint: "长视频任务先由 LLM 按此规则拆段；端口勾选长视频后引用。" },
+          hint: "端口勾选「长视频」后，任务按这里选中的规则拆段。" },
   video: { label: "视频提示词优化", kind: "prompt", media: "video",
-           hint: "视频端口开启提示词优化时使用；选择即应用，保存直接更新模板内容。" },
+           hint: "端口开启「提示词优化」后，从下拉中选择这里维护的模板。" },
   image: { label: "图片提示词优化", kind: "prompt", media: "image",
-           hint: "图片端口开启提示词优化时使用；与视频模板分开维护。" },
+           hint: "图片端口开启「提示词优化」后，从下拉中选择这里维护的模板。" },
+};
+
+const PROMPT_ROUTE_CATEGORY = {
+  "prompts-longvideo": "long",
+  "prompts-video": "video",
+  "prompts-image": "image",
 };
 
 /* ---------------- LLM 端点（OpenAI 兼容，两处 LLM 共用） ---------------- */
@@ -2270,83 +2473,35 @@ function openLlmEndpointDialog(endpoint, onSaved) {
   });
 }
 
-function templateStatsHtml() {
-  const templates = state.templates || {};
-  const prompts = templates.prompt || [];
-  const longRules = templates.long_video || [];
-  const isVideo = (item) => item.media === "both" || item.media === "video";
-  const isImage = (item) => item.media === "both" || item.media === "image";
-  const videoCount = prompts.filter(isVideo).length;
-  const imageCount = prompts.filter(isImage).length;
-  const customCount = prompts.filter((item) => !item.builtin).length
-    + longRules.filter((item) => !item.builtin).length;
-  const builtinCount = prompts.length + longRules.length - customCount;
-  return overviewTiles([
-    {
-      name: "视频模板",
-      value: videoCount,
-      desc: "视频端口开启「提示词优化」时使用；选择即应用。",
-      meta: "按画面比例与时长重写提示词",
-    },
-    {
-      name: "图片模板",
-      value: imageCount,
-      desc: "图片端口专用的提示词优化模板，与视频模板分开维护。",
-      meta: "图片生成 / 编辑共用",
-    },
-    {
-      name: "长视频规则",
-      value: longRules.length,
-      desc: "长视频任务先按此规则由 LLM 拆段；端口勾选长视频后引用。",
-      meta: "决定拆段方式与镜头衔接",
-    },
-    {
-      name: "自定义模板",
-      value: customCount,
-      badge: badge(customCount ? "已自定义" : "全部内置", customCount ? "info" : "off"),
-      desc: "新增或修改过的模板；内置模板可改内容但不可删除。",
-      meta: `内置 ${builtinCount} 个 · 自定义 ${customCount} 个`,
-    },
-  ]);
-}
-
-async function renderTemplates(view, embedded, prefetched) {
+async function renderTemplates(view, prefetched) {
   const data = prefetched && prefetched.data ? prefetched.data : await api("/templates");
   state.templates = data.templates || {};
-  const refresh = () => renderTemplates(view, embedded);
-  const category = state.promptCategory || "video";
+  let endpoints = (prefetched && prefetched.endpoints) || [];
+  if (!endpoints.length) {
+    try { endpoints = await loadLlmEndpoints(); } catch (err) { endpoints = []; }
+  }
+  const category = (prefetched && prefetched.category) || state.promptCategory || "video";
+  state.promptCategory = category;
   const meta = PROMPT_CATEGORIES[category] || PROMPT_CATEGORIES.video;
   const items = (state.templates[meta.kind] || [])
     .filter((t) => t.media === "both" || t.media === meta.media || meta.kind === "long_video");
-  const tabs = Object.entries(PROMPT_CATEGORIES).map(([key, value]) =>
-    `<button class="tab ${key === category ? "active" : ""}" data-prompt-cat="${key}">${value.label}</button>`).join("");
-  const shell = embedded
-    ? `<div id="tpl-main"></div>`
-    : `<div class="base-layout even">
-      <div class="base-main" id="tpl-main"></div>
-      <aside class="base-side wide" id="tpl-llm"></aside>
-    </div>`;
+  const refresh = () => renderTemplates(view, { data: null, endpoints, category });
   const scrollY = window.scrollY;
   const restoreScroll = () => {
     const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
     window.scrollTo(0, Math.min(scrollY, maxScroll));
   };
-  const bindCategoryTabs = () => {
-    $$("[data-prompt-cat]", view).forEach((node) => node.addEventListener("click", () => {
-      state.promptCategory = node.dataset.promptCat;
-      state.promptTemplateId = "";
-      refresh();
-    }));
-  };
   if (!items.length) {
-    view.innerHTML = shell;
-    $("#tpl-main").innerHTML = `
-      ${sectionHead("提示词模板", "按视频、图片与长视频分类管理模板；端口开启「提示词优化」或「长视频」后选择对应模板即可生效。")}
-      ${templateStatsHtml()}
-      <div class="tabs" style="margin:14px 0">${tabs}</div>
-      <div class="card"><div class="empty">该分类还没有模板；可切换分类查看，或稍后新增。</div></div>`;
-    bindCategoryTabs();
-    if (!embedded) await renderPromptLlmPanel($("#tpl-llm"));
+    view.innerHTML = `<div id="tpl-main"></div>`;
+    $("#tpl-main", view).innerHTML = `
+      ${sectionHead(meta.label, meta.hint)}
+      <div class="card">
+        <div class="empty">该分类还没有模板。</div>
+        <div style="display:flex;justify-content:flex-end">
+          <button class="btn sm" id="ptpl-new">新增模板</button>
+        </div>
+      </div>`;
+    $("#ptpl-new").addEventListener("click", () => openTemplateCreate(meta.kind));
     restoreScroll();
     return;
   }
@@ -2356,6 +2511,15 @@ async function renderTemplates(view, embedded, prefetched) {
   const options = items.map((t) =>
     `<option value="${esc(t.id)}" ${t.id === selectedId ? "selected" : ""}>${esc(t.name || t.id)}${t.builtin ? "" : "（自定义）"}</option>`).join("");
   const tpl = items.find((t) => t.id === selectedId);
+  const llmEndpoints = endpoints.filter((item) =>
+    meta.kind !== "long_video" || (item.kind || "openai") !== "comfyui");
+  const currentLlm = (tpl && tpl.llm_endpoint) || "";
+  const knownLlm = new Set(llmEndpoints.map((item) => item.id));
+  const llmOptions = `<option value="">跟随系统（运行环境 LLM）</option>`
+    + llmEndpoints.map((item) =>
+      `<option value="${esc(item.id)}" ${item.id === currentLlm ? "selected" : ""}>${esc(item.name || item.id)}</option>`).join("")
+    + (currentLlm && !knownLlm.has(currentLlm)
+      ? `<option value="${esc(currentLlm)}" selected>${esc(currentLlm)}（当前）</option>` : "");
   let content = "";
   if (tpl && tpl.file) {
     try {
@@ -2366,41 +2530,80 @@ async function renderTemplates(view, embedded, prefetched) {
     }
   }
   // 等模板内容准备好后再一次性替换 DOM，避免切换分类时整块清空导致闪烁和滚动跳顶
-  view.innerHTML = shell;
-  $("#tpl-main").innerHTML = `
-    ${sectionHead("提示词模板", "按视频、图片与长视频分类管理模板；端口开启「提示词优化」或「长视频」后选择对应模板即可生效。")}
-    ${templateStatsHtml()}
-    <div class="tabs" style="margin:14px 0">${tabs}</div>
+  view.innerHTML = `<div id="tpl-main"></div>`;
+  $("#tpl-main", view).innerHTML = `
+    ${sectionHead(meta.label, meta.hint)}
     <div class="card">
-      <div class="card-head">
-        <div>
-          <div class="card-title">${esc(meta.label)}</div>
-          <div class="card-sub">${esc(meta.hint)}</div>
-        </div>
-      </div>
-      <div class="field"><label>模板</label>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <select id="ptpl-select" style="flex:1;min-width:240px">${options}</select>
+      <div class="ptpl-toolbar">
+        <span class="ptpl-toolbar-label">模板</span>
+        <select id="ptpl-select">${options}</select>
+        <div class="ptpl-toolbar-actions">
           <button class="btn sm" id="ptpl-new">新增模板</button>
           <button class="btn sm" id="ptpl-rename">重命名</button>
           <button class="btn sm danger" id="ptpl-del">删除模板</button>
         </div>
       </div>
-      <div class="field"><label>模板内容</label>
-        <textarea id="ptpl-content" style="min-height:420px;font-family:Cascadia Code,Consolas,monospace;font-size:12px">${esc(content)}</textarea>
-        <span class="hint">${tpl && tpl.file ? "文件：" + esc(tpl.file) : "参数模板"}</span>
+      <div class="base-layout ptpl-layout">
+        <div class="base-main">
+          <div class="ptpl-editor-head">
+            <label>模板内容</label>
+            <span class="hint" id="ptpl-count">${content.length} 字符</span>
+          </div>
+          <textarea id="ptpl-content" class="ptpl-editor">${esc(content)}</textarea>
+          <span class="hint">${tpl && tpl.file ? "文件：" + esc(tpl.file) : "参数模板"}</span>
+        </div>
+        <aside class="base-side">
+          <div class="llm-side-panel">
+            <div class="ptpl-side-head">LLM 设置</div>
+            <select id="ptpl-llm">${llmOptions}</select>
+            <div id="ptpl-llm-full"></div>
+          </div>
+          <div class="ptpl-meta">
+            <div class="ptpl-side-head">模板信息</div>
+            <div class="ptpl-meta-list">
+              <div class="ptpl-meta-row"><span>分类</span><b>${esc(meta.label)}</b></div>
+              <div class="ptpl-meta-row"><span>模板 ID</span><b>${esc(tpl.id)}</b></div>
+              <div class="ptpl-meta-row"><span>来源</span><b>${tpl.builtin ? "内置模板" : "自定义模板"}</b></div>
+              <div class="ptpl-meta-row"><span>文件</span><b class="mono">${esc(tpl.file || "参数模板")}</b></div>
+            </div>
+          </div>
+        </aside>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:10px">
+      <div class="ptpl-footer">
         <button class="btn ghost" id="ptpl-reload">重新读取</button>
         <button class="btn primary" id="ptpl-save">保存模板</button>
       </div>
     </div>
   `;
-  bindCategoryTabs();
+  const contentEl = $("#ptpl-content");
+  const countEl = $("#ptpl-count");
+  if (contentEl && countEl) {
+    contentEl.addEventListener("input", () => {
+      countEl.textContent = contentEl.value.length + " 字符";
+    });
+  }
   $("#ptpl-select").addEventListener("change", () => {
     state.promptTemplateId = $("#ptpl-select").value;
     refresh();
   });
+  $("#ptpl-llm").addEventListener("change", async () => {
+    const value = $("#ptpl-llm").value;
+    try {
+      await api("/templates/" + meta.kind + "/" + encodeURIComponent(selectedId), {
+        method: "POST",
+        body: { llm_endpoint: value, llm_model: "" },
+      });
+      if (tpl) {
+        tpl.llm_endpoint = value;
+        tpl.llm_model = "";
+      }
+      renderTemplateLlmPanel(tpl, llmEndpoints);
+      toast(value ? "LLM 设置已保存" : "已改为跟随系统", "ok");
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+  renderTemplateLlmPanel(tpl, llmEndpoints);
   $("#ptpl-reload").addEventListener("click", () => refresh());
   $("#ptpl-new").addEventListener("click", () => openTemplateCreate(meta.kind));
   $("#ptpl-rename").addEventListener("click", async () => {
@@ -2420,9 +2623,27 @@ async function renderTemplates(view, embedded, prefetched) {
   });
   $("#ptpl-save").addEventListener("click", async () => {
     try {
+      const body = { name: (tpl && tpl.name) || selectedId, media: meta.media };
+      const endpointId = $("#ptpl-llm") ? $("#ptpl-llm").value : "";
+      body.llm_endpoint = endpointId;
+      if (endpointId) {
+        const modelEl = $("#ptpl-llm-model");
+        if (modelEl) body.llm_model = modelEl.value;
+        const numberField = (selector, key) => {
+          const el = $(selector);
+          if (!el) return;
+          const raw = el.value.trim();
+          body[key] = raw === "" ? null : Number(raw);
+        };
+        numberField("#ptpl-llm-temp", "llm_temperature");
+        numberField("#ptpl-llm-maxtokens", "llm_max_tokens");
+        numberField("#ptpl-llm-timeout", "llm_timeout");
+        const unloadEl = $("#ptpl-llm-unload");
+        if (unloadEl) body.llm_unload_after = unloadEl.checked;
+      }
       await api("/templates/" + meta.kind + "/" + encodeURIComponent(selectedId), {
         method: "POST",
-        body: { name: (tpl && tpl.name) || selectedId, media: meta.media },
+        body,
       });
       if (tpl && tpl.file) {
         await api("/templates/" + meta.kind + "/" + encodeURIComponent(selectedId) + "/content", {
@@ -2452,210 +2673,107 @@ async function renderTemplates(view, embedded, prefetched) {
       toast(err.message, "err");
     }
   });
-  if (!embedded) await renderPromptLlmPanel($("#tpl-llm"));
   restoreScroll();
 }
 
-async function renderPromptLlmPanel(container, prefetched) {
+function renderTemplateLlmPanel(tpl, endpoints) {
+  const container = $("#ptpl-llm-full");
   if (!container) return;
-  let info = prefetched ? prefetched.info : null;
-  if (!prefetched) {
-    try {
-      info = await api("/settings/llm");
-    } catch (err) {
-      container.innerHTML = `<div class="card"><div class="card-title">提示词优化 LLM</div>
-        <div class="small muted" style="margin-top:8px">${esc(err.message)}</div></div>`;
-      return;
-    }
-  } else if (!info) {
-    container.innerHTML = `<div class="card"><div class="card-title">提示词优化 LLM</div>
-      <div class="small muted" style="margin-top:8px">${esc(prefetched.error || "读取失败")}</div></div>`;
+  const endpointId = (tpl && tpl.llm_endpoint) || "";
+  if (!endpointId) {
+    container.innerHTML = `<div class="ptpl-llm-note">跟随系统：使用「运行状态 → 运行环境 LLM」，当前模板不单独覆盖连接与参数。</div>`;
     return;
   }
-  const enhancer = info.enhancer || {};
-  const lm = enhancer.lmstudio || {};
-  let endpoints = prefetched ? (prefetched.endpoints || []) : [];
-  if (!prefetched) {
-    try { endpoints = await loadLlmEndpoints(); } catch (err) { endpoints = []; }
+  const endpoint = endpoints.find((item) => item.id === endpointId);
+  if (!endpoint) {
+    container.innerHTML = `<div class="ptpl-llm-note err">未找到该 LLM 服务，请到「运行状态 → 连接配置」检查。</div>`;
+    return;
   }
-  const endpointNow = endpoints.find((item) => item.id === enhancer.endpoint_id) || endpoints[0] || null;
-  const endpointOptions = endpoints.map((item) =>
-    `<option value="${esc(item.id)}" ${endpointNow && item.id === endpointNow.id ? "selected" : ""}>${esc(item.name)}</option>`).join("");
+  const isComfy = (endpoint.kind || "openai") === "comfyui";
+  const isLocal = /127\.0\.0\.1:1234|localhost:1234/.test(endpoint.base_url || "");
+  const num = (value) => value === null || value === undefined || value === "" ? "" : esc(value);
+  const tplModel = String((tpl && tpl.llm_model) || "");
   container.innerHTML = `
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <div class="card-title">连接配置</div>
-          <div class="card-sub">端点与运行环境 LLM 共用；模型和高级参数只作用于提示词优化与长视频拆段。</div>
-        </div>
-        ${badge("独立配置", "info")}
-      </div>
-      <div class="field-row">
-        <div class="field"><label>服务（OpenAI 兼容）</label>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <select id="pt-llm-endpoint" style="flex:1;min-width:160px">${endpointOptions}</select>
-            <button class="btn sm ghost" id="pt-llm-add" type="button">新增</button>
-            <button class="btn sm ghost" id="pt-llm-edit" type="button">编辑</button>
-          </div>
-        </div>
-        <div class="field"><label>模型（下拉选择）</label>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <select id="pt-llm-model" style="flex:1;min-width:160px"></select>
-            <button class="btn sm ghost" id="pt-llm-models" type="button">刷新模型列表</button>
-          </div>
-          <div class="hint" id="pt-llm-models-hint"></div>
-        </div>
-      </div>
-      <div class="hint" id="pt-llm-engine-hint"></div>
-      <div id="pt-llm-local-opt" class="hint" style="display:none">
-        <label class="check-line"><input id="pt-llm-unload" type="checkbox" ${lm.unload_after !== false ? "checked" : ""}> 优化后卸载模型（仅本地 LM Studio 有效）</label>
-      </div>
-      <details class="llm-adv">
-        <summary>
-          <span>高级参数</span>
-          <span class="llm-adv-state">${lm.temperature != null || lm.max_tokens != null ? "已自定义" : "留空则不发送"}</span>
-        </summary>
-        <div class="field-row three">
-          <div class="field"><label>Temperature</label><input id="pt-llm-temp" type="number" step="0.1" min="0" max="2" placeholder="留空则不发送" value="${lm.temperature == null ? "" : esc(lm.temperature)}"></div>
-          <div class="field"><label>Max Tokens</label><input id="pt-llm-maxtokens" type="number" min="1" placeholder="留空则不发送" value="${lm.max_tokens == null ? "" : esc(lm.max_tokens)}"></div>
-          <div class="field"><label>Timeout（秒）</label><input id="pt-llm-timeout" type="number" min="1" placeholder="120" value="${lm.timeout == null ? "" : esc(lm.timeout)}"></div>
-        </div>
-        <div class="hint">Temperature 与 Max Tokens 留空时不会发送，由模型服务端使用自己的默认值；Timeout 只控制本地等待，留空按 120 秒。</div>
-      </details>
-      <div class="form-actions">
-        <button class="btn" id="pt-llm-test">测试连接</button>
-        <button class="btn primary" id="pt-llm-save">保存</button>
-      </div>
-      <div id="pt-llm-result" class="small muted" style="margin-top:8px"></div>
+    <div class="field"><label>服务</label>
+      <div class="small">${esc(endpoint.name || endpoint.id)} ${isComfy ? badge("ComfyUI", "warn") : badge("OpenAI 兼容", "info")}</div>
+      <div class="hint mono" style="word-break:break-all">${esc(endpoint.base_url || "（由 ComfyUI 地址决定）")}</div>
     </div>
+    ${isComfy ? `
+      <div class="field"><label>模型</label><div class="small">固定 Qwen3-VL（ComfyUI 工作流）</div></div>
+    ` : `
+      <div class="field"><label>模型</label>
+        <div style="display:flex;gap:6px;align-items:center">
+          <select id="ptpl-llm-model" style="flex:1;min-width:0"><option value="">加载中…</option></select>
+          <button class="btn sm ghost" id="ptpl-llm-models" type="button">刷新</button>
+        </div>
+        <span class="hint" id="ptpl-llm-models-hint"></span>
+      </div>
+    `}
+    <div class="field"><label>Temperature</label>
+      <input id="ptpl-llm-temp" type="number" step="0.1" min="0" max="2" placeholder="留空则不发送" value="${num(tpl && tpl.llm_temperature)}">
+    </div>
+    <div class="field"><label>Max Tokens</label>
+      <input id="ptpl-llm-maxtokens" type="number" min="1" placeholder="留空则不发送" value="${num(tpl && tpl.llm_max_tokens)}">
+    </div>
+    <div class="field"><label>Timeout（秒）</label>
+      <input id="ptpl-llm-timeout" type="number" min="1" placeholder="120" value="${num(tpl && tpl.llm_timeout)}">
+    </div>
+    ${isLocal ? `<label class="check-line"><input id="ptpl-llm-unload" type="checkbox" ${!tpl || tpl.llm_unload_after !== false ? "checked" : ""}> 优化后卸载模型</label>` : ""}
+    <div class="form-actions" style="justify-content:flex-start">
+      <button class="btn ghost" id="ptpl-llm-test" type="button">测试连接</button>
+    </div>
+    <div class="hint" id="ptpl-llm-test-result"></div>
+    <div class="hint" style="margin-top:8px">修改后点击下方「保存模板」生效。</div>
   `;
-  const endpointSel = $("#pt-llm-endpoint");
-  const modelSel = $("#pt-llm-model");
-  let endpointModels = [];
-  const enhancerModelMemoryKey = "updream.llmModelMap.enhancer";
-  const enhancerModelMemory = readLlmModelMemory(enhancerModelMemoryKey);
-  let selectedModel = enhancerModelMemory[endpointSel.value]
-    || ((enhancer.endpoint_id || endpointSel.value) === endpointSel.value ? String(lm.model || "") : "");
-
-  function currentEndpoint() {
-    return endpoints.find((item) => item.id === endpointSel.value) || endpoints[0] || null;
-  }
-
-  function fillModels() {
-    const endpoint = currentEndpoint();
-    const isComfy = !!endpoint && (endpoint.kind || "openai") === "comfyui";
-    modelSel.disabled = isComfy;
-    const names = endpointModels.slice();
-    if (selectedModel && !names.includes(selectedModel)) names.unshift(selectedModel);
-    modelSel.innerHTML = (isComfy ? `<option value="">固定 Qwen3-VL（工作流）</option>`
-      : `<option value="">自动（第一个可用模型）</option>`) +
-      (isComfy ? "" : names.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join(""));
-    modelSel.value = isComfy ? "" : (names.includes(selectedModel) ? selectedModel : "");
-    selectedModel = modelSel.value;
-    const isLocal = !!endpoint && /127\.0\.0\.1:1234|localhost:1234/.test(endpoint.base_url || "");
-    $("#pt-llm-local-opt").style.display = isLocal ? "" : "none";
-    $("#pt-llm-engine-hint").textContent = !endpoint
-      ? "还没有可用服务，点击「新增」添加 OpenAI 兼容端点。"
-      : (isComfy ? "ComfyUI 本地工作流（固定 Qwen3-VL 模型），确保运行状态 ComfyUI 地址可用。" : "");
-  }
-
-  async function loadModels(quiet) {
-    const endpoint = currentEndpoint();
-    if (!endpoint) return;
-    if ((endpoint.kind || "openai") === "comfyui") {
-      endpointModels = [];
-      fillModels();
-      $("#pt-llm-models-hint").textContent = "ComfyUI 本地引擎无模型列表";
-      return;
+  const loadModels = async (currentModel, notify) => {
+    const select = $("#ptpl-llm-model");
+    if (!select) return;
+    const hint = $("#ptpl-llm-models-hint");
+    if (hint) hint.textContent = "读取模型中…";
+    try {
+      const result = await api("/llm/models", {
+        method: "POST",
+        body: { endpoint_id: endpoint.id },
+      });
+      const models = result.models || [];
+      select.innerHTML = `<option value="">自动（第一个可用模型）</option>`
+        + models.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("")
+        + (currentModel && !models.includes(currentModel)
+          ? `<option value="${esc(currentModel)}">${esc(currentModel)}（当前）</option>` : "");
+      select.value = currentModel || "";
+      if (hint) {
+        hint.textContent = result.ok
+          ? `${models.length} 个模型；留空自动选择第一个`
+          : (result.error || "读取模型列表失败");
+      }
+      if (notify) toast(result.ok ? `读取到 ${models.length} 个模型` : (result.error || "读取失败"), result.ok ? "ok" : "err");
+    } catch (err) {
+      select.innerHTML = currentModel
+        ? `<option value="${esc(currentModel)}">${esc(currentModel)}</option>` : `<option value="">自动（第一个可用模型）</option>`;
+      if (hint) hint.textContent = err.message;
+      if (notify) toast(err.message, "err");
     }
-    const result = await api("/llm/models", {
-      method: "POST",
-      body: { endpoint_id: endpoint.id },
-    });
-    endpointModels = result.models || [];
-    fillModels();
-    $("#pt-llm-models-hint").textContent = result.ok
-      ? `${endpointModels.length} 个模型` : (result.error || "读取失败");
-    if (!quiet) {
-      toast(result.ok ? `读取到 ${endpointModels.length} 个模型` : (result.error || "读取失败"),
-        result.ok ? "ok" : "error");
-    }
-  }
-
-  const optionalNumber = (selector) => {
-    const raw = $(selector).value.trim();
-    return raw === "" ? null : Number(raw);
   };
-  function enhancerPayload() {
-    return {
-      model: modelSel.value,
-      temperature: optionalNumber("#pt-llm-temp"),
-      max_tokens: optionalNumber("#pt-llm-maxtokens"),
-      timeout: optionalNumber("#pt-llm-timeout"),
-      unload_after: $("#pt-llm-unload").checked,
-    };
+  if (!isComfy) {
+    loadModels(tplModel, false);
+    $("#ptpl-llm-models").addEventListener("click", () => {
+      loadModels(($("#ptpl-llm-model") || {}).value || "", true);
+    });
   }
-
-  modelSel.addEventListener("change", () => {
-    selectedModel = modelSel.value;
-    const endpoint = currentEndpoint();
-    if (endpoint && (endpoint.kind || "openai") !== "comfyui") {
-      rememberLlmModel(enhancerModelMemoryKey, endpoint.id, selectedModel);
-    }
-  });
-  endpointSel.addEventListener("change", async () => {
-    endpointModels = [];
-    const memory = readLlmModelMemory(enhancerModelMemoryKey);
-    selectedModel = memory[endpointSel.value] || "";
-    fillModels();
-    try { await loadModels(true); } catch (err) { /* 手动刷新时再提示 */ }
-  });
-  $("#pt-llm-models").addEventListener("click", async () => {
-    try { await loadModels(false); } catch (err) { toast(err.message, "error"); }
-  });
-  $("#pt-llm-add").addEventListener("click", () => {
-    openLlmEndpointDialog(null, async () => { await renderPromptLlmPanel(container); });
-  });
-  $("#pt-llm-edit").addEventListener("click", () => {
-    const endpoint = currentEndpoint();
-    if (!endpoint) { toast("请先新增一个服务", "err"); return; }
-    openLlmEndpointDialog(endpoint, async () => { await renderPromptLlmPanel(container); });
-  });
-  fillModels();
-  loadModels(true).catch(() => {});
-
-  $("#pt-llm-test").addEventListener("click", async () => {
-    const endpoint = currentEndpoint();
-    if (!endpoint) { toast("请先新增一个服务", "err"); return; }
-    $("#pt-llm-result").textContent = "测试中…";
+  $("#ptpl-llm-test").addEventListener("click", async () => {
+    const resultEl = $("#ptpl-llm-test-result");
+    const model = isComfy ? "" : (($("#ptpl-llm-model") || {}).value || "");
+    resultEl.textContent = "测试中…";
     try {
       const result = await api("/test/enhancer", {
         method: "POST",
-        body: { endpoint_id: endpoint.id, model: modelSel.value },
+        body: { endpoint_id: endpoint.id, model },
       });
-      const modeLabel = result.mode === "comfyui" ? "ComfyUI" : endpoint.name;
-      $("#pt-llm-result").textContent = result.ok
-        ? `在线 · ${modeLabel} · ${(result.models || []).length} 个模型 · ${result.latency_ms || 0}ms`
+      resultEl.textContent = result.ok
+        ? `在线 · ${(result.models || []).length} 个模型 · ${result.latency_ms || 0}ms`
         : `失败：${result.error || "无法连接"}`;
     } catch (err) {
-      $("#pt-llm-result").textContent = err.message;
-    }
-  });
-  $("#pt-llm-save").addEventListener("click", async () => {
-    const endpoint = currentEndpoint();
-    if (!endpoint) { toast("请先新增一个服务", "err"); return; }
-    if ((endpoint.kind || "openai") !== "comfyui") {
-      rememberLlmModel(enhancerModelMemoryKey, endpoint.id, modelSel.value);
-    }
-    try {
-      await api("/settings/llm/enhancer", {
-        method: "POST",
-        body: { endpoint_id: endpoint.id, lmstudio: enhancerPayload() },
-      });
-      toast("提示词优化 LLM 已保存", "ok");
-      await renderPromptLlmPanel(container);
-    } catch (err) {
-      toast(err.message, "error");
+      resultEl.textContent = err.message;
     }
   });
 }
@@ -2713,7 +2831,7 @@ function openTemplateCreate(kind) {
       await api("/templates", { method: "POST", body: payload });
       toast("模板已创建", "ok");
       closeModal();
-      await renderPorts($("#view"));
+      await renderPrompts($("#view"), state.promptCategory);
     } catch (err) {
       toast(err.message, "err");
     }
@@ -3043,6 +3161,11 @@ async function renderBases(view) {
   const rhStatus = diagData.runninghub || {};
   const dirsStatus = diagData.comfyui_dir || {};
   const cliStatus = diagData.cli || {};
+  const updreamRunning = !!updreamStatus.running;
+  const updreamPid = updreamStatus.pid;
+  const updreamBadge = updreamRunning
+    ? badge("运行中", "ok")
+    : (updreamStatus.exe_exists ? badge("未运行", "warn") : badge("未找到客户端", "warn"));
   const base = snapshot.base || {};
   const comfy = base.comfyui || {};
   const llm = base.llm || {};
@@ -3075,7 +3198,7 @@ async function renderBases(view) {
   const portTone = monitorPorts.length && onlinePorts === monitorPorts.length ? "ok" : (onlinePorts ? "warn" : "err");
   const llmTone = llmStatus.ok ? "ok" : "warn";
   const llmText = llmStatus.ok ? "在线" : (llmStatus.configured ? "离线" : "未配置");
-  view.innerHTML = `
+  view.innerHTML = `<div class="run-status">
     <div class="status-toolbar">
       <div class="status-chips">
         <span class="status-chip ${comfyTone}"><i class="dot ${comfyTone}${comfyStarting ? " pulse" : ""}"></i>ComfyUI ${comfyStateText}</span>
@@ -3099,9 +3222,10 @@ async function renderBases(view) {
       </div>
     </div>` : ""}
 
-    ${sectionHead("底座状态", "ComfyUI、LLM 与 updream 客户端是所有生成链路的底座；任一项离线都会影响对应的本地工作流、提示词优化或诊断能力。")}
-    <div class="grid cols-3">
-      <div class="card">
+    ${sectionHead("底座与连接", "每列上半是实时状态、下半是连接配置；「测试连接」只验证连通性，点「保存」后写入。")}
+    <div class="grid cols-3 dash-cols">
+      <div class="dash-col">
+<div class="card">
         <div class="card-head"><div class="card-title">ComfyUI ${(diagData.comfyui_process || {}).pid ? badge("PID " + diagData.comfyui_process.pid, "ok") : ""}</div>${comfyStatus.ok ? badge("在线", "ok") : (comfyStarting ? badge("启动中", "warn") : badge("离线", "err"))}</div>
         <dl class="kv" style="grid-template-columns:110px 1fr"><dt>地址</dt><dd class="mono">${esc(comfyStatus.url || "-")}</dd><dt>版本</dt><dd>${esc(comfyStatus.version || "-")}</dd><dt>队列</dt><dd>${esc(comfyStatus.queue_running == null ? "-" : comfyStatus.queue_running + " 运行 / " + (comfyStatus.queue_pending || 0) + " 排队")}</dd><dt>延迟</dt><dd>${esc(comfyStatus.latency_ms ? comfyStatus.latency_ms + "ms" : "-")}</dd><dt>ComfyUI 目录</dt><dd class="mono">${esc(dirsStatus.path || "-")} ${dirsStatus.exists ? badge("存在", "ok") : badge("缺失", "warn")}</dd><dt>models 目录</dt><dd>${dirsStatus.models_dir ? badge("存在", "ok") : badge("缺失", "warn")}</dd></dl>
         ${comfyStarting ? `<div class="starting-box"><i class="dot warn pulse"></i><span>ComfyUI 正在启动，端口 ${esc(comfyStatus.url || "")} 尚未就绪${comfyElapsed ? "（已等待 " + comfyElapsed + " 秒）" : ""}；启动完成后会自动刷新。</span></div>` : (comfyStatus.error ? `<div class="error-box" style="margin-top:8px">${esc(comfyStatus.error)}</div>` : "")}
@@ -3110,25 +3234,8 @@ async function renderBases(view) {
           <button class="btn sm danger" data-comfy-action="stop">停止 ComfyUI</button>
         </div>
       </div>
-      <div class="card">
-        <div class="card-head"><div class="card-title">LLM</div>${llmStatus.ok ? badge("在线", "ok") : badge(llmStatus.configured ? "离线" : "未配置", "warn")}</div>
-        <dl class="kv" style="grid-template-columns:110px 1fr"><dt>地址</dt><dd class="mono">${esc(llmStatus.base_url || "-")}</dd><dt>模型</dt><dd>${esc(llmStatus.model || "-")}</dd><dt>可用模型</dt><dd>${(llmStatus.models || []).length}</dd><dt>延迟</dt><dd>${esc(llmStatus.latency_ms ? llmStatus.latency_ms + "ms" : "-")}</dd><dt>RunningHub Key</dt><dd>${rhStatus.configured ? badge("已配置 · " + (rhStatus.source || ""), "ok") : badge("未配置", "warn")} <span class="mono small">${esc(rhStatus.masked || "")}</span></dd></dl>
-        ${llmStatus.error ? `<div class="error-box" style="margin-top:8px">${esc(llmStatus.error)}</div>` : ""}
-      </div>
-      <div class="card">
-        <div class="card-head"><div class="card-title">updream</div>${updreamStatus.exe_exists ? badge("客户端已安装", "ok") : badge("未找到客户端", "warn")}</div>
-        <dl class="kv" style="grid-template-columns:110px 1fr">
-          <dt>updream CLI</dt><dd class="mono">${esc(cliStatus.path || "-")} ${cliStatus.exists ? badge("存在", "ok") : badge("未找到", "warn")}</dd>
-          <dt>Updream 客户端</dt><dd class="mono">${esc(updreamStatus.exe || "未找到")} ${updreamStatus.exe_exists ? badge("存在", "ok") : badge("未找到", "warn")}</dd>
-          <dt>已登记 API 配置</dt><dd>${esc(updreamStatus.config_count == null ? "-" : updreamStatus.config_count)} 条</dd>
-        </dl>
-      </div>
-    </div>
-
-    ${sectionHead("连接配置", "在这里调整 ComfyUI 地址与目录、运行环境 LLM 以及 updream 路径；「测试连接」只验证连通性，点击「保存」后才会写入配置。")}
-    <div class="grid cols-3">
-      <div class="card">
-        <div class="card-head"><div><div class="card-title">ComfyUI</div><div class="card-sub">任意位置、任意版本，只要 HTTP API 可达</div></div><span id="test-comfy-badge"></span></div>
+<div class="card cfg-card">
+        <div class="card-head"><div><div class="card-title">ComfyUI</div><div class="card-sub">任意位置、任意版本，只要 HTTP API 可达</div></div><span class="cfg-head-tail"><span class="badge warn cfg-dirty" id="dirty-comfy">未保存</span><span id="test-comfy-badge"></span></span></div>
         <div class="field-row">
           <div class="field"><label>地址</label><input id="base-comfy-url" type="text" value="${esc(comfy.url || "http://127.0.0.1:8188")}"></div>
           <div class="field"><label>等待超时（秒）</label><input id="base-comfy-wait" type="number" value="${esc(comfy.wait || 900)}"></div>
@@ -3148,24 +3255,31 @@ async function renderBases(view) {
         </div>
         <div id="comfy-test-result" class="small muted" style="margin-top:8px"></div>
       </div>
-
-      <div class="card">
-        <div class="card-head"><div><div class="card-title">运行环境 LLM</div><div class="card-sub">只用于工作流解析与映射建议，与提示词优化完全独立</div></div><span id="test-llm-badge"></span></div>
-        <div class="field-row">
-          <div class="field"><label>服务（OpenAI 兼容）</label>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <select id="base-llm-endpoint" style="flex:1;min-width:160px">${endpointOptions}</select>
-              <button class="btn sm ghost" id="base-llm-add" type="button">新增</button>
-              <button class="btn sm ghost" id="base-llm-edit" type="button">编辑</button>
-            </div>
+      </div>
+      <div class="dash-col">
+<div class="card">
+        <div class="card-head"><div class="card-title">LLM</div>${llmStatus.ok ? badge("在线", "ok") : badge(llmStatus.configured ? "离线" : "未配置", "warn")}</div>
+        <dl class="kv" style="grid-template-columns:110px 1fr"><dt>地址</dt><dd class="mono">${esc(llmStatus.base_url || "-")}</dd><dt>模型</dt><dd>${esc(llmStatus.model || "-")}</dd><dt>可用模型</dt><dd>${(llmStatus.models || []).length}</dd><dt>延迟</dt><dd>${esc(llmStatus.latency_ms ? llmStatus.latency_ms + "ms" : "-")}</dd><dt>RunningHub Key</dt><dd>${rhStatus.configured ? badge("已配置 · " + (rhStatus.source || ""), "ok") : badge("未配置", "warn")} <span class="mono small">${esc(rhStatus.masked || "")}</span></dd></dl>
+        ${llmStatus.error ? `<div class="error-box" style="margin-top:8px">${esc(llmStatus.error)}</div>` : ""}
+      </div>
+<div class="card cfg-card">
+        <div class="card-head"><div><div class="card-title">运行环境 LLM</div><div class="card-sub">用于工作流解析与映射建议，并作为提示词模板「跟随系统」时的默认 LLM</div></div><span class="cfg-head-tail"><span class="badge warn cfg-dirty" id="dirty-llm">未保存</span><span id="test-llm-badge"></span></span></div>
+        <div class="field">
+          <label>服务（OpenAI 兼容）</label>
+          <div class="cfg-inline">
+            <select id="base-llm-endpoint">${endpointOptions}</select>
+            <button class="btn sm ghost" id="base-llm-add" type="button">新增</button>
+            <button class="btn sm ghost" id="base-llm-edit" type="button">编辑</button>
+            <button class="btn sm danger" id="base-llm-delete" type="button">删除</button>
           </div>
-          <div class="field"><label>模型（下拉选择）</label>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <select id="base-llm-model" style="flex:1;min-width:160px"></select>
-              <button class="btn sm ghost" id="btn-llm-models" type="button">刷新模型列表</button>
-            </div>
-            <div class="hint" id="base-llm-models-hint"></div>
+        </div>
+        <div class="field" style="margin-top:12px">
+          <label>模型（下拉选择）</label>
+          <div class="cfg-inline">
+            <select id="base-llm-model"></select>
+            <button class="btn sm ghost" id="btn-llm-models" type="button">刷新模型列表</button>
           </div>
+          <div class="hint" id="base-llm-models-hint"></div>
         </div>
         <details class="llm-adv">
           <summary>
@@ -3185,9 +3299,19 @@ async function renderBases(view) {
         </div>
         <div id="llm-test-result" class="small muted" style="margin-top:8px"></div>
       </div>
-
-      <div class="card">
-        <div class="card-head"><div><div class="card-title">Updream 路径</div><div class="card-sub">updream CLI 与客户端可执行文件位置</div></div></div>
+      </div>
+      <div class="dash-col">
+<div class="card">
+        <div class="card-head"><div class="card-title">updream</div>${updreamBadge}</div>
+        <dl class="kv" style="grid-template-columns:110px 1fr">
+          <dt>启动状态</dt><dd>${updreamRunning ? badge("运行中", "ok") + ` <span class="mono small">PID ${esc(String(updreamPid))}</span>` : (updreamStatus.exe_exists ? badge("未运行", "warn") : badge("未找到客户端", "warn"))}</dd>
+          <dt>updream CLI</dt><dd class="mono">${esc(cliStatus.path || "-")} ${cliStatus.exists ? badge("存在", "ok") : badge("未找到", "warn")}</dd>
+          <dt>Updream 客户端</dt><dd class="mono">${esc(updreamStatus.exe || "未找到")} ${updreamStatus.exe_exists ? badge("存在", "ok") : badge("未找到", "warn")}</dd>
+          <dt>API 配置</dt><dd>${esc(updreamStatus.config_count == null ? "-" : updreamStatus.config_count)} 条</dd>
+        </dl>
+      </div>
+<div class="card cfg-card">
+        <div class="card-head"><div><div class="card-title">Updream 路径</div><div class="card-sub">updream CLI 与客户端可执行文件位置</div></div><span class="cfg-head-tail"><span class="badge warn cfg-dirty" id="dirty-updream">未保存</span></span></div>
         <div class="field">
           <label>updream CLI</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -3209,12 +3333,13 @@ async function renderBases(view) {
         </div>
         <div id="updream-path-result" class="small muted" style="margin-top:8px"></div>
       </div>
+      </div>
     </div>
 
     <div class="section-title">端口监听 <span class="line"></span></div>
     <div class="diag-section-desc">每个端口都是一条独立的调用入口，显示实时监听与占用情况；重启或清理占用会中断该端口正在执行的任务。</div>
-    <div class="card" style="padding:0"><div class="table-wrap"><table><thead><tr><th>端口</th><th>状态</th><th>占用</th><th>当前工作流</th><th>后端</th><th></th></tr></thead><tbody>${portRows || `<tr><td colspan="6"><div class="empty">无端口</div></td></tr>`}</tbody></table></div></div>
-  `;
+    <div class="card run-ports" style="padding:0"><div class="table-wrap"><table><thead><tr><th>端口</th><th>状态</th><th>占用</th><th>当前工作流</th><th>后端</th><th></th></tr></thead><tbody>${portRows || `<tr><td colspan="6"><div class="empty">无端口</div></td></tr>`}</tbody></table></div></div>
+  </div>`;
 
   $$("[data-port-action]", view).forEach((button) => button.addEventListener("click", async () => {
     const action = button.dataset.portAction;
@@ -3282,6 +3407,7 @@ async function renderBases(view) {
       const res = await api("/updream/detect", { method: "POST", body: { cli: true } });
       if (res.path) {
         $("#base-cli-path").value = res.path;
+        markDirty("updream");
         toast("已找到：" + res.path, "ok");
       } else {
         toast("未找到 updream CLI，请手动填写", "error");
@@ -3295,6 +3421,7 @@ async function renderBases(view) {
       const res = await api("/updream/detect", { method: "POST", body: {} });
       if (res.path) {
         $("#base-client-path").value = res.path;
+        markDirty("updream");
         toast("已找到：" + res.path, "ok");
       } else {
         toast("未找到 updream_web.exe，请手动填写", "error");
@@ -3312,6 +3439,7 @@ async function renderBases(view) {
       const clientOk = !!(res.status && res.status.exe_exists);
       $("#updream-path-result").textContent =
         `updream CLI：${cliOk ? "存在" : "未找到"} · 客户端：${clientOk ? "存在" : "未找到"}`;
+      markClean("updream");
       toast(cliOk && clientOk ? "路径已保存" : "已保存，部分路径不存在", cliOk && clientOk ? "ok" : "error");
       setTimeout(() => renderBases($("#view")), 800);
     } catch (err) {
@@ -3330,7 +3458,10 @@ async function renderBases(view) {
     toast("已忽略本次提醒；待导出工作流数量或文件变化后会再次提示", "ok");
   });
   const gotoScan = $("#status-goto-scan");
-  if (gotoScan) gotoScan.addEventListener("click", () => { location.hash = "#/workflows"; });
+  if (gotoScan) gotoScan.addEventListener("click", () => {
+    try { sessionStorage.setItem("updream.chainPane", "models"); } catch (err) { /* 忽略 */ }
+    location.hash = "#/chain";
+  });
   $$("[data-comfy-action]", view).forEach((button) => button.addEventListener("click", async () => {
     const action = button.dataset.comfyAction;
     if (!(await uiConfirm(action === "stop" ? "确定停止 ComfyUI？本地任务会中断。" : "确定重启 ComfyUI？"))) return;
@@ -3344,6 +3475,32 @@ async function renderBases(view) {
       button.disabled = false;
     }
   }));
+
+  const dirtyBadges = {
+    comfy: $("#dirty-comfy"),
+    llm: $("#dirty-llm"),
+    updream: $("#dirty-updream"),
+  };
+  const markDirty = (key) => {
+    const node = dirtyBadges[key];
+    if (node) node.classList.add("on");
+  };
+  const markClean = (key) => {
+    const node = dirtyBadges[key];
+    if (node) node.classList.remove("on");
+  };
+  const watchDirty = (key, selectors) => {
+    selectors.forEach((selector) => {
+      const node = $(selector);
+      if (!node) return;
+      const eventName = node.tagName === "SELECT" ? "change" : "input";
+      node.addEventListener(eventName, () => markDirty(key));
+    });
+  };
+  watchDirty("comfy", ["#base-comfy-url", "#base-comfy-wait", "#base-comfy-dir"]);
+  watchDirty("llm", ["#base-llm-endpoint", "#base-llm-model", "#base-llm-temp",
+    "#base-llm-maxtokens", "#base-llm-timeout"]);
+  watchDirty("updream", ["#base-cli-path", "#base-client-path"]);
 
   $("#btn-test-comfy").addEventListener("click", async () => {
     const badgeNode = $("#test-comfy-badge");
@@ -3376,6 +3533,7 @@ async function renderBases(view) {
         },
       });
       toast("ComfyUI 配置已保存", "ok");
+      markClean("comfy");
       state.overview = null;
       await renderBases($("#view"));
     } catch (err) {
@@ -3394,6 +3552,7 @@ async function renderBases(view) {
 
   $("#btn-comfy-reset").addEventListener("click", () => {
     comfyDirInput.value = COMFY_DEFAULT_DIR;
+    markDirty("comfy");
     setComfyDirHint("已恢复默认目录，点击「保存」后生效。");
   });
 
@@ -3407,6 +3566,7 @@ async function renderBases(view) {
     $("#btn-comfy-pick-go").addEventListener("click", () => {
       openComfyDirBrowser(comfyDirInput.value.trim(), (path) => {
         comfyDirInput.value = path;
+        markDirty("comfy");
         setComfyDirHint(`已选择可用目录：${path}（检测到 run_nvidia_gpu.bat），点击「保存」后生效。`);
       });
     });
@@ -3475,6 +3635,21 @@ async function renderBases(view) {
     if (!endpoint) { toast("请先新增一个服务", "err"); return; }
     openLlmEndpointDialog(endpoint, async () => { await renderBases($("#view")); });
   });
+  $("#base-llm-delete").addEventListener("click", async () => {
+    const endpoint = currentEndpoint();
+    if (!endpoint) { toast("没有可删除的服务", "err"); return; }
+    if (endpoint.builtin) { toast("内置服务不可删除，可编辑或切换到其他服务", "err"); return; }
+    if (!(await uiConfirm(
+      `确定删除服务「${endpoint.name || endpoint.id}」？引用它的提示词模板会回退为跟随系统。`,
+      { title: "删除 LLM 服务", okText: "删除", tone: "danger" }))) return;
+    try {
+      const res = await api("/llm/endpoints/" + encodeURIComponent(endpoint.id), { method: "DELETE" });
+      toast(res.ok ? "服务已删除" : (res.error || "删除失败"), res.ok ? "ok" : "error");
+      if (res.ok) await renderBases($("#view"));
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
   fillBaseLlmModels();
   loadBaseLlmModels(true).catch(() => {});
 
@@ -3526,6 +3701,7 @@ async function renderBases(view) {
         },
       });
       rememberLlmModel(baseModelMemoryKey, endpoint.id, model);
+      markClean("llm");
       toast("运行环境 LLM 配置已保存", "ok");
       state.overview = null;
       await renderBases($("#view"));
@@ -4110,7 +4286,7 @@ async function renderImport(view, embeddedSource) {
         <button class="btn primary sm" id="imp-cli-register">登记选中</button>
       </div>
       <div class="table-wrap" style="margin-top:10px"><table>
-        <thead><tr><th>选择</th><th>模型 Key</th><th>显示名</th><th>类型</th><th>能力</th></tr></thead>
+        <thead><tr><th>选择</th><th>模型 Key</th><th>显示名</th><th>类型</th><th title="取自「传出」映射：标准槽位实际连到的工作流字段">能力</th></tr></thead>
         <tbody>${importState.cliCandidates.map((item, index) => `<tr>
           <td><input type="checkbox" data-cli-cand="${index}" checked></td>
           <td><input data-cli-cand-key="${index}" value="${esc(item.key)}" style="min-width:140px"></td>
@@ -4452,7 +4628,8 @@ function renderImportReport() {
   const box = $("#import-report");
   if (!box) return;
   if (!importState.raw) {
-    box.innerHTML = `<div class="card small muted">尚未选择工作流文件。图片和视频各有一个上传入口，上传后会自动做解析、分类和映射建议。</div>`;
+    box.innerHTML = `<div class="card small muted">尚未选择工作流文件。图片和视频各有一个上传入口，上传后会自动做解析、分类和映射建议。<br>
+      仅支持 ComfyUI「导出（API）」得到的 JSON：UI 格式只记录画布布局与控件值顺序、没有参数名，无法提交执行，会被拒绝并提示重新导出。</div>`;
     return;
   }
   const isCloud = importState.source === "runninghub";
@@ -4476,6 +4653,7 @@ function renderImportReport() {
     return `<div class="warning-item"><span class="dot err"></span><div>
       <div><strong>${esc(item.code || "错误")}</strong> <span class="small muted">${esc(item.title || "")}</span></div>
       <div class="small muted">${esc(item.message || "")}</div>
+      ${item.why ? `<div class="small muted" style="margin-top:3px">${esc(item.why)}</div>` : ""}
       <div class="small muted">解决：${esc(item.hint || "")}</div>
       ${detailText ? `<div class="target" style="margin-top:4px">${detailText}</div>` : ""}
     </div></div>`;
@@ -4621,6 +4799,7 @@ function renderImportReport() {
 /* ---------------- CLI 库 ---------------- */
 
 async function renderCli(view) {
+  cliLibHost = view;
   view.innerHTML = `<div class="empty">正在读取 CLI 模型注册表…</div>`;
   let data = null;
   try {
@@ -4709,7 +4888,6 @@ async function renderCli(view) {
       return `<select data-cli-slot="${esc(slot)}">${options.map((param) =>
         `<option value="${esc(param)}" ${param === current ? "selected" : ""}>${esc(param)}</option>`).join("")}</select>`;
     };
-    const unavailable = `<span class="faint">当前 CLI 链路未转发</span>`;
     const rows = [
       ["text / prompt", "提示词", `<span class="mono">--prompt（固定）</span>`, badge("已接入", "ok")],
       ["images[]", "参考图，按顺序", paramSelect("images", "ref_images"), badge("已接入", "ok")],
@@ -4717,9 +4895,12 @@ async function renderCli(view) {
       ["resolution / megapixels", "分辨率或像素", paramSelect("resolution", "resolution"), badge("已接入", "ok")],
       ["duration", "视频时长", paramSelect("duration", "duration"), badge("已接入", "ok")],
       ["generate_type", "文生视频 / 参考图模式", paramSelect("generate_type", "generate_type"), badge("已接入", "ok")],
-      ["audios[]", "参考音频", unavailable, badge("未接入", "warn")],
-      ["videos[]", "参考视频", unavailable, badge("未接入", "warn")],
-      ["seed", "种子", unavailable, badge("未接入", "warn")],
+      ["audios[]", "参考音频", paramSelect("audios", "ref_audios"),
+        slotMap.audios ? badge("已接入", "ok") : badge("未配置", "warn")],
+      ["videos[]", "参考视频", paramSelect("videos", "ref_videos"),
+        slotMap.videos ? badge("已接入", "ok") : badge("未配置", "warn")],
+      ["seed", "种子", paramSelect("seed", "seed"),
+        slotMap.seed ? badge("已接入", "ok") : badge("未配置", "warn")],
     ];
     const body = `
       <dl class="kv">
@@ -4733,7 +4914,7 @@ async function renderCli(view) {
         <dt>说明</dt><dd>${esc(item.notes || "-")}</dd>
       </dl>
       <div class="section-title">UPdream 数据槽位 → CLI 参数 <span class="line"></span></div>
-      <div class="small muted">提示词固定走 <span class="mono">--prompt</span>；其余槽位可选择写入 <span class="mono">--param</span> 的参数名。未接入的槽位当前不会转发。</div>
+      <div class="small muted">提示词固定走 <span class="mono">--prompt</span>；其余槽位可选择写入 <span class="mono">--param</span> 的参数名。参考视频/音频与种子仅在填写参数名后转发，模型不支持时会自动去掉重试。</div>
       <div class="table-wrap" style="margin-top:10px"><table class="small">
         <thead><tr><th>UPdream 数据</th><th>说明</th><th>CLI 参数</th><th>状态</th></tr></thead>
         <tbody>${rows.map((row) => `<tr>
@@ -4761,7 +4942,7 @@ async function renderCli(view) {
         await api("/cli/models", { method: "POST", body: { key: item.key, slot_map } });
         toast("CLI 槽位映射已保存", "ok");
         closeModal();
-        await renderCli($("#view"));
+        await renderCli(cliLibHost || $("#view"));
       } catch (err) {
         toast(err.message, "error");
         button.disabled = false;
@@ -4782,7 +4963,7 @@ async function renderCli(view) {
       : "该平台还没有模型；确认 CLI 已安装并有可用模型后刷新本页";
     const table = items.length ? `
       <div class="table-wrap"><table>
-        <thead><tr><th>名称</th><th>类型</th><th>来源</th><th>能力</th><th></th></tr></thead>
+        <thead><tr><th>名称</th><th>类型</th><th>来源</th><th title="取自「传出」映射：标准槽位实际连到的工作流字段">能力</th><th></th></tr></thead>
         <tbody>${items.map((item) => modelRow(item, "probe")).join("")}</tbody>
       </table></div>` : `<div class="empty">${emptyText}</div>`;
     const probeButton = platform.id === "updream"
@@ -4819,7 +5000,7 @@ async function renderCli(view) {
       <div class="card-sub">已通过映射校验、手动启用或已被端口引用的 CLI 模型；可安全接入生成任务。</div>
       ${availableModels.length ? `
         <div class="table-wrap"><table>
-          <thead><tr><th>名称</th><th>类型</th><th>来源</th><th>能力</th><th></th></tr></thead>
+          <thead><tr><th>名称</th><th>类型</th><th>来源</th><th title="取自「传出」映射：标准槽位实际连到的工作流字段">能力</th><th></th></tr></thead>
           <tbody>${availableModels.map((item) => modelRow(item, "available")).join("")}</tbody>
         </table></div>` : `<div class="empty">暂无可用模型：到「模型探测」对模型点击「测试链接」，映射校验通过后会自动出现在这里。</div>`}
     </div>`;
@@ -4975,7 +5156,7 @@ async function renderCli(view) {
       try {
         await api("/cli/models/" + encodeURIComponent(key), { method: "DELETE" });
         toast("CLI 模型已删除", "ok");
-        await renderCli($("#view"));
+        await renderCli(cliLibHost || $("#view"));
       } catch (err) {
         toast(err.message, "error");
       }
@@ -5279,55 +5460,24 @@ async function renderSettings(view, embedded) {
   const interpModelOptions = (interpModels.length ? interpModels : [rtxModel]).map((item) =>
     `<option value="${esc(item.id)}" ${item.id === interpModel.id ? "selected" : ""}>${esc(item.id === "rtx" ? "RTX" : (item.label || item.id))}</option>`).join("");
 
-  const cloudKeys = ["rtx_sr", "rtx_interp", "rtx_sr_interp", "seedvr2", "relayvsr"];
-  const cloudConfigured = cloudKeys.filter((key) => cloudIds[key]).length;
-  const modelLabel = model.id === "rtx" ? "RTX" : (model.label || model.id);
-  const interpLabel = interpModel.id === "rtx" ? "RTX" : (interpModel.label || interpModel.id);
-
   view.innerHTML = `
-    ${sectionHead("超分 / 插帧概览", "超分与插帧分别保存参数；每个端口通过自身的「超分 / 插帧」开关决定是否启用，云端端口会自动使用云端工作流。")}
-    ${overviewTiles([
-      {
-        name: "超分模型",
-        value: modelLabel,
-        desc: "当前编辑的超分模型；每个模型独立保存一套参数。",
-        meta: `可选 ${models.length} 个模型`,
-      },
-      {
-        name: "超分参数",
-        value: upscaleFields.length,
-        desc: "缩放方式、倍率或目标尺寸等；由端口上的「超分」开关启用。",
-        meta: "修改后点击保存生效",
-      },
-      {
-        name: "插帧参数",
-        value: interpFields.length,
-        desc: "帧率倍率与补帧质量；由端口上的「插帧」开关启用。",
-        meta: `当前模型 ${interpLabel}`,
-      },
-      {
-        name: "云端工作流",
-        value: `${cloudConfigured}/${cloudKeys.length}`,
-        tone: cloudConfigured === cloudKeys.length ? "ok" : (cloudConfigured ? "warn" : ""),
-        badge: badge(cloudConfigured ? "部分已配置" : "使用默认", cloudConfigured ? "warn" : "off"),
-        desc: "RunningHub 云端超分 / 补帧工作流 ID；留空时使用默认值。",
-        meta: cloudConfigured ? "部分能力使用自定义 ID" : "全部使用默认工作流",
-      },
-    ])}
-    <div class="grid cols-3" style="align-items:start;margin-top:14px">
+    ${sectionHead("超分 / 插帧概览", "每个端口通过自身「超分 / 插帧」开关启用，并在端口列表里选择执行位置：RTX(云端) 走 RunningHub，RTX(本地) 走本机 ComfyUI。")}
+    <div class="grid cols-3 settings-grid">
       <div class="card" id="set-upscale-card">
         <div class="card-head">
           <div>
             <div class="card-title">超分参数</div>
-            <div class="card-sub">缩放方式决定下方显示「缩放倍数」或「目标宽 / 目标高」；由端口「超分」开关启用。</div>
+            <div class="card-sub">由端口「超分」开关启用；缩放方式决定显示倍数或目标尺寸。</div>
           </div>
         </div>
-        <div class="field">
-          <label>超分模型</label>
-          <select id="set-model">${modelOptions}</select>
+        <div class="grid settings-fields">
+          <div class="field">
+            <label>超分模型</label>
+            <select id="set-model">${modelOptions}</select>
+          </div>
+          ${upscaleFieldsHtml}
         </div>
-        <div class="grid settings-fields">${upscaleFieldsHtml}</div>
-        <div style="display:flex;justify-content:flex-end;margin-top:12px">
+        <div class="settings-actions">
           <button class="btn primary" id="set-save">保存超分参数</button>
         </div>
       </div>
@@ -5335,15 +5485,17 @@ async function renderSettings(view, embedded) {
         <div class="card-head">
           <div>
             <div class="card-title">插帧参数</div>
-            <div class="card-sub">帧率倍率与补帧质量；由端口「插帧」开关启用。</div>
+            <div class="card-sub">由端口「插帧」开关启用；帧率倍率与补帧质量。</div>
           </div>
         </div>
-        <div class="field">
-          <label>插帧模型</label>
-          <select id="set-interp-model">${interpModelOptions}</select>
+        <div class="grid settings-fields">
+          <div class="field">
+            <label>插帧模型</label>
+            <select id="set-interp-model">${interpModelOptions}</select>
+          </div>
+          ${interpFieldsHtml}
         </div>
-        <div class="grid settings-fields">${interpFieldsHtml}</div>
-        <div style="display:flex;justify-content:flex-end;margin-top:12px">
+        <div class="settings-actions">
           <button class="btn primary" id="set-save-interp">保存插帧参数</button>
         </div>
       </div>
@@ -5351,11 +5503,11 @@ async function renderSettings(view, embedded) {
         <div class="card-head">
           <div>
             <div class="card-title">云端工作流 ID</div>
-            <div class="card-sub">RunningHub 上对应的超分 / 补帧工作流；留空则使用默认值。</div>
+            <div class="card-sub">RunningHub 对应的超分 / 补帧工作流；留空使用默认值。</div>
           </div>
         </div>
         <div class="grid settings-fields">${cloudFields}</div>
-        <div style="display:flex;justify-content:flex-end;margin-top:12px">
+        <div class="settings-actions">
           <button class="btn" id="set-save-cloud">保存云端 ID</button>
         </div>
       </div>
@@ -5446,7 +5598,8 @@ const backupState = {
   exportBundle: null,
   importBundle: null,
   sets: null,
-  exportSections: { workflows: true, cli: true, ports: true, templates: true },
+  exportSections: { workflows: true, cli: true, ports: true, templates: true,
+    standards: true, updream_models: true },
 };
 
 function backupCounts(bundle) {
@@ -5717,7 +5870,7 @@ async function renderBackup(view) {
           <button class="btn sm ghost" id="bk-refresh" type="button">刷新预览</button>
         </div>
         <div class="check-row" style="display:flex;flex-wrap:wrap;gap:14px;padding:0 18px 12px">
-          ${[["workflows", "工作流（含注册表）"], ["cli", "CLI 平台与模型"], ["ports", "端口绑定"], ["templates", "提示词模板"]]
+          ${[["workflows", "工作流（含注册表）"], ["cli", "CLI 平台与模型"], ["ports", "端口绑定"], ["templates", "提示词模板"], ["standards", "标准中间层"], ["updream_models", "UPdream 模型模板"]]
             .map(([key, label]) => `<label class="check-line"><input type="checkbox" data-bk-section="${key}" ${backupState.exportSections[key] ? "checked" : ""}> ${label}</label>`).join("")}
         </div>
         <div id="bk-export-preview"><div class="loading">读取中…</div></div>
@@ -5863,8 +6016,9 @@ async function renderBackup(view) {
       });
       const counts = result.imported || {};
       const skipped = (counts.skipped || 0) + (counts.skipped_registry || 0)
-        + (counts.skipped_ports || 0) + (counts.skipped_templates || 0);
-      toast(`导入完成：工作流 ${counts.workflows || 0} · 端口 ${counts.ports || 0} · 模板 ${counts.templates || 0} · 注册表 ${counts.registry || 0} · CLI 模型 ${counts.cli_models || 0} · 跳过 ${skipped}`, "ok");
+        + (counts.skipped_ports || 0) + (counts.skipped_templates || 0)
+        + (counts.skipped_standards || 0) + (counts.skipped_updream_models || 0);
+      toast(`导入完成：工作流 ${counts.workflows || 0} · 端口 ${counts.ports || 0} · 模板 ${counts.templates || 0} · 注册表 ${counts.registry || 0} · CLI 模型 ${counts.cli_models || 0} · 标准/模型 ${(counts.standards || 0) + (counts.updream_models || 0)} · 跳过 ${skipped}`, "ok");
       backupState.importBundle = null;
       $("#bk-import-badge").innerHTML = badge("已导入", "ok");
       $("#bk-import-preview").innerHTML = `<div class="hint">已执行导入。可重新选择文件再次预览。</div>`;
@@ -5885,7 +6039,7 @@ function renderHelp(view) {
     ["E_NO_COMFY", "ComfyUI 不可达", "运行状态页启动 ComfyUI"],
     ["E_NODE_MISSING", "缺少自定义节点", "安装节点包后重启 ComfyUI"],
     ["E_MODEL_MISSING", "缺少模型文件", "在 ComfyUI 导入页勾选模型迁移，关联或复制"],
-    ["E_MAPPING_FAILED", "映射槽位不完整", "补齐提示词/尺寸/时长/参考图映射"],
+    ["E_MAPPING_FAILED", "映射槽位不完整", "到参数链路补齐提示词/尺寸/时长/参考图映射"],
     ["E_NO_CLOUD", "RunningHub 未就绪", "配置 Key 并填写云端工作流 ID"],
     ["E_RUN_FAILED", "实跑失败", "按 OOM / dtype / 节点错误处理"],
     ["E_PORT_DISABLED", "端口已停用", "到端口管理启用"],
@@ -5894,28 +6048,70 @@ function renderHelp(view) {
     ["E_PORT_WF", "端口绑定的工作流不可用", "重新选择默认工作流"],
   ];
   view.innerHTML = `
-    <div class="diag-section-desc" style="margin-top:-4px">这里说明控制台的作用、端口配置与完整运行流程；遇到错误时可对照末尾的错误码表排查。</div>
+    <div class="diag-section-desc" style="margin-top:-4px">这里说明控制台的作用、七个页面的分工与完整配置流程；遇到错误时可对照末尾的错误码表排查。</div>
     <div class="section-title">这是什么 <span class="line"></span></div>
     <div class="card">
-      <div class="small muted">本机 HTTP 中转：UPdream 把生成请求发到端口，端口再翻译给本机 ComfyUI（免费、串行）、RunningHub 云端（计费、可并发）或本机 updream CLI。同一套代理代码跑多个端口，每个端口绑定一条工作流和一种协议（视频异步 / 图片同步）。</div>
+      <div class="small muted">本机 HTTP 中转：UPdream 把生成请求发到业务端口，端口再翻译给本机 ComfyUI（免费、串行）、RunningHub 云端（计费、可并发）或本机 updream CLI。同一套代理代码跑多个端口，每个端口绑定一条工作流和一种协议（视频异步 / 图片同步）。</div>
       <div class="small muted" style="margin-top:6px">一键启动：<span class="mono">start_all.bat</span>（ComfyUI + 全部已启用端口）；只开控制台：<span class="mono">start_updream_console.bat</span>。</div>
-      <div class="small muted" style="margin-top:6px">控制台只读写配置和做测试，不代替业务端口；在「端口管理」改完设置后，重启对应端口才生效。</div>
+      <div class="small muted" style="margin-top:6px">控制台只读写配置和做测试，不代替业务端口；在「端口管理」改完设置后，重启对应端口才生效。生成流量永远不经过 8010。</div>
+      <div class="small muted" style="margin-top:6px">长视频入口已下线（访问 <span class="mono">#/longvideo</span> 只显示存档提示），普通视频/图片生成与参数链路不受影响。</div>
+    </div>
+    <div class="section-title">左侧导航 <span class="line"></span></div>
+    <div class="card" style="padding:0">
+      <div class="table-wrap" style="border:0;border-radius:12px"><table><thead><tr><th>入口</th><th>用途</th></tr></thead><tbody>
+        <tr><td class="mono small">01 运行状态</td><td class="small muted">ComfyUI、LLM、RunningHub Key、Updream 路径与端口监听总览；启动/停止底座，自动探测 CLI 与客户端路径。</td></tr>
+        <tr><td class="mono small">02 端口管理</td><td class="small muted">增删改端口、勾选本地/云端/CLI 后端、绑定工作流、设置提示词/超分/插帧、拖动排序；每行可直接跳「链路」。</td></tr>
+        <tr><td class="mono small">03 参数链路</td><td class="small muted">核心页面：一个端口一条参数链路，调参数、接处理节点、维护提示词模板、管理三个工作流库、设置后处理。</td></tr>
+        <tr><td class="mono small">04 控制台</td><td class="small muted">ComfyUI、各业务端口与汇总日志，支持切换日志源、行数、自动刷新与复制。</td></tr>
+        <tr><td class="mono small">05 诊断</td><td class="small muted">健康总览、配置校验、端口健康表、原始诊断数据与 AI 诊断助手。</td></tr>
+        <tr><td class="mono small">06 备份迁移</td><td class="small muted">导出/导入生成资源（工作流、端口、模板、CLI、标准中间层、UPdream 模型模板）。</td></tr>
+        <tr><td class="mono small">07 帮助</td><td class="small muted">本页。</td></tr>
+      </tbody></table></div>
+    </div>
+    <div class="section-title">参数链路（03） <span class="line"></span></div>
+    <div class="card">
+      <div class="small muted">1. 顶部「运行位置」六链路带置顶吸附：01 客户端 → 02 参数处理 → 03 提示词优化 → 04 生成 → 05 超分/插帧 → 06 回传。02/03/04/05 可点，本身就是导航，没有额外标签栏。</div>
+      <div class="small muted" style="margin-top:6px">2. 02 参数处理页：一条合并工具条（端口选择、媒体/后端、模型、参数处理开关、筛选、保存），下面是参数卡片。每张卡三段：① UPdream 参数 → ② 处理节点 → ③ ComfyUI 字段 / CLI 参数，拖动端点即可接线；底部「后处理 · 超分 / 插帧」折叠卡可直接选方案并调参数。</div>
+      <div class="small muted" style="margin-top:6px">3. 03 提示词优化：维护视频/图片提示词模板，可选择模板 LLM 端点与规则文件；模板选择后立即用于该端口。</div>
+      <div class="small muted" style="margin-top:6px">4. 04 生成：三个工作流库（ComfyUI / RunningHub / CLI）。导入、扫描、绑定、模型迁移都在这里；原「模型管理」已并入本站点。</div>
+      <div class="small muted" style="margin-top:6px">5. 05 超分/插帧：通用级参数面板；切到 03/04/05 时顶部不显示端口选择行，切回 02 恢复。</div>
+      <div class="small muted" style="margin-top:6px">6. 提示词行末尾有只读「LLM 优化」节点；点它可跳到 03 模板面板。参数处理开关按端口生效，失败自动回退原值。</div>
+    </div>
+    <div class="section-title">端口管理（02） <span class="line"></span></div>
+    <div class="card">
+      <div class="small muted">每行一个端口：拖动行首手柄排序；端口列显示在线状态；操作列「链路 / API / 删除」。「链路」跳到该端口的参数链路，「API」切换协议，「删除」移除端口。</div>
+      <div class="small muted" style="margin-top:6px">表头分隔线可拖动调整列宽（双击恢复默认，宽度存在浏览器本地）；右上角可新增端口、导入到 UPdream、同步到 UPdream。</div>
+      <div class="small muted" style="margin-top:6px">图片端口支持「生成数量」（OpenAI n / count / num_images，1–10，默认串行；云端按张计费）；视频端口按协议固定 1 条。</div>
+    </div>
+    <div class="section-title">控制台与诊断 <span class="line"></span></div>
+    <div class="card">
+      <div class="small muted">控制台汇总 12 个日志源（ComfyUI + 各业务端口 + 汇总日志）：可切换日志源、200/500/1000/2000 行、手动刷新、2.5 秒自动刷新、一键复制。端口日志在端口由 8010 启动后生成。</div>
+      <div class="small muted" style="margin-top:6px">诊断页先看健康总览（ComfyUI / 生成端口 / LLM / 配置校验），再看端口健康表和配置问题；底部可展开原始诊断 JSON。AI 诊断助手会带健康快照（可选最近日志），涉及重启/停止会二次确认。</div>
+      <div class="small muted" style="margin-top:6px">LLM「测试连接」会做一次真实对话请求（不只看 /models）；失败时先检查 Key 与端点地址。</div>
+    </div>
+    <div class="section-title">备份迁移（06） <span class="line"></span></div>
+    <div class="card">
+      <div class="small muted">备份用于在工作区之间迁移生成资源：勾选分类（工作流、CLI、端口、提示词模板、标准中间层、UPdream 模型模板）→ 先预览 → 下载 JSON；导入时先校验并预览新增/覆盖项，确认后才写入。关闭「覆盖」时已存在的条目会跳过，重复导入是安全的。</div>
     </div>
     <div class="section-title">当前端口 <span class="line"></span></div>
     <div class="diag-section-desc">来自「端口管理」的实时配置。增删改、拖动排序都在那里；视频 / 图片端口会自动分类。</div>
     <div class="card" style="padding:0">
       <div class="table-wrap" id="help-ports" style="border:0;border-radius:12px"><div class="loading">读取端口…</div></div>
     </div>
-    <div class="section-title">整体运行流程 <span class="line"></span></div>
+    <div class="section-title">首次配置流程 <span class="line"></span></div>
     <div class="diag-section-desc">按 01 → 05 的顺序完成配置；底座不通时，后续的工作流导入与端口任务都无法正常校验。</div>
     <div class="card">
       <div class="roadmap">
-        <div class="roadmap-item"><div class="roadmap-phase">01</div><div><strong>配底座</strong><div class="small muted">ComfyUI 地址/目录、运行环境 LLM（运行状态页，用于导入映射）、RunningHub Key；提示词优化 LLM 在「端口管理 → 提示词优化模板」里单独配。底座不通，后面都无法校验。</div></div></div>
-        <div class="roadmap-item"><div class="roadmap-phase">02</div><div><strong>导工作流</strong><div class="small muted">上传 API JSON → 规则+LLM 映射 → 静态/实跑校验 → 发布到 ComfyUI 或 RunningHub 工作流库；CLI 模型在 CLI 导入登记。</div></div></div>
-        <div class="roadmap-item"><div class="roadmap-phase">03</div><div><strong>绑端口</strong><div class="small muted">每个端口决定协议和任务类型；勾选本地/云端/CLI 并绑定对应工作流，再选长视频、提示词、超分、插帧模板。</div></div></div>
-        <div class="roadmap-item"><div class="roadmap-phase">04</div><div><strong>接任务</strong><div class="small muted">UPdream 把生成任务发到端口；端口按配置优化提示词、跑长视频拆段，再把任务提交给 ComfyUI / RunningHub / CLI。</div></div></div>
-        <div class="roadmap-item"><div class="roadmap-phase">05</div><div><strong>回传</strong><div class="small muted">结果按端口协议回传；超分/插帧在生成后单独执行；任务终态清理后端记忆。</div></div></div>
+        <div class="roadmap-item"><div class="roadmap-phase">01</div><div><strong>配底座</strong><div class="small muted">运行状态：ComfyUI 地址/目录、运行环境 LLM（提示词模板「跟随系统」默认用它）、RunningHub Key、Updream 客户端/CLI 路径自动探测。</div></div></div>
+        <div class="roadmap-item"><div class="roadmap-phase">02</div><div><strong>备工作流</strong><div class="small muted">03 参数链路 → 04 生成：导入 ComfyUI API JSON、扫描工作流、登记 CLI 模型；发布到 ComfyUI 或 RunningHub 工作流库。</div></div></div>
+        <div class="roadmap-item"><div class="roadmap-phase">03</div><div><strong>绑端口</strong><div class="small muted">02 端口管理：新建或编辑端口，选择协议，勾选本地/云端/CLI，绑定工作流并选择提示词、超分、插帧；拖动排序整理入口。</div></div></div>
+        <div class="roadmap-item"><div class="roadmap-phase">04</div><div><strong>调链路</strong><div class="small muted">03 参数链路 02 站点：逐项确认 UPdream 参数、处理节点与后端字段；缺映射时按提示接线，保存后重启该端口生效。</div></div></div>
+        <div class="roadmap-item"><div class="roadmap-phase">05</div><div><strong>接任务</strong><div class="small muted">UPdream 把生成任务发到端口；端口按配置优化提示词，再提交给 ComfyUI / RunningHub / CLI。结果按协议回传，超分/插帧在生成后执行。排查看 04 控制台与 05 诊断。</div></div></div>
       </div>
+    </div>
+    <div class="section-title">提示词优化与 Key <span class="line"></span></div>
+    <div class="card">
+      <div class="small muted">提示词优化按端口配置（开关 + 模板），引擎可选 RunningHub 云端 LLM、LM Studio 或 ComfyUI 本地 LLM；优化失败自动回退原文，不影响出图/出片。需要有效 Key：用户级文件 <span class="mono">~/.runninghub/keys.json</span> 的 <span class="mono">enterprise</span>（LLM）与 <span class="mono">consumer</span>（业务），不要把 Key 写进项目文件。</div>
     </div>
     <div class="section-title">调试与错误码 <span class="line"></span></div>
     <div class="diag-section-desc">以下是常见错误码与处理方向，正常使用只需按上面的流程操作。</div>
@@ -5980,22 +6176,6 @@ async function boot() {
   await navigate();
 }
 
-(function initNavGroup() {
-  const group = $("#nav-group-env");
-  const sub = $("#nav-sub-env");
-  if (!group || !sub) return;
-  let collapsed = localStorage.getItem("navEnvCollapsed") === "1";
-  const apply = () => {
-    sub.classList.toggle("collapsed", collapsed);
-    group.classList.toggle("collapsed", collapsed);
-  };
-  apply();
-  group.addEventListener("click", () => {
-    collapsed = !collapsed;
-    localStorage.setItem("navEnvCollapsed", collapsed ? "1" : "0");
-    apply();
-  });
-})();
 
 $("#btn-refresh").addEventListener("click", () => {
   refreshHealth();
@@ -6007,4 +6187,1244 @@ $("#theme-toggle").addEventListener("click", () => {
   applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 });
 
+window.addEventListener("resize", () => {
+  if (typeof window.__udPaintWires === "function") window.__udPaintWires();
+  if (typeof window.__mapPaintWires === "function") window.__mapPaintWires();
+});
+
 boot();
+
+/* ---------------- 流水线编排（卡片 + 泳道 + 调参面板） ---------------- */
+
+const PIPE_LANES = [
+  { kind: "adapter", label: "入参 / 出参适配", hint: "解析请求、选择模型、构建后端参数" },
+  { kind: "processor", label: "参数处理", hint: "提示词优化、素材入站等生成前处理" },
+  { kind: "executor", label: "任务执行", hint: "提交与轮询，可切换 RunningHub / ComfyUI / CLI" },
+  { kind: "post", label: "生成后处理", hint: "合并、超分、插帧等（暂无已注册步骤）" },
+];
+
+const PIPE_SAMPLE_BODY = {
+  content: [{ type: "text", text: "一只橘猫在草地上奔跑，电影感镜头" }],
+  ratio: "9:16",
+  duration: 5,
+};
+
+const PIPE_POLICY_LABELS = {
+  abort: "中止请求",
+  fallback: "回退继续",
+  skip: "跳过该步",
+};
+
+// 参数处理面板：槽位 -> 上下文路径（与 updream_core/pipeline_steps.py 保持一致）
+const PIPE_SLOT_PATHS = {
+  prompt: "prompt.final",
+  ratio: "request.ratio",
+  duration: "request.duration",
+  resolution: "request.resolution",
+  megapixels: "request.megapixels",
+  seed: "prompt.seed",
+  reference_images: "media.images",
+  reference_videos: "media.videos",
+  reference_audios: "media.audios",
+};
+
+const PIPE_PARAM_GROUPS = {
+  prompt: "提示词",
+  media: "媒体",
+  dimension: "尺寸 / 比例 / 像素",
+  generation: "生成",
+  output: "输出",
+  capability: "能力",
+  other: "其它",
+};
+
+// 每个参数可添加的处理动作；transform 表示只登记换算方式、由后端构建时执行
+const PIPE_PARAM_OPS = {
+  prompt: [
+    { id: "trim", label: "去除首尾空白", effect: "value",
+      desc: "清掉提示词前后的空白与换行，不改变正文。" },
+    { id: "prefix", label: "加前缀", effect: "value",
+      desc: "在提示词前拼接固定文本（已存在则不重复）。",
+      params: [{ key: "text", label: "前缀", type: "text", placeholder: "如：电影感画面，" }] },
+    { id: "suffix", label: "加后缀", effect: "value",
+      desc: "在提示词末尾拼接固定文本（已存在则不重复）。",
+      params: [{ key: "text", label: "后缀", type: "text", placeholder: "如：，超清细节" }] },
+  ],
+  ratio: [
+    { id: "ratio_comfy", label: "比例→ComfyUI 标签", effect: "transform",
+      desc: "构建本地工作流时写入「16:9 (Widescreen)」这类标签；标准层原值不变，只换算一次。" },
+    { id: "default", label: "默认比例", effect: "value",
+      desc: "输入为空时使用默认比例。",
+      params: [{ key: "value", label: "默认值", type: "text", placeholder: "16:9" }] },
+  ],
+  duration: [
+    { id: "sec_frames", label: "秒→帧", effect: "transform",
+      desc: "构建时按工作流 fps（默认 24）换算为帧；标准层仍是秒，不会二次换算。" },
+    { id: "clamp", label: "时长钳制", effect: "value",
+      desc: "把时长限制在最小/最大秒数之间。",
+      params: [
+        { key: "min", label: "最小（秒）", type: "number", placeholder: "1" },
+        { key: "max", label: "最大（秒）", type: "number", placeholder: "15" },
+      ] },
+    { id: "default", label: "默认时长", effect: "value",
+      desc: "输入为空时使用默认秒数。",
+      params: [{ key: "value", label: "默认值（秒）", type: "number", placeholder: "5" }] },
+  ],
+  resolution: [
+    { id: "default", label: "默认分辨率", effect: "value",
+      desc: "输入为空时使用默认画质档位。",
+      params: [{ key: "value", label: "默认值", type: "text", placeholder: "720p" }] },
+  ],
+  megapixels: [
+    { id: "res_mp", label: "分辨率→像素", effect: "transform",
+      desc: "构建时按 480p/720p/1080p 或 1k/2k/4k 档位换算百万像素。" },
+    { id: "size_mp", label: "尺寸→像素", effect: "transform",
+      desc: "构建时把 1024x1024 这类尺寸换算成百万像素。" },
+    { id: "clamp", label: "像素钳制", effect: "value",
+      desc: "把百万像素限制在最小/最大值之间。",
+      params: [
+        { key: "min", label: "最小值", type: "number", placeholder: "0.1" },
+        { key: "max", label: "最大值", type: "number", placeholder: "4" },
+      ] },
+    { id: "default", label: "默认像素", effect: "value",
+      desc: "输入为空时使用默认百万像素。",
+      params: [{ key: "value", label: "默认值", type: "number", placeholder: "1.0" }] },
+  ],
+  seed: [
+    { id: "default", label: "默认种子", effect: "value",
+      desc: "输入为空时使用固定种子，便于复现。",
+      params: [{ key: "value", label: "种子", type: "number", placeholder: "12345" }] },
+  ],
+  reference_images: [
+    { id: "limit", label: "数量上限", effect: "value",
+      desc: "只保留前 N 张参考图。",
+      params: [{ key: "max", label: "上限", type: "number", placeholder: "4" }] },
+    { id: "dedupe", label: "去重", effect: "value", desc: "按 URL 保序去重。" },
+  ],
+  reference_videos: [
+    { id: "limit", label: "数量上限", effect: "value",
+      desc: "只保留前 N 个参考视频。",
+      params: [{ key: "max", label: "上限", type: "number", placeholder: "3" }] },
+    { id: "dedupe", label: "去重", effect: "value", desc: "按 URL 保序去重。" },
+  ],
+  reference_audios: [
+    { id: "limit", label: "数量上限", effect: "value",
+      desc: "只保留前 N 个参考音频。",
+      params: [{ key: "max", label: "上限", type: "number", placeholder: "3" }] },
+    { id: "dedupe", label: "去重", effect: "value", desc: "按 URL 保序去重。" },
+  ],
+};
+
+
+/* ---------------- 执行流程（七阶段执行链路） ---------------- */
+
+const FLOW_STAGES = [
+  {
+    key: "ingest", no: "01", label: "入参",
+    hint: "解析请求体为统一入参：提示词、素材、画幅、时长",
+    types: ["ingest.request"],
+    contract: {
+      type: "ingest.request",
+      inputs: ["request.body"],
+      outputs: ["input.prompt_raw", "request.ratio", "request.duration"],
+    },
+  },
+  {
+    key: "mapping", no: "02", label: "映射",
+    hint: "参数与 UpComfyUI 内置参数的对应关系：模型、工作流、字段映射",
+    types: ["route.model", "emit.cloud_nodes", "emit.comfy_workflow"],
+    contract: {
+      type: "mapping.*（后端待接入）",
+      inputs: ["request.models", "request.port_config", "prompt.final", "media.images"],
+      outputs: ["routing.model", "backend_payload"],
+    },
+  },
+  {
+    key: "process", no: "03", label: "处理",
+    hint: "前处理：提示词优化、图片压缩/缩放/识别、视频与音频拆分、素材入站",
+    types: ["media.ingest", "process.prompt_enhance"],
+    contract: {
+      type: "process.*",
+      inputs: ["input.prompt_raw", "media.images"],
+      outputs: ["prompt.final", "media.image_names"],
+    },
+  },
+  {
+    key: "submit", no: "04", label: "提交",
+    hint: "组装后端参数，提交 UpComfyUI / RunningHub 任务",
+    types: ["execute.submit"],
+    contract: {
+      type: "execute.submit",
+      inputs: ["backend_payload", "routing"],
+      outputs: ["meta.handle", "meta.status"],
+    },
+  },
+  {
+    key: "execute", no: "05", label: "执行",
+    hint: "ComfyUI / RunningHub 工作流运行并轮询结果",
+    types: ["execute.poll"],
+    contract: {
+      type: "execute.poll",
+      inputs: ["meta.handle"],
+      outputs: ["artifact.video_url", "meta.status"],
+    },
+  },
+  {
+    key: "post", no: "06", label: "后处理",
+    hint: "后处理：超分插帧、合并、转存（内置 ComfyUI 工作流）",
+    types: [],
+    contract: {
+      type: "post.*（后端待接入）",
+      inputs: ["artifact.raw"],
+      outputs: ["artifact.final"],
+    },
+  },
+  {
+    key: "return", no: "07", label: "回传",
+    hint: "按端口协议组装并返回最终结果",
+    types: [],
+    contract: {
+      type: "return.*（后端待接入）",
+      inputs: ["artifact.final", "meta.status"],
+      outputs: ["HTTP response"],
+    },
+  },
+];
+
+const FLOW_MODE_LABELS = { off: "关闭", shadow: "影子对照", active: "正式执行" };
+
+// 内置能力：全部以 ComfyUI 工作流承载，作为 03 处理（前处理）/ 06 后处理 的步骤。
+const FLOW_BUILTINS = {
+  process: [
+    { name: "图片压缩", summary: "按格式与质量压缩输入图片", workflow: "builtin.image_compress" },
+    { name: "分辨率调整", summary: "按目标边长或画幅等比缩放", workflow: "builtin.image_resize" },
+    { name: "图片二次处理", summary: "基于内置工作流的重绘 / 修复", workflow: "builtin.image_edit" },
+    { name: "提示词优化", summary: "LLM 改写并清洗提示词", workflow: "process.prompt_enhance", ready: true },
+    { name: "视频拆分", summary: "按镜头或时长拆分为片段", workflow: "builtin.video_split" },
+    { name: "音频拆分", summary: "分离人声 / 背景或按段切分", workflow: "builtin.audio_split" },
+    { name: "图片识别", summary: "识别主体、标签与参考素材", workflow: "builtin.image_recognize" },
+  ],
+  post: [
+    { name: "超分插帧", summary: "放大分辨率并补帧后回传", workflow: "builtin.upscale_interp" },
+  ],
+};
+
+
+/* ---------------- 参数链路（传入 + 处理 + 传出 合并页） ---------------- */
+
+// 单页四段：① 模型参数 ② 标准槽位 ③ 处理节点 ④ 后端目标。一行一个槽位，就地编辑。
+async function renderChain(view, portParam) {
+  let ports = [];
+  let models = [];
+  let settings = null;
+  let pipelinesDoc = { pipelines: [], bindings: {} };
+  let runtime = { mode: "active", backends: ["cloud", "local"], ports: [] };
+  let portId = portParam || "";
+  let catalog = null;
+  let modelKey = "";
+  let modelMapping = {};
+  let bindings = {};
+  let cleared = new Set();
+  let rules = [];
+  let post = { upscale: "off", interp: "off" };
+  let postOpen = false;
+  let dirty = { model: false, out: false, rules: false, post: false };
+  let openSlot = "";
+  let filter = "active";
+  let busy = false;
+  let mainEl = null;
+
+  const clone = (value) => JSON.parse(JSON.stringify(value == null ? {} : value));
+  const dirtyAny = () => dirty.model || dirty.out || dirty.rules || dirty.post;
+  const portOf = () => ports.find((p) => String(p.id) === String(portId)) || null;
+  const modelOf = (key) => models.find((m) => m.key === key) || null;
+  const media = () => (catalog && catalog.port && catalog.port.type === "image" ? "image" : "video");
+  const isCli = () => Boolean(catalog && catalog.mode === "cli");
+  const slots = () => {
+    const standards = (catalog && catalog.standards) || {};
+    const byMedia = (standards.media || {})[media()] || {};
+    return byMedia.slots || [];
+  };
+  const params = () => (modelOf(modelKey) || {}).params || [];
+  const nodes = () => ((catalog && catalog.capabilities) || {}).nodes || [];
+  const cliParams = () => ((catalog && catalog.capabilities) || {}).cli_params || [];
+  const boundPipeline = () => {
+    const id = ((pipelinesDoc.bindings || {})[String(portId)]) || "";
+    return (pipelinesDoc.pipelines || []).find((item) => item.id === id) || null;
+  };
+  const runtimeEnabled = () => {
+    const list = (runtime.ports || []).map(String);
+    return !list.length || list.indexOf(String(portId)) >= 0;
+  };
+
+  const slotLabel = (key) => {
+    const hit = slots().find((slot) => slot.key === key);
+    return (hit && (hit.label || hit.key)) || key || "";
+  };
+  const ruleOf = (key) => rules.find((rule) => rule && rule.slot === key) || null;
+  const opsOf = (key) => {
+    const rule = ruleOf(key);
+    return (rule && rule.ops) || [];
+  };
+  const ensureRule = (key) => {
+    let rule = ruleOf(key);
+    if (!rule) {
+      rule = { slot: key, enabled: true, ops: [] };
+      rules.push(rule);
+    }
+    return rule;
+  };
+  const opDef = (key, opId) => (PIPE_PARAM_OPS[key] || []).find((item) => item.id === opId) || null;
+
+  const loadDocs = async () => {
+    const [portRes, modelRes, pipeRes, settingsRes] = await Promise.all([
+      api("/ports"), api("/updream/models"), api("/pipelines"), api("/settings"),
+    ]);
+    ports = portRes.ports || [];
+    models = modelRes.models || [];
+    pipelinesDoc = pipeRes || { pipelines: [], bindings: {} };
+    runtime = pipelinesDoc.runtime || runtime;
+    settings = settingsRes || {};
+  };
+
+  const loadCatalog = async () => {
+    catalog = await api("/mapping/catalog?port=" + encodeURIComponent(portId));
+    modelKey = (catalog.updream_model || {}).key || "";
+    modelMapping = clone((modelOf(modelKey) || {}).mapping || {});
+    if (isCli()) {
+      const effective = {
+        ...(catalog.cli_model_mapping || {}),
+        ...(catalog.cli_port_mapping || {}),
+      };
+      bindings = mappingDeriveCliBindings(effective);
+    } else {
+      bindings = mappingDeriveBindings(catalog.mapping || {});
+    }
+    cleared = new Set();
+    const pipeline = boundPipeline();
+    const step = pipeline && (pipeline.steps || []).find((item) => item.type === "process.param_rules");
+    rules = clone((step && step.params && step.params.rules) || []);
+    const portCfg = portOf() || {};
+    post = {
+      upscale: (portCfg.upscale || {}).template || "off",
+      interp: (portCfg.interp || {}).template || "off",
+    };
+    dirty = { model: false, out: false, rules: false, post: false };
+    openSlot = "";
+  };
+
+  const refresh = async () => {
+    try {
+      await loadDocs();
+      if (!portOf()) portId = String((ports[0] || {}).id || "");
+      await loadCatalog();
+      draw();
+    } catch (err) {
+      view.innerHTML = errorHtml(err.message);
+    }
+  };
+
+  const issues = () => {
+    const out = [];
+    const nodeMap = {};
+    nodes().forEach((node) => { nodeMap[String(node.id)] = node; });
+    slots().forEach((slot) => {
+      if (slot.required && !modelMapping[slot.key]) {
+        out.push({ slot: slot.key, level: "err",
+          text: "必填槽位「" + (slot.label || slot.key) + "」未接模型参数" });
+      }
+      const binding = bindings[slot.key];
+      if (isCli() || !binding || binding.kind === "list" || binding.node == null
+        || String(binding.node) === "") return;
+      const node = nodeMap[String(binding.node)];
+      if (!node) {
+        out.push({ slot: slot.key, level: "warn",
+          text: "「" + (slot.label || slot.key) + "」目标节点 #" + binding.node + " 已不存在" });
+        return;
+      }
+      if (binding.field && !(node.fields || []).some((field) => field.name === binding.field)) {
+        out.push({ slot: slot.key, level: "warn",
+          text: "「" + (slot.label || slot.key) + "」目标字段 " + binding.field + " 已不存在" });
+      }
+    });
+    return out;
+  };
+
+  const filtered = () => {
+    const list = slots();
+    if (filter === "unlinked") return list.filter((slot) => !modelMapping[slot.key]);
+    if (filter === "ops") return list.filter((slot) => opsOf(slot.key).length);
+    if (filter === "reserved") return list.filter((slot) => (slot.tier || "core") === "reserved");
+    if (filter === "issues") {
+      const keys = new Set(issues().map((item) => item.slot));
+      return list.filter((slot) => keys.has(slot.key));
+    }
+    if (filter === "all") return list;
+    // 默认：只显示本端口用得上的参数项（接了参数 / 有目标 / 有处理 / 必填）
+    return list.filter((slot) => modelMapping[slot.key] || bindings[slot.key]
+      || opsOf(slot.key).length || slot.required);
+  };
+
+  const targetOptions = (slot) => {
+    const out = [];
+    nodes().forEach((node) => {
+      const fields = (node.fields || []).filter((field) => field.kind !== "link");
+      const head = "#" + node.id + " " + (node.class_type || node.title || "");
+      if (slot.type === "node" || slot.type === "size") {
+        out.push({ value: node.id + "|", label: head });
+        return;
+      }
+      fields.forEach((field) => {
+        out.push({ value: node.id + "|" + field.name, label: head + " · " + field.name });
+      });
+    });
+    return out;
+  };
+
+  const targetValue = (slot) => {
+    const binding = bindings[slot.key];
+    if (!binding) return "";
+    if (binding.kind === "list") return "__list__";
+    if (isCli()) return binding.param || "";
+    if (binding.node == null) return "";
+    return String(binding.node) + "|" + (binding.field || "");
+  };
+
+  const targetHtml = (slot) => {
+    if (MAPPING_READONLY_SLOTS.has(slot.key)) {
+      return '<div class="chain-readonly">由代理自动处理</div>';
+    }
+    if (isCli()) {
+      const fixed = cliParams().find((item) => item.slot === slot.key && item.fixed);
+      if (fixed) {
+        return `<div class="chain-readonly">固定 --${esc(fixed.param)}（由代理写入）</div>`;
+      }
+      const current = targetValue(slot);
+      const options = cliParams().map((item) =>
+        `<option value="${esc(item.param)}" ${item.param === current ? "selected" : ""}>--${esc(item.param)} · ${esc(item.label || "")}</option>`).join("");
+      return `<select class="wb-select" data-target="${slot.key}">
+          <option value="">— 不绑定 —</option>${options}
+        </select>
+        <span class="chain-hint">CLI 参数名，值原样透传</span>`;
+    }
+    if (slot.type === "media_list") {
+      const list = (bindings[slot.key] || {}).nodes || [];
+      return `<button class="btn sm ghost chain-list-btn" type="button" data-chain-open="${slot.key}">
+          ${list.length ? "节点列表 · " + list.length + " 个" : "选择节点…"}
+        </button>
+        <span class="chain-hint clamp" title="${esc(list.map((id) => "#" + id).join("、"))}">${list.length ? "按顺序写入 " + list.map((id) => "#" + id).join("、") : "多节点按顺序写入，点开管理"}</span>`;
+    }
+    const current = targetValue(slot);
+    const options = targetOptions(slot).map((item) =>
+      `<option value="${esc(item.value)}" ${item.value === current ? "selected" : ""}>${esc(item.label)}</option>`).join("");
+    const hint = slot.type === "size" ? "宽高成对写入（默认 width / height）" : "";
+    return `<select class="wb-select" data-target="${slot.key}">
+        <option value="">— 不映射 —</option>${options}
+      </select>
+      ${hint ? `<span class="chain-hint">${hint}</span>` : ""}`;
+  };
+
+  const chainHtml = (slot) => {
+    const ops = opsOf(slot.key);
+    const open = openSlot === slot.key;
+    const nodesHtml = ops.slice(0, 3).map((op, index) => {
+      const def = opDef(slot.key, op.op) || { label: op.op, effect: "value", desc: "" };
+      const kind = def.effect === "transform" ? "transform" : "value";
+      const title = (def.label || op.op) + " · " + (def.effect === "transform" ? "构建时转换" : "构建前改值")
+        + (def.desc ? "：" + def.desc : "");
+      return `${index ? '<span class="pipe-node-link" aria-hidden="true"></span>' : ""}
+        <button class="pipe-node ${kind} ${op.enabled === false ? "off" : ""}" type="button"
+          data-chain-open="${esc(slot.key)}" title="${esc(title)}">
+          <span class="pipe-node-dot"></span><span class="pipe-node-label">${esc(def.label || op.op)}</span>
+        </button>`;
+    }).join("");
+    const more = ops.length > 3
+      ? `<span class="pipe-node-link" aria-hidden="true"></span>
+         <button class="pipe-node more" type="button" data-chain-open="${esc(slot.key)}">+${ops.length - 3}</button>`
+      : "";
+    let llmNode = "";
+    if (slot.key === "prompt") {
+      const enh = (portOf() || {}).enhancer || null;
+      const off = Boolean(enh && enh.enabled === false);
+      const tip = !enh ? "提示词优化：跟随全局配置，点击去模板页"
+        : `提示词优化${off ? "已关闭" : "已开启"}${enh.template ? " · 模板 " + enh.template : ""}，点击去模板页`;
+      llmNode = `<span class="pipe-node-link" aria-hidden="true"></span>
+        <a class="pipe-node llm ${off ? "off" : ""}" href="#" data-chain-goto="prompts"
+          title="${esc(tip)}">
+          <span class="pipe-node-dot"></span><span class="pipe-node-label">${off ? "LLM 关" : "LLM 优化"}</span>
+        </a>`;
+    }
+    const addLabel = ops.length ? "＋" : "＋ 处理";
+    return `<div class="pipe-mw-chain ${ops.length ? "has-ops" : "is-empty"} ${open ? "open" : ""}">
+        ${nodesHtml}${more}${llmNode}
+        <button class="pipe-node add ${ops.length ? "tail" : "empty"}" type="button"
+          data-chain-open="${esc(slot.key)}">${addLabel}</button>
+      </div>`;
+  };
+
+  const opsEditor = (slot) => {
+    const key = slot.key;
+    const defs = PIPE_PARAM_OPS[key] || [];
+    const ops = opsOf(key);
+    const cards = ops.map((op, index) => {
+      const def = opDef(key, op.op) || { label: op.op, desc: "", effect: "value", params: [] };
+      const paramsHtml = (def.params || []).map((param) =>
+        `<label class="pipe-field"><span>${esc(param.label)}</span>
+          <input class="pipe-input" type="${param.type === "number" ? "number" : "text"}"
+            data-op-param="${esc(param.key)}" data-op-slot="${esc(key)}" data-op-index="${index}"
+            value="${esc((op.params || {})[param.key] == null ? "" : String((op.params || {})[param.key]))}"
+            placeholder="${esc(param.placeholder || "")}"></label>`).join("");
+      return `<div class="pipe-op-card ${op.enabled === false ? "disabled" : ""}">
+        <div class="pipe-op-head">
+          <span class="pipe-op-no">${String(index + 1).padStart(2, "0")}</span>
+          <span class="pipe-op-name">${esc(def.label || op.op)}</span>
+          <span class="pipe-chip ${def.effect === "transform" ? "warn" : ""}">${def.effect === "transform" ? "构建时转换" : "构建前改值"}</span>
+          <span class="pipe-op-actions">
+            <button class="pipe-icon" data-op-up="${index}" data-op-slot="${esc(key)}" type="button" title="上移">↑</button>
+            <button class="pipe-icon" data-op-down="${index}" data-op-slot="${esc(key)}" type="button" title="下移">↓</button>
+            <button class="pipe-icon" data-op-toggle="${index}" data-op-slot="${esc(key)}" type="button"
+              title="${op.enabled === false ? "启用" : "停用"}">${op.enabled === false ? "○" : "●"}</button>
+            <button class="pipe-icon danger" data-op-del="${index}" data-op-slot="${esc(key)}" type="button" title="删除">×</button>
+          </span>
+        </div>
+        <div class="pipe-op-desc">${esc(def.desc || "")}</div>
+        ${paramsHtml ? `<div class="pipe-op-params">${paramsHtml}</div>` : ""}
+      </div>`;
+    }).join("");
+    const used = new Set(ops.map((op) => op.op));
+    const addButtons = defs.filter((def) => !used.has(def.id)).map((def) =>
+      `<button class="btn sm ghost" data-add-op="${esc(def.id)}" data-op-slot="${esc(key)}" type="button"
+        title="${esc(def.desc || "")}">＋ ${esc(def.label)}</button>`).join("");
+    return `<div class="chain-detail-title">处理链 · ${esc(slot.label || key)}</div>
+      <div class="chain-hint">按顺序执行，只改标准层取值；处理失败自动回退原值</div>
+      <div class="chain-ops">${cards || '<div class="pipe-panel-note">还没有处理动作，从下面添加。</div>'}</div>
+      ${defs.length
+        ? `<div class="pipe-op-add"><span class="pipe-help">添加处理：</span>${addButtons || '<span class="pipe-help">该参数的动作已全部添加</span>'}</div>`
+        : '<div class="pipe-help">该参数暂不支持处理动作。</div>'}`;
+  };
+
+  const listEditor = (slot) => {
+    const key = slot.key;
+    const current = ((bindings[key] || {}).nodes || []).map(String);
+    const fields = nodes().map((node) => {
+      const ordered = current.indexOf(String(node.id));
+      return { node, ordered };
+    }).sort((a, b) => {
+      if (a.ordered >= 0 && b.ordered >= 0) return a.ordered - b.ordered;
+      if (a.ordered >= 0) return -1;
+      if (b.ordered >= 0) return 1;
+      return Number(a.node.id) - Number(b.node.id);
+    });
+    const chips = current.map((id, index) => `
+      <span class="mapping-chip">#${esc(id)}
+        <button type="button" data-list-up="${index}" data-list-slot="${esc(key)}" title="上移">↑</button>
+        <button type="button" data-list-down="${index}" data-list-slot="${esc(key)}" title="下移">↓</button>
+        <button type="button" data-list-del="${index}" data-list-slot="${esc(key)}" title="移除">×</button>
+      </span>`).join("");
+    return `<div class="chain-detail-title">节点列表 · ${esc(slot.label || key)}</div>
+      <div class="chain-hint">勾选要写入的节点，顺序决定参考素材的编号</div>
+      ${current.length ? `<div class="mapping-chips">${chips}</div>` : ""}
+      <div class="chain-node-picks">
+        ${fields.map(({ node, ordered }) => `
+          <label class="chain-pick">
+            <input type="checkbox" data-list-node="${esc(node.id)}" data-list-slot="${esc(key)}"
+              ${ordered >= 0 ? "checked" : ""}>
+            <span>#${esc(node.id)} ${esc(node.class_type || "")}</span>
+            ${ordered >= 0 ? `<em>第 ${ordered + 1} 个</em>` : ""}
+          </label>`).join("")}
+      </div>`;
+  };
+
+  const detailHtml = (slot) => {
+    const extra = slot.type === "media_list" ? listEditor(slot) : "";
+    return `<div class="chain-detail">
+      <div class="chain-detail-col">${opsEditor(slot)}</div>
+      ${extra ? `<div class="chain-detail-col">${extra}</div>` : ""}
+      <div class="chain-detail-col">
+        <div class="chain-detail-title">这一步在做什么</div>
+        <p class="chain-hint">① 选 UPdream 请求体里的参数（模型级映射，同模型端口共用）。</p>
+        <p class="chain-hint">行首是参数项（固定契约，不可增删）；同一参数项在不同后端可以落到不同字段。</p>
+        <p class="chain-hint">② 处理节点在构建后端参数前改值；转换类动作交给构建器换算一次。</p>
+        <p class="chain-hint">③ 目标决定这个参数项最终写到哪个字段。</p>
+      </div>
+    </div>`;
+  };
+
+  const chainLinkHtml = (on) => `<div class="chain-link ${on ? "on" : ""}" aria-hidden="true">
+    <span class="chain-link-dot"></span>
+    <span class="chain-link-line"></span>
+    <span class="chain-link-dot"></span>
+  </div>`;
+
+  const rowHtml = (slot) => {
+    const paramKey = modelMapping[slot.key] || "";
+    const usedBy = {};
+    Object.entries(modelMapping).forEach(([key, param]) => {
+      if (param) usedBy[param] = key;
+    });
+    const options = params().map((param) => {
+      const other = usedBy[param.param] && usedBy[param.param] !== slot.key
+        ? ` · 占用：${slotLabel(usedBy[param.param])}` : "";
+      return `<option value="${esc(param.param)}" ${param.param === paramKey ? "selected" : ""}>${esc(param.label || param.param)} · ${esc(param.param)}${esc(other)}</option>`;
+    }).join("");
+    const missing = slot.required && !paramKey;
+    const open = openSlot === slot.key;
+    const binding = bindings[slot.key];
+    const ops = opsOf(slot.key).length;
+    const tags = [
+      slot.required ? '<span class="mapping-pill req">必填</span>' : "",
+      paramKey ? '<span class="wb-tag ok">已接参数</span>' : "",
+      binding ? '<span class="wb-tag ok">已映射</span>' : "",
+      (!paramKey && !binding && !ops && !slot.required) ? '<span class="wb-tag">未使用</span>' : "",
+    ].join("");
+    return `<div class="chain-card ${open ? "open" : ""} ${missing ? "miss" : ""}" data-chain-row="${esc(slot.key)}">
+      <div class="chain-card-head">
+        <span class="chain-slot-name">${esc(slot.label || slot.key)}</span>
+        <span class="chain-slot-key"><span class="wb-key">${esc(slot.key)}</span> · ${esc(mappingTypeCn(slot.type))}</span>
+        <span class="chain-row-tags">${tags}</span>
+      </div>
+      <div class="chain-flow">
+        <div class="chain-box">
+          <span class="chain-box-label">UPdream 参数</span>
+          <select class="wb-select" data-model-param="${esc(slot.key)}" title="该参数项接哪个 UPdream 参数">
+            <option value="">— 不连接 —</option>${options}
+          </select>
+        </div>
+        ${chainLinkHtml(Boolean(paramKey))}
+        <div class="chain-box proc">
+          <span class="chain-box-label">处理</span>
+          ${chainHtml(slot)}
+        </div>
+        ${chainLinkHtml(Boolean(binding))}
+        <div class="chain-box">
+          <span class="chain-box-label">${isCli() ? "CLI 参数" : "ComfyUI 字段"}</span>
+          ${targetHtml(slot)}
+        </div>
+      </div>
+      ${open ? detailHtml(slot) : ""}
+    </div>`;
+  };
+
+  const stageStripHtml = () => {
+    const portCfg = portOf() || {};
+    const model = modelOf(modelKey) || {};
+    const enh = portCfg.enhancer || null;
+    const image = media() === "image";
+    const backendLoc = catalog.mode === "cli" ? "本机"
+      : (catalog.mode === "comfy_local" ? "本机" : "云端");
+    const backendName = catalog.mode === "cli" ? "Updream CLI"
+      : (catalog.mode === "comfy_local" ? "ComfyUI" : "RunningHub");
+    const workflow = (catalog.workflow && (catalog.workflow.name || catalog.workflow.id))
+      || (catalog.cli_model && catalog.cli_model.label) || "未绑定工作流";
+    const upText = post.upscale !== "off" ? "超分 " + post.upscale : "超分关闭";
+    const itpText = post.interp !== "off" ? "插帧 " + post.interp : "插帧关闭";
+    const enhShort = !enh ? "跟随全局" : (enh.enabled ? "已开启" : "已关闭");
+    const stages = [
+      { no: "01", title: "UPdream 客户端",
+        sub: model.label || "模型", tip: `${model.label || "模型"} · ${image ? "OpenAI Images" : "Seedance"} 协议`,
+        loc: "客户端" },
+      { no: "02", title: "参数处理", sub: "传入 / 处理 / 传出",
+        tip: "当前页 · 参数链路", loc: "中转", goto: "params" },
+      { no: "03", title: "提示词优化", sub: enhShort,
+        tip: enh ? `${enh.enabled ? "已开启" : "已关闭"} · 模板 ${enh.template || "默认"}，点击切换到提示词模板` : "跟随全局配置，点击切换到提示词模板",
+        loc: "LLM", goto: "prompts" },
+      { no: "04", title: "生成", sub: backendName,
+        tip: `${backendName} · ${workflow}，点击切换工作流库`, loc: backendLoc,
+        remote: backendLoc === "云端", goto: "models" },
+      { no: "05", title: "超分 / 插帧", sub: `${upText} · ${itpText}`,
+        tip: `${upText} · ${itpText}，点击切换到超分 / 插帧参数`, loc: "后处理", goto: "settings" },
+      { no: "06", title: "回传", sub: "结果 URL", loc: "客户端" },
+    ];
+    const body = stages.map((stage, index) => {
+      const attrs = stage.href
+        ? `href="${stage.href}" title="${esc(stage.tip || stage.title)}"`
+        : (stage.goto
+          ? `role="button" tabindex="0" href="#" data-chain-goto="${esc(stage.goto)}" title="${esc(stage.tip || stage.title)}"`
+          : `title="${esc(stage.tip || stage.title)}"`);
+      const tag = (stage.href || stage.goto) ? "a" : "div";
+      const active = Boolean(stage.goto && stage.goto === activeTab);
+      return `${index ? '<span class="chain-stage-arrow" aria-hidden="true"></span>' : ""}
+        <${tag} class="chain-stage ${active ? "active" : ""} ${stage.remote ? "remote" : ""}" ${attrs}>
+          <span class="chain-stage-no">${stage.no}</span>
+          <span class="chain-stage-body"><b>${esc(stage.title)}</b><em>${esc(stage.sub)}</em></span>
+          <span class="chain-stage-loc">${esc(stage.loc)}</span>
+        </${tag}>`;
+    }).join("");
+    return `<div class="chain-stages" aria-label="运行位置">${body}</div>`;
+  };
+
+  let promptsPane = null;
+  let settingsPane = null;
+  let modelsPane = null;
+  let activeTab = "params";
+
+  const loadPromptPane = async (category) => {
+    const body = $("#chain-prompt-body", view);
+    if (!body) return;
+    const cat = category || (media() === "image" ? "image" : "video");
+    $$("[data-prompt-cat]", promptsPane).forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.promptCat === cat);
+    });
+    body.innerHTML = loadingHtml("读取提示词模板…");
+    try {
+      const [data, endpoints] = await Promise.all([
+        api("/templates"), loadLlmEndpoints().catch(() => []),
+      ]);
+      await renderTemplates(body, { data, endpoints, category: cat });
+      promptsPane.dataset.loaded = "1";
+    } catch (err) {
+      body.innerHTML = errorHtml(err.message);
+    }
+  };
+
+  const loadSettingsPane = async () => {
+    const body = $("#chain-settings-body", view);
+    if (!body) return;
+    body.innerHTML = loadingHtml("读取超分 / 插帧配置…");
+    try {
+      await renderSettings(body, true);
+      settingsPane.dataset.loaded = "1";
+    } catch (err) {
+      body.innerHTML = errorHtml(err.message);
+    }
+  };
+
+  const loadModelsPane = async (kind) => {
+    const body = $("#chain-models-body", view);
+    if (!body) return;
+    const target = ["comfyui", "runninghub", "cli"].includes(kind) ? kind : "comfyui";
+    $$("[data-model-kind]", modelsPane).forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.modelKind === target);
+    });
+    body.innerHTML = loadingHtml("读取模型库…");
+    try {
+      if (target === "cli") await renderCli(body);
+      else await renderWorkflows(body, target);
+      modelsPane.dataset.loaded = target;
+    } catch (err) {
+      body.innerHTML = errorHtml(err.message);
+    }
+  };
+
+  const switchTab = (key, options) => {
+    const target = ["params", "prompts", "settings", "models"].includes(key) ? key : "params";
+    activeTab = target;
+    $$(".chain-stage[data-chain-goto]", view).forEach((node) => {
+      node.classList.toggle("active", node.dataset.chainGoto === target);
+    });
+    if (mainEl) mainEl.hidden = target !== "params";
+    if (promptsPane) promptsPane.hidden = target !== "prompts";
+    if (settingsPane) settingsPane.hidden = target !== "settings";
+    if (modelsPane) modelsPane.hidden = target !== "models";
+    // 提示词模板与超分参数是通用级配置，不显示端口选项
+    const headBar = $(".chain-head-bar", view);
+    if (headBar) headBar.style.display = target === "params" ? "" : "none";
+    if (target === "prompts" && !promptsPane.dataset.loaded) loadPromptPane("");
+    if (target === "settings" && !settingsPane.dataset.loaded) loadSettingsPane();
+    if (target === "models" && !modelsPane.dataset.loaded) loadModelsPane("comfyui");
+    if (!options || options.scroll !== false) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const initLayout = () => {
+    view.innerHTML = `
+      <div class="chain-sticky" id="chain-sticky"></div>
+      <div id="chain-head"></div>
+      <div id="chain-main"></div>
+      <div class="chain-pane" id="chain-pane-prompts" hidden>
+        <div class="chain-tab-toolbar">
+          <button class="btn sm ghost" type="button" data-chain-goto="params">← 返回参数链路</button>
+          <div class="chain-embed-tabs">
+            <button class="chain-embed-tab" type="button" data-prompt-cat="video">视频模板</button>
+            <button class="chain-embed-tab" type="button" data-prompt-cat="image">图片模板</button>
+          </div>
+          <span class="chain-hint">模板内容与 LLM 在这里维护；端口启用哪个模板在「参数链路」页的位置带里配置</span>
+        </div>
+        <div id="chain-prompt-body"></div>
+      </div>
+      <div class="chain-pane" id="chain-pane-settings" hidden>
+        <div class="chain-tab-toolbar">
+          <button class="btn sm ghost" type="button" data-chain-goto="params">← 返回参数链路</button>
+          <span class="chain-hint">全局参数与云端工作流 ID；每个端口用哪个方案在上方后处理卡片里选</span>
+        </div>
+        <div id="chain-settings-body"></div>
+      </div>
+      <div class="chain-pane" id="chain-pane-models" hidden>
+        <div class="chain-tab-toolbar">
+          <button class="btn sm ghost" type="button" data-chain-goto="params">← 返回参数链路</button>
+          <div class="chain-embed-tabs">
+            <button class="chain-embed-tab" type="button" data-model-kind="comfyui">ComfyUI 工作流库</button>
+            <button class="chain-embed-tab" type="button" data-model-kind="runninghub">RunningHub 工作流库</button>
+            <button class="chain-embed-tab" type="button" data-model-kind="cli">CLI 库</button>
+          </div>
+          <span class="chain-hint">端口绑定哪个工作流在「参数链路」页的「生成」站配置</span>
+        </div>
+        <div id="chain-models-body"></div>
+      </div>`;
+    mainEl = $("#chain-main", view);
+    promptsPane = $("#chain-pane-prompts", view);
+    settingsPane = $("#chain-pane-settings", view);
+    modelsPane = $("#chain-pane-models", view);
+    $$("[data-prompt-cat]", promptsPane).forEach((btn) => btn.addEventListener("click", () => {
+      promptsPane.dataset.loaded = "";
+      loadPromptPane(btn.dataset.promptCat);
+    }));
+    $$("[data-model-kind]", modelsPane).forEach((btn) => btn.addEventListener("click", () => {
+      loadModelsPane(btn.dataset.modelKind);
+    }));
+    const syncStickyTop = () => {
+      const topbar = document.querySelector(".topbar");
+      if (topbar) view.style.setProperty("--chain-sticky-top", topbar.offsetHeight + "px");
+    };
+    syncStickyTop();
+    window.addEventListener("resize", syncStickyTop);
+    switchTab("params", { scroll: false });
+  };
+
+  const postCardHtml = () => {
+    const image = media() === "image";
+    const upModels = (((settings || {}).models) || []).map((item) => [item.id, item.label || item.id]);
+    const itpModels = ((((settings || {}).interp) || {}).templates || [])
+      .filter((item) => item.id !== "off").map((item) => [item.id, item.name || item.id]);
+    const upOptions = [["off", "关闭"]].concat(upModels);
+    const itpOptions = [["off", "关闭"]].concat(itpModels);
+    const optionHtml = (items, value) => items.map(([id, label]) =>
+      `<option value="${esc(id)}" ${id === value ? "selected" : ""}>${esc(label)}</option>`).join("");
+    const params = (((settings || {}).params) || {})[post.upscale] || {};
+    const summary = Object.keys(params).slice(0, 4)
+      .map((key) => key + "=" + String(params[key])).join(" · ");
+    const upOn = post.upscale !== "off";
+    const itpOn = post.interp !== "off";
+    return `<details class="chain-post" ${postOpen ? "open" : ""} id="chain-post">
+      <summary>
+        <span class="chain-post-title">后处理 · 超分 / 插帧</span>
+        <span class="wb-tag ${upOn ? "ok" : ""}">${upOn ? "超分 · " + esc(post.upscale) : "超分关闭"}</span>
+        <span class="wb-tag ${itpOn ? "ok" : ""}">${itpOn ? "插帧 · " + esc(post.interp) : "插帧关闭"}</span>
+        <span class="chain-hint">${image ? "图片端口不支持后处理" : "生成完成、回传之前执行"}</span>
+      </summary>
+      <div class="chain-post-body">
+        <label class="wb-field"><span>超分方案</span>
+          <select class="wb-select" id="chain-upscale" ${image ? "disabled" : ""}>${optionHtml(upOptions, post.upscale)}</select>
+        </label>
+        <label class="wb-field"><span>插帧方案</span>
+          <select class="wb-select" id="chain-interp" ${image ? "disabled" : ""}>${optionHtml(itpOptions, post.interp)}</select>
+        </label>
+        <span class="chain-hint">参数（全局）：${esc(summary || "默认")}</span>
+        <a class="btn sm ghost" href="#" data-chain-goto="settings">调参数</a>
+      </div>
+    </details>`;
+  };
+
+  const renderHead = () => {
+    const headEl = $("#chain-head", view);
+    if (!headEl) return;
+    const model = modelOf(modelKey) || {};
+    const modeText = isCli() ? "CLI"
+      : (catalog.mode === "comfy_local" ? "本地 ComfyUI" : "云端 RunningHub");
+    const portOptions = ports.map((item) =>
+      `<option value="${esc(String(item.id))}" ${String(item.id) === String(portId) ? "selected" : ""}>${esc(String(item.id))} · ${esc(item.label || "")}</option>`).join("");
+    const stickyEl = $("#chain-sticky", view);
+    if (stickyEl) stickyEl.innerHTML = stageStripHtml();
+    headEl.innerHTML = `
+      <div class="wb-bar chain-head-bar">
+        <div class="wb-bar-main">
+          <label class="wb-field"><span>端口</span>
+            <select id="chain-port" class="wb-select wide">${portOptions}</select></label>
+          <span class="wb-tag">${media() === "image" ? "图片" : "视频"}</span>
+          <span class="wb-tag">${esc(modeText)}</span>
+          <span class="wb-sep"></span>
+          <div class="wb-ctx-name">
+            <b>${esc(model.label || "未标注模型")} · 模型级映射</b>
+            <em>同模型端口共用，改这里会影响其它端口</em>
+          </div>
+          <span class="wb-sep"></span>
+          <label class="chain-switch" title="关闭后该端口跳过参数处理，直接按原值构建">
+            <span>参数处理</span>
+            <input type="checkbox" id="chain-enabled" ${runtimeEnabled() ? "checked" : ""}>
+            <span class="chain-switch-track"></span>
+            <b>${runtimeEnabled() ? "开" : "关"}</b>
+          </label>
+          <label class="wb-field"><span>筛选</span>
+            <select id="chain-filter" class="wb-select">
+              ${[["active", "本端口相关"], ["all", "全部参数项"], ["unlinked", "未接模型参数"], ["ops", "有处理动作"], ["issues", "只看问题"], ["reserved", "预留参数项"]].map(([value, label]) =>
+                `<option value="${value}" ${filter === value ? "selected" : ""}>${label}</option>`).join("")}
+            </select></label>
+        </div>
+        <div class="wb-bar-actions">
+          ${dirtyAny() ? '<span class="wb-tag dirty">有未保存修改</span>' : '<span class="wb-tag ok">已同步</span>'}
+          <button class="btn primary sm" id="chain-save" type="button" ${busy ? "disabled" : ""}>${busy ? "保存中…" : "保存"}</button>
+        </div>
+      </div>`;
+    const portSelect = $("#chain-port", headEl);
+    if (portSelect) {
+      portSelect.addEventListener("change", () => {
+        if (dirtyAny() && !confirm("当前有未保存的修改，切换端口会丢弃，继续？")) {
+          portSelect.value = String(portId);
+          return;
+        }
+        location.hash = "#/chain/" + encodeURIComponent(portSelect.value);
+      });
+    }
+  };
+
+  const draw = () => {
+    if (!catalog) return;
+    const model = modelOf(modelKey) || {};
+    const issueList = issues();
+    const list = filtered();
+    const linked = slots().filter((slot) => modelMapping[slot.key]).length;
+    const withOps = slots().filter((slot) => opsOf(slot.key).length).length;
+    const mapped = slots().filter((slot) => bindings[slot.key]).length;
+    const pipeline = boundPipeline();
+
+    renderHead();
+    mainEl.innerHTML = `
+      <div class="wb-meta chain-meta">
+          ${wbStat(slots().length, "个参数项")}
+          ${wbStat(linked, "已接模型参数", linked ? "ok" : "")}
+          ${wbStat(withOps, "有处理动作", withOps ? "ok" : "")}
+          ${wbStat(mapped, "已映射目标", mapped ? "ok" : "")}
+          ${issueList.length ? wbStat(issueList.length, "个问题", "err") : wbStat(0, "问题", "ok")}
+          <span class="wb-sep"></span>
+          <span class="wb-note">显示 ${list.length}/${slots().length} 行 · ${pipeline
+            ? `处理规则存放于端口专属配置${(pipelinesDoc.bindings && Object.values(pipelinesDoc.bindings).filter((id) => id === pipeline.id).length > 1) ? "（当前与他端口共用，保存时自动分叉）" : ""}`
+            : "该端口还没有处理配置，保存时自动创建"}</span>
+      </div>
+      ${issueList.length ? `<div class="chain-issues">${issueList.slice(0, 4).map((item) =>
+        `<button class="chain-issue ${item.level}" type="button" data-jump-slot="${esc(item.slot)}">${esc(item.text)}</button>`).join("")}
+        ${issueList.length > 4 ? `<span class="chain-hint">还有 ${issueList.length - 4} 条…</span>` : ""}</div>` : ""}
+      <div class="chain-cards">
+        ${list.map(rowHtml).join("") || '<div class="chain-empty">没有符合筛选条件的参数项</div>'}
+      </div>
+      ${postCardHtml()}`;
+
+    bind();
+  };
+
+  const saveRules = async () => {
+    const pipeline = boundPipeline();
+    const usedBy = Object.values(pipelinesDoc.bindings || {}).filter((id) => id === (pipeline && pipeline.id)).length;
+    const steps = clone((pipeline && pipeline.steps) || []);
+    let step = steps.find((item) => item.type === "process.param_rules");
+    if (step) {
+      step.params = { ...(step.params || {}), rules };
+    } else {
+      step = { id: "param-rules", name: "参数处理", type: "process.param_rules",
+        kind: "processor", enabled: true, when: {}, on_error: "fallback",
+        params: { rules } };
+      const at = Math.min(1, steps.length);
+      steps.splice(at, 0, step);
+    }
+    if (!steps.length) {
+      steps.push(
+        { id: "ingest", name: "入参解析", type: "ingest.request", kind: "adapter",
+          enabled: true, when: {}, on_error: "abort", params: {} },
+        step,
+        { id: "model", name: "选择模型", type: "route.model", kind: "adapter",
+          enabled: true, when: {}, on_error: "fallback", params: {} },
+      );
+    }
+    const needFork = !pipeline || pipeline.builtin || usedBy > 1;
+    const targetId = needFork ? "port_" + portId + "_v1" : pipeline.id;
+    await api("/pipelines/save", { method: "POST", body: {
+      id: targetId,
+      name: needFork ? "端口 " + portId + " 参数处理" : (pipeline.name || targetId),
+      description: (pipeline && pipeline.description) || "",
+      builtin: false,
+      steps,
+    } });
+    if (needFork) {
+      await api("/pipelines/bind", { method: "POST", body: { port: portId, pipeline: targetId } });
+    }
+  };
+
+  const save = async () => {
+    if (busy || !dirtyAny()) return;
+    busy = true;
+    draw();
+    try {
+      if (dirty.model) {
+        await api("/updream/models", { method: "POST", body: { model: modelKey, mapping: modelMapping } });
+      }
+      if (dirty.out) {
+        const body = isCli()
+          ? { cli_mapping: mappingCompileCliBindings(bindings, cleared) }
+          : { mapping: mappingCompileBindings(bindings, catalog.port_mapping || {}) };
+        await api("/mapping/port/" + encodeURIComponent(portId), { method: "POST", body });
+      }
+      if (dirty.rules) {
+        await saveRules();
+      }
+      if (dirty.post) {
+        const cfg = portOf() || {};
+        await api("/ports", { method: "POST", body: {
+          ...clone(cfg),
+          id: String(portId),
+          upscale: { ...(cfg.upscale || {}), template: post.upscale,
+            backend: (cfg.upscale || {}).backend || "" },
+          interp: { ...(cfg.interp || {}), template: post.interp,
+            backend: (cfg.interp || {}).backend || "" },
+        } });
+      }
+      toast("参数链路已保存", "ok");
+      busy = false;
+      await refresh();
+    } catch (err) {
+      busy = false;
+      toast(err.message, "err");
+      draw();
+    }
+  };
+
+  const toggleEnabled = async () => {
+    const all = ports.map((item) => String(item.id));
+    const enabled = new Set(runtime.ports && runtime.ports.length ? runtime.ports.map(String) : all);
+    if (enabled.has(String(portId))) enabled.delete(String(portId));
+    else enabled.add(String(portId));
+    const portsList = enabled.size === all.length ? [] : Array.from(enabled);
+    try {
+      const res = await api("/pipelines/runtime", { method: "POST", body: {
+        mode: "active", backends: ["cloud", "local"], ports: portsList,
+      } });
+      runtime = res.runtime || runtime;
+      toast(runtimeEnabled() ? "已启用该端口的参数处理" : "已关闭该端口的参数处理", "ok");
+    } catch (err) {
+      toast(err.message, "err");
+    }
+    draw();
+  };
+
+  const setBinding = (key, value) => {
+    const slot = slots().find((item) => item.key === key);
+    if (!slot) return;
+    if (!value) {
+      delete bindings[key];
+      cleared.add(key);
+      dirty.out = true;
+      return;
+    }
+    if (isCli()) {
+      bindings[key] = { kind: "cli", param: value };
+      cleared.delete(key);
+      dirty.out = true;
+      return;
+    }
+    const [nodeId, fieldName] = value.split("|");
+    if (slot.type === "size") {
+      bindings[key] = { kind: "pair", node: String(nodeId),
+        widthField: "width", heightField: "height" };
+    } else if (slot.type === "node") {
+      bindings[key] = { kind: "single", node: String(nodeId), field: "" };
+    } else {
+      bindings[key] = { kind: "single", node: String(nodeId), field: fieldName || "" };
+    }
+    cleared.delete(key);
+    dirty.out = true;
+  };
+
+  const bind = () => {
+
+    const filterSelect = $("#chain-filter", view);
+    if (filterSelect) filterSelect.addEventListener("change", () => {
+      filter = filterSelect.value;
+      draw();
+    });
+    const enabledBox = $("#chain-enabled", view);
+    if (enabledBox) enabledBox.addEventListener("change", toggleEnabled);
+    const upSelect = $("#chain-upscale", view);
+    if (upSelect) upSelect.addEventListener("change", () => {
+      post.upscale = upSelect.value;
+      dirty.post = true;
+      draw();
+    });
+    const itpSelect = $("#chain-interp", view);
+    if (itpSelect) itpSelect.addEventListener("change", () => {
+      post.interp = itpSelect.value;
+      dirty.post = true;
+      draw();
+    });
+    const postBox = $("#chain-post", view);
+    if (postBox) postBox.addEventListener("toggle", () => { postOpen = postBox.open; });
+    $$("[data-post-jump]", view).forEach((node) => {
+      const jump = () => {
+        postOpen = true;
+        draw();
+        requestAnimationFrame(() => {
+          const box = $("#chain-post", view);
+          if (box) {
+            box.open = true;
+            box.scrollIntoView({ block: "center", behavior: "smooth" });
+          }
+        });
+      };
+      node.addEventListener("click", (event) => { event.preventDefault(); jump(); });
+      node.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); jump(); }
+      });
+    });
+    const saveBtn = $("#chain-save", view);
+    if (saveBtn) saveBtn.addEventListener("click", save);
+    $$("[data-jump-slot]", view).forEach((node) => node.addEventListener("click", () => {
+      openSlot = node.dataset.jumpSlot;
+      filter = "all";
+      draw();
+      const row = view.querySelector('[data-chain-row="' + CSS.escape(openSlot) + '"]');
+      if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
+    }));
+    $$("[data-chain-goto]", view).forEach((node) => node.addEventListener("click", (event) => {
+      event.preventDefault();
+      switchTab(node.dataset.chainGoto);
+    }));
+    $$("[data-model-param]", view).forEach((select) => {
+      select.addEventListener("change", () => {
+        const key = select.dataset.modelParam;
+        const value = select.value;
+        if (value) {
+          Object.keys(modelMapping).forEach((slotKey) => {
+            if (slotKey !== key && modelMapping[slotKey] === value) delete modelMapping[slotKey];
+          });
+          modelMapping[key] = value;
+        } else {
+          delete modelMapping[key];
+        }
+        dirty.model = true;
+        draw();
+      });
+    });
+    $$("[data-target]", view).forEach((select) => {
+      select.addEventListener("change", () => {
+        setBinding(select.dataset.target, select.value);
+        draw();
+      });
+    });
+    $$("[data-chain-open]", view).forEach((node) => {
+      node.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const key = node.dataset.chainOpen;
+        openSlot = openSlot === key ? "" : key;
+        draw();
+      });
+    });
+    $$("[data-add-op]", view).forEach((node) => {
+      node.addEventListener("click", () => {
+        const key = node.dataset.opSlot;
+        const def = opDef(key, node.dataset.addOp);
+        if (!def) return;
+        const rule = ensureRule(key);
+        const params = {};
+        (def.params || []).forEach((param) => { params[param.key] = ""; });
+        rule.ops.push({ op: def.id, enabled: true, params });
+        dirty.rules = true;
+        openSlot = key;
+        draw();
+      });
+    });
+    $$("[data-op-param]", view).forEach((node) => {
+      node.addEventListener("change", () => {
+        const rule = ruleOf(node.dataset.opSlot);
+        const op = rule && rule.ops[Number(node.dataset.opIndex)];
+        if (!op) return;
+        op.params = op.params || {};
+        if (node.value === "") delete op.params[node.dataset.opParam];
+        else op.params[node.dataset.opParam] = node.value;
+        dirty.rules = true;
+        draw();
+      });
+    });
+    const moveOp = (key, index, delta) => {
+      const rule = ruleOf(key);
+      if (!rule) return;
+      const target = index + delta;
+      if (target < 0 || target >= rule.ops.length) return;
+      const [op] = rule.ops.splice(index, 1);
+      rule.ops.splice(target, 0, op);
+      dirty.rules = true;
+      draw();
+    };
+    $$("[data-op-up]", view).forEach((node) => node.addEventListener("click", () => {
+      moveOp(node.dataset.opSlot, Number(node.dataset.opUp), -1);
+    }));
+    $$("[data-op-down]", view).forEach((node) => node.addEventListener("click", () => {
+      moveOp(node.dataset.opSlot, Number(node.dataset.opDown), 1);
+    }));
+    $$("[data-op-toggle]", view).forEach((node) => node.addEventListener("click", () => {
+      const rule = ruleOf(node.dataset.opSlot);
+      const op = rule && rule.ops[Number(node.dataset.opToggle)];
+      if (!op) return;
+      op.enabled = op.enabled === false;
+      dirty.rules = true;
+      draw();
+    }));
+    $$("[data-op-del]", view).forEach((node) => node.addEventListener("click", () => {
+      const key = node.dataset.opSlot;
+      const rule = ruleOf(key);
+      if (!rule) return;
+      rule.ops.splice(Number(node.dataset.opDel), 1);
+      if (!rule.ops.length) rules = rules.filter((item) => item !== rule);
+      dirty.rules = true;
+      draw();
+    }));
+    $$("[data-list-node]", view).forEach((node) => {
+      node.addEventListener("change", () => {
+        const key = node.dataset.listSlot;
+        const current = ((bindings[key] || {}).nodes || []).map(String);
+        const id = String(node.dataset.listNode);
+        if (node.checked) {
+          if (current.indexOf(id) < 0) current.push(id);
+        } else {
+          const at = current.indexOf(id);
+          if (at >= 0) current.splice(at, 1);
+        }
+        if (current.length) bindings[key] = { kind: "list", nodes: current };
+        else delete bindings[key];
+        cleared.delete(key);
+        dirty.out = true;
+        draw();
+      });
+    });
+    const moveList = (key, index, delta) => {
+      const binding = bindings[key];
+      if (!binding || !Array.isArray(binding.nodes)) return;
+      const target = index + delta;
+      if (target < 0 || target >= binding.nodes.length) return;
+      const list = [...binding.nodes];
+      [list[index], list[target]] = [list[target], list[index]];
+      bindings[key] = { kind: "list", nodes: list };
+      dirty.out = true;
+      draw();
+    };
+    $$("[data-list-up]", view).forEach((node) => node.addEventListener("click", () => {
+      moveList(node.dataset.listSlot, Number(node.dataset.listUp), -1);
+    }));
+    $$("[data-list-down]", view).forEach((node) => node.addEventListener("click", () => {
+      moveList(node.dataset.listSlot, Number(node.dataset.listDown), 1);
+    }));
+    $$("[data-list-del]", view).forEach((node) => node.addEventListener("click", () => {
+      const key = node.dataset.listSlot;
+      const binding = bindings[key];
+      if (!binding || !Array.isArray(binding.nodes)) return;
+      const list = binding.nodes.filter((_, index) => index !== Number(node.dataset.listDel));
+      if (list.length) bindings[key] = { kind: "list", nodes: list };
+      else delete bindings[key];
+      dirty.out = true;
+      draw();
+    }));
+  };
+
+  try {
+    await loadDocs();
+    if (!portId || !portOf()) portId = String((ports[0] || {}).id || "");
+    await loadCatalog();
+    initLayout();
+    draw();
+    let paneIntent = "";
+    try { paneIntent = sessionStorage.getItem("updream.chainPane") || ""; } catch (err) { paneIntent = ""; }
+    if (paneIntent) {
+      try { sessionStorage.removeItem("updream.chainPane"); } catch (err) { /* 忽略 */ }
+      switchTab(paneIntent);
+    }
+  } catch (err) {
+    view.innerHTML = errorHtml(err.message);
+  }
+}

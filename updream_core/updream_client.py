@@ -127,6 +127,9 @@ def detect_exe(settings=None):
 
 def status(settings=None):
     settings = settings or {}
+    pids = _client_pids()
+    running = bool(pids)
+    pid = pids[0] if pids else None
     if _isolated(settings) and not _configured_path(settings):
         return {
             "ok": True,
@@ -138,6 +141,9 @@ def status(settings=None):
             "config_count": 0,
             "error": "",
             "isolated": True,
+            "running": running,
+            "pid": pid,
+            "pids": pids,
         }
     exe = find_exe(settings)
     if not exe:
@@ -163,6 +169,9 @@ def status(settings=None):
         "config_count": count,
         "error": error,
         "isolated": _isolated(settings),
+        "running": running,
+        "pid": pid,
+        "pids": pids,
     }
 
 
@@ -343,19 +352,24 @@ def list_api_configs(db_path="", settings=None):
 
 
 def _port_fields(port):
-    """把端口配置映射成 Updream api_configs 的字段。"""
+    """把端口配置映射成 Updream api_configs 的字段。
+
+    provider / model / endpoint_id 优先取端口绑定的 UPdream 模型（由调用方注入
+    port["updream_client"]），没有绑定时才回落到按媒体的历史默认值。
+    """
     port_id = str(port.get("id") or "").strip()
     media = "image" if (port.get("type") or "video") == "image" else "video"
     client = port.get("updream_client") or {}
+    model_name = str(client.get("model_name") or "").strip()
     return {
         "port": port_id,
         "media": media,
-        "provider": "openai" if media == "image" else "seedance",
+        "provider": (str(client.get("provider") or "").strip()
+                     or ("openai" if media == "image" else "seedance")),
         "base_url": "http://127.0.0.1:%s" % port_id,
-        "model": str(client.get("model_name") or "").strip() or (
-            "gpt-image-2" if media == "image" else "sed2"),
-        "endpoint_id": str(client.get("endpoint_id") or "").strip() or (
-            None if media == "image" else "sed2"),
+        "model": model_name or ("gpt-image-2" if media == "image" else "sed2"),
+        "endpoint_id": (str(client.get("endpoint_id") or "").strip()
+                        or (model_name or (None if media == "image" else "sed2"))),
         "api_key": str(client.get("api_key") or "").strip(),
         "active": 1 if port.get("enabled", True) else 0,
         "label": str(port.get("label") or "").strip() or ("端口 %s" % port_id),
@@ -380,7 +394,9 @@ def _insert_port(conn, fields, used_names, provider_keys, stamp):
     used_names.add(unique)
     provider_keys.setdefault(fields["provider"], api_key)
     return {"port": fields["port"], "action": "inserted", "id": cursor.lastrowid,
-            "name": unique, "base_url": fields["base_url"]}
+            "name": unique, "base_url": fields["base_url"],
+            "provider": fields["provider"], "model": fields["model"],
+            "endpoint_id": fields["endpoint_id"]}
 
 
 def import_ports(ports, db_path="", settings=None):
@@ -415,7 +431,9 @@ def import_ports(ports, db_path="", settings=None):
                 skipped += 1
                 results.append({"port": fields["port"], "action": "skipped",
                                 "id": row[0], "name": row[1],
-                                "base_url": fields["base_url"]})
+                                "base_url": fields["base_url"],
+                                "provider": fields["provider"],
+                                "model": fields["model"]})
                 continue
             results.append(_insert_port(conn, fields, used_names, provider_keys, stamp))
             inserted += 1

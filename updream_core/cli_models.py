@@ -35,7 +35,7 @@ DEFAULT_MODELS = [
         "draft": False,
         "resolution_format": "upper",
         "defaults": {"resolution": "720P", "duration": 5, "aspect_ratio": "adaptive"},
-        "params": {},
+        "params": {"prompt_extend": True, "mode": "standard"},
         "generate_types": ["t2v", "i2v", "firstlast", "ref2v", "video_edit"],
         "resolutions": ["480P", "720P", "1080P"],
         "durations": list(range(2, 31)),
@@ -67,7 +67,11 @@ DEFAULT_MODELS = [
         "draft": True,
         "resolution_format": "lower",
         "defaults": {"resolution": "480p", "duration": 4, "aspect_ratio": "adaptive"},
-        "params": {"audio": False},
+        "params": {"audio": False, "output_format": "mp4"},
+        "slot_map": {"images": "ref_images", "videos": "ref_videos",
+                     "audios": "ref_audios", "seed": "seed", "ratio": "aspect_ratio",
+                     "resolution": "resolution", "duration": "duration",
+                     "generate_type": "generate_type"},
         "generate_types": ["t2v", "i2v", "ref2v"],
         "resolutions": ["480p"],
         "durations": [4, 5, 6, 7, 8, 9, 10],
@@ -978,6 +982,267 @@ def smoke_metadata(key):
     return None, "暂不支持该平台的自动映射校验"
 
 
+# 能力字段 -> CLI 参数候选。CLI 只有 --param 原样透传，没有参数 schema；
+# 这里按 model get 声明的能力推导候选，不臆造服务端未声明的参数名。
+CAPABILITY_OPERATION_LABELS = {
+    "text_to_video": "文生视频",
+    "image_to_video": "图生视频",
+    "first_last_frame": "首尾帧",
+    "reference_to_video": "全能参考",
+    "video_edit": "视频编辑",
+    "clip_to_video": "视频续写",
+}
+
+CAPABILITY_FLAGS = (
+    ("supports_sound", "音效"),
+    ("supports_audio_url", "音频URL"),
+    ("supports_audio_only_ref", "仅音频参考"),
+    ("supports_auto_duration", "自动时长"),
+    ("supports_enhance_prompt", "提示词增强"),
+    ("supports_negative_prompt", "负向提示词"),
+    ("supports_cfg_scale", "CFG 强度"),
+    ("supports_firstlast", "首尾帧"),
+    ("supports_ref_video", "参考视频"),
+    ("supports_omni_ref_video", "全能参考视频"),
+    ("supports_shot_type", "镜头类型"),
+)
+
+
+def _capability_params(model):
+    """按 model get 的能力字段推导 --param 候选（仅用于展示与核对）。"""
+    model = model or {}
+    rows = []
+
+    def add(param, label, source, kind="text", values=None, default=None, note=""):
+        seen = []
+        for value in values or []:
+            if value is None or isinstance(value, (dict, list)):
+                continue
+            text = str(value)
+            if text and text not in seen:
+                seen.append(text)
+        rows.append({
+            "param": param,
+            "label": label,
+            "source": source,
+            "kind": kind,
+            "values": seen,
+            "default": "" if default is None else default,
+            "note": note,
+        })
+
+    add("aspect_ratio", "画面比例", "aspect_ratios", "enum",
+        model.get("aspect_ratios"), model.get("default_aspect_ratio"))
+    add("resolution", "分辨率", "resolutions", "enum",
+        model.get("resolutions"), model.get("default_resolution"))
+    durations = model.get("durations") or []
+    add("duration", "时长", "durations", "number", durations,
+        model.get("default_duration"),
+        "取值 -1 表示自动时长" if -1 in durations else "")
+    add("generate_type", "生成类型", "generate_types", "enum",
+        model.get("generate_types"), "")
+    if model.get("modes"):
+        add("mode", "生成档位", "modes", "enum",
+            model.get("modes"), model.get("default_mode"))
+    if model.get("output_formats"):
+        add("output_format", "输出格式", "output_formats", "enum",
+            model.get("output_formats"), model.get("default_output_format"))
+    if model.get("fps_options"):
+        add("fps", "帧率", "fps_options", "number",
+            model.get("fps_options"), model.get("default_fps") or "")
+    if model.get("bitrate_modes"):
+        add("bitrate_mode", "码率模式", "bitrate_modes", "enum",
+            model.get("bitrate_modes"), model.get("default_bitrate_mode"))
+    if model.get("sizes"):
+        add("size", "尺寸", "sizes", "enum",
+            model.get("sizes"), model.get("default_size"))
+    if model.get("supports_prompt_extend") or (
+            "default_prompt_extend" in model and "supports_prompt_extend" not in model):
+        add("prompt_extend", "提示词增强", "supports_prompt_extend", "bool",
+            ["true", "false"], model.get("default_prompt_extend", ""))
+    if model.get("supports_negative_prompt"):
+        add("negative_prompt", "负向提示词", "supports_negative_prompt", "text")
+    if model.get("supports_audio"):
+        add("audio", "音频", "supports_audio", "bool",
+            ["true", "false"], model.get("default_audio", ""))
+    elif model.get("supports_sound"):
+        add("sound", "音效", "supports_sound", "bool",
+            ["true", "false"], model.get("default_audio", ""),
+            "服务端 supports_audio=false、supports_sound=true，参数名需实测")
+    if model.get("supports_cfg_scale"):
+        add("cfg_scale", "CFG 强度", "supports_cfg_scale", "number")
+    add("seed", "种子", "通用参数", "number")
+    images = model.get("supports_image_num") or model.get("max_reference_images") or 0
+    videos = model.get("max_ref_videos") or 0
+    audios = model.get("max_ref_audios") or 0
+    if images:
+        add("ref_images", "参考图", "supports_image_num", "media_list",
+            note="最多 %s 张" % images)
+    if videos:
+        add("ref_videos", "参考视频", "max_ref_videos", "media_list",
+            note="最多 %s 个" % videos)
+    if audios:
+        add("ref_audios", "参考音频", "max_ref_audios", "media_list",
+            note="最多 %s 个" % audios)
+    return rows
+
+
+def capability_facts(model):
+    """把 model get 的能力字段整理成一眼能看懂的事实条目。"""
+    model = model or {}
+    facts = []
+    if model.get("max_prompt_length"):
+        facts.append("提示词上限 %s 字" % model["max_prompt_length"])
+    images = model.get("supports_image_num") or model.get("max_reference_images") or 0
+    videos = model.get("max_ref_videos") or 0
+    audios = model.get("max_ref_audios") or 0
+    if images or videos or audios:
+        facts.append("参考上限 图 %s / 视频 %s / 音频 %s" % (images, videos, audios))
+    if model.get("max_total_references"):
+        facts.append("参考总数上限 %s" % model["max_total_references"])
+    operations = [str(op) for op in model.get("operations") or []]
+    if operations:
+        facts.append("操作 " + " / ".join(
+            CAPABILITY_OPERATION_LABELS.get(op, op) for op in operations))
+    for name, item in (model.get("operation_constraints") or {}).items():
+        if not isinstance(item, dict):
+            continue
+        parts = []
+        for key, label in (("images", "图"), ("videos", "视频"), ("audios", "音频")):
+            spec = item.get(key) or {}
+            try:
+                low = int(spec.get("min") or 0)
+                high = int(spec.get("max") or 0)
+            except (TypeError, ValueError):
+                continue
+            if low or high:
+                parts.append("%s %s-%s" % (label, low, high))
+        combined = item.get("combined_min") or {}
+        if combined.get("min"):
+            parts.append("合计≥%s" % combined["min"])
+        if parts:
+            facts.append("%s：%s" % (
+                item.get("label") or CAPABILITY_OPERATION_LABELS.get(name, name),
+                " · ".join(parts)))
+    flags = [label for key, label in CAPABILITY_FLAGS if model.get(key)]
+    if flags:
+        facts.append("能力 " + " / ".join(flags))
+    defaults = []
+    for key, label, unit in (("default_aspect_ratio", "比例", ""),
+                             ("default_resolution", "分辨率", ""),
+                             ("default_duration", "时长", "s"),
+                             ("default_mode", "档位", ""),
+                             ("default_output_format", "格式", "")):
+        value = model.get(key)
+        if value not in (None, "", 0):
+            defaults.append("%s %s%s" % (label, value, unit))
+    if defaults:
+        facts.append("默认 " + " · ".join(defaults))
+    if model.get("min_tier"):
+        facts.append("最低等级 %s" % model["min_tier"])
+    return facts
+
+
+def capability_drift(profile, live):
+    """对比注册表与实时能力，返回「转换/导入后可能丢数据」的差异提示。"""
+    profile = profile or {}
+    live = live or {}
+    notes = []
+
+    def names(values):
+        return ["自动(-1)" if str(v) == "-1" else str(v) for v in values or []]
+
+    def diff(field, label, key):
+        saved = names(profile.get(field))
+        server = names(live.get(key))
+        if not saved or not server:
+            return
+        extra = [item for item in server if item not in saved]
+        lost = [item for item in saved if item not in server]
+        if extra:
+            notes.append("%s：服务端多出 %s（注册表未登记）"
+                         % (label, " / ".join(extra[:8])))
+        if lost:
+            notes.append("%s：注册表有 %s，服务端已不返回"
+                         % (label, " / ".join(lost[:8])))
+
+    diff("resolutions", "分辨率", "resolutions")
+    diff("durations", "时长", "durations")
+    diff("generate_types", "生成类型", "generate_types")
+    defaults = profile.get("defaults") or {}
+    for field, key, label, unit in (("resolution", "default_resolution", "分辨率", ""),
+                                    ("aspect_ratio", "default_aspect_ratio", "比例", ""),
+                                    ("duration", "default_duration", "时长", "s")):
+        saved = defaults.get(field)
+        server = live.get(key)
+        if saved in (None, "") or server in (None, ""):
+            continue
+        if str(saved).lower() != str(server).lower():
+            notes.append("%s默认：注册表 %s%s → 服务端 %s%s"
+                         % (label, saved, unit, server, unit))
+    params = profile.get("params") or {}
+    if live.get("supports_audio") and not profile.get("supports_audio"):
+        notes.append("音频：服务端 supports_audio=true，注册表标记为不支持")
+    elif not live.get("supports_audio") and live.get("supports_sound") \
+            and "audio" not in params and "sound" not in params:
+        notes.append("音效：服务端 supports_sound=true / default_audio=%s，"
+                     "注册表没有 audio 或 sound 参数" % live.get("default_audio"))
+    modes = names(live.get("modes"))
+    if modes and "mode" not in params:
+        notes.append("生成档位：服务端支持 %s，注册表没有 mode 参数" % " / ".join(modes))
+    formats = names(live.get("output_formats"))
+    if formats and "output_format" not in params:
+        notes.append("输出格式：服务端支持 %s，注册表没有 output_format 参数"
+                     % " / ".join(formats))
+    return notes
+
+
+def probe_model_detail(key, timeout=60):
+    """只读探测单个模型：updream model get 的完整能力 + 推导出的参数候选。
+
+    CLI 没有模型参数 schema，能力字段就是服务端下发的全部信息；
+    这里原样保留 capabilities，避免注册表裁剪后丢数据。
+    """
+    profile = get_model(key)
+    if not profile:
+        return {"ok": False, "error": "模型不存在：%s" % key, "key": key}
+    if str(profile.get("platform") or "updream") != "updream":
+        return {"ok": False, "error": "能力探测目前只支持 UPdream CLI", "key": key}
+    endpoint = str(profile.get("cli_model") or key)
+    cli = resolve_cli()
+    if not cli:
+        return {"ok": False, "error": "未找到 updream CLI（%USERPROFILE%\\bin\\updream.exe）",
+                "key": key, "cli_model": endpoint}
+    try:
+        proc = subprocess.run([cli, "model", "get", endpoint], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "error": "CLI 调用失败：%s" % exc, "key": key,
+                "cli_model": endpoint, "cli": cli}
+    data = _extract_json(proc.stdout) or _extract_json(proc.stderr)
+    if not isinstance(data, dict) or data.get("ok") is False:
+        err = ((data or {}).get("error") or {}).get("message") \
+            or (proc.stdout or proc.stderr or "").strip()[:300]
+        return {"ok": False, "error": err or "CLI 输出无法解析", "key": key,
+                "cli_model": endpoint, "cli": cli}
+    live = ((data.get("data") or {}).get("model") or {})
+    if not live:
+        return {"ok": False, "error": "model get 未返回模型能力", "key": key,
+                "cli_model": endpoint, "cli": cli}
+    return {
+        "ok": True,
+        "error": "",
+        "key": key,
+        "label": profile.get("label") or live.get("label") or key,
+        "cli_model": endpoint,
+        "cli": cli,
+        "capabilities": live,
+        "derived": _capability_params(live),
+        "facts": capability_facts(live),
+        "warnings": capability_drift(profile, live),
+    }
+
+
 def probe(cli_path="", timeout=120):
     """调用 updream model list，返回标准化模型数组（只读探测）。"""
     cli = resolve_cli(cli_path)
@@ -995,6 +1260,9 @@ def probe(cli_path="", timeout=120):
         return {"ok": False, "error": err or "CLI 输出无法解析", "models": [], "cli": cli}
     payload = data.get("data") or {}
     out = []
+    normalized_keys = ("value", "label", "generate_types", "resolutions", "durations",
+                       "supports_audio", "max_reference_images", "supports_image_num",
+                       "max_ref_audios", "max_ref_videos")
     for media_type in ("video", "image"):
         for item in ((payload.get(media_type) or {}).get("models") or []):
             value = item.get("value")
@@ -1012,6 +1280,9 @@ def probe(cli_path="", timeout=120):
                 "max_reference_images": item.get("max_reference_images") or item.get("supports_image_num") or 0,
                 "max_reference_audios": item.get("max_ref_audios") or 0,
                 "max_reference_videos": item.get("max_ref_videos") or 0,
+                # 原样保留服务端能力字段，避免只取 12 个字段导致能力丢失
+                "capabilities": {key: val for key, val in item.items()
+                                 if key not in normalized_keys},
             })
     return {"ok": True, "error": "", "models": out, "cli": cli}
 

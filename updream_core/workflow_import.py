@@ -16,6 +16,10 @@ ERROR_CATALOG = {
     "E_NOT_WORKFLOW": {
         "title": "不是图片/视频生成工作流",
         "hint": "请上传 ComfyUI「导出（API）」得到的 JSON；UI 格式需先在 ComfyUI 里另存为 API 格式",
+        "why": ("ComfyUI 有两种导出。默认保存的是 UI 格式：它只记录节点在画布上的位置，"
+                "参数是 values 数组、只有顺序没有名字，提交给执行接口时无法判断哪个值是提示词、哪个是宽度。"
+                "API 格式是「节点 → 具名字段」的执行图，程序靠字段名定位参数，所以只能用 API 格式。"
+                "导出方式：菜单 Workflow → Export (API)；旧版需先在设置里开启 Dev Mode，再用 Save (API Format)。"),
         "auto_fixable": False,
     },
     "E_NO_COMFY": {

@@ -1,15 +1,8 @@
 {
-  "_说明": "只改右侧显示文案，左侧 key 不要动。保存后刷新 8006 页面生效；不影响 option value、工作流映射与调用。",
+  "_说明": "只改右侧显示文案，左侧 key 不要动。保存后刷新对应端口页面生效；不影响 option value、工作流映射与调用。",
   "local_video_modes": {
     "standard": "标准（质量5速度1）",
     "ultrafast4v80": "H3 UltraFast v80 5步（质量1速度5）",
-    "pika_ref2va": "Pika H3 Flex 参考生视频 6步（质量4速度3）",
-    "pika_ref2va_user_mp": "Pika H3 Flex user megapixels（自主调节）",
-    "pika_taomate": "Pika一采6步+TaoMate3二采3步（质量3速度4）",
-    "h3_exp_01_encoder": "H3 实验01 · 标准底模 + 无审查编码器（25步）",
-    "h3_exp_02_10eros_fl2va": "H3 实验02 · 10Eros fl2va 无审查（25步）",
-    "h3_exp_03_10eros_ref2va": "H3 实验03 · 10Eros ref2va 无审查（25步）",
-    "h3_exp_04_eros_lora": "H3 实验04 · 标准底模 + Eros LoRA（10步快试）",
     "updream_wan3.0": "Updream Wan3.0（CLI · 可选 480P + 超分）",
     "magi2": "Magi-2 参考生视频（1080p · 原生音效）"
   },

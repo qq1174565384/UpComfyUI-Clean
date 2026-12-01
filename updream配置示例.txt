@@ -16,15 +16,15 @@ API 地址：http://127.0.0.1:8002
 模型：GPT Image 2
 Endpoint ID：留空
 
-配置名称：本地视频
+配置名称：本地视频（UltraFast v80）
 协议类型：Seedance(火山方舟)
 生成类型：video
 api-key：任意非空
-API 地址：http://127.0.0.1:8006
+API 地址：http://127.0.0.1:8030
 模型：Seedance 2.5
 Endpoint ID：sed2
 
-配置名称：本地图片
+配置名称：本地图片（p-h3-image）
 协议类型：OpenAI Images API
 生成类型：image
 api-key：任意非空
@@ -32,8 +32,20 @@ API 地址：http://127.0.0.1:8004
 模型：GPT Image 2
 Endpoint ID：留空
 
-其余端口按同样规则另建渠道，只改「API 地址」里的端口号：
-  云端视频：8022
-  本地视频：8008
-  本地图片：8012 / 8014 / 8016 / 8020
+配置名称：本地图片（Qwen Image 2.1 Turbo）
+协议类型：OpenAI Images API
+生成类型：image
+api-key：任意非空
+API 地址：http://127.0.0.1:8012
+模型：GPT Image 2
+Endpoint ID：留空
+
+配置名称：本地视频（CLI Wan 3.0）
+协议类型：Seedance(火山方舟)
+生成类型：video
+api-key：任意非空
+API 地址：http://127.0.0.1:8024
+模型：Seedance 2.5
+Endpoint ID：sed2
+
 实际端口与绑定工作流以 8010 控制台的「端口管理」为准。

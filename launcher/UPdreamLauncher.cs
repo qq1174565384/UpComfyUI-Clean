@@ -265,6 +265,28 @@ class Program
         }
     }
 
+    internal static void ScheduleRelaunch()
+    {
+        try
+        {
+            string exe = Application.ExecutablePath;
+            int pid = Process.GetCurrentProcess().Id;
+            string command = string.Format(
+                "while (Get-Process -Id {0} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}; "
+                + "Start-Sleep -Milliseconds 800; "
+                + "Start-Process -FilePath '{1}' -WorkingDirectory '{2}'",
+                pid, exe.Replace("'", "''"), AppRoot.Replace("'", "''"));
+            ProcessStartInfo psi = new ProcessStartInfo(
+                "powershell.exe",
+                "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" + command + "\"");
+            psi.WorkingDirectory = AppRoot;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            Process.Start(psi);
+        }
+        catch { }
+    }
+
     internal static bool AdminHealthy(int timeoutMs)
     {
         return HttpGet(HealthUrl, timeoutMs) != null;
@@ -1438,10 +1460,11 @@ class TrayMenu
     public readonly TrayMenuItem FreeComfyItem;
     public readonly TrayMenuItem FreeLlmItem;
     public readonly TrayMenuItem OpenItem;
+    public readonly TrayMenuItem RestartItem;
     public readonly TrayMenuItem ExitItem;
 
-    public TrayMenu(Action openUpdream, Action openConsole, Action openComfyUi,
-        Action freeComfy, Action freeLlm, Action exit)
+    public TrayMenu(Action openUpdream, Action openConsole, Action restart,
+        Action openComfyUi, Action freeComfy, Action freeLlm, Action exit)
     {
         Strip = new ContextMenuStrip();
         Strip.Font = Theme.Button;
@@ -1454,7 +1477,7 @@ class TrayMenu
 
         string[] labels = {
             "打开updream", "打开ComfyUI", "清理ComfyUI显存占用",
-            "清理本地LLM显存占用", "打开控制台", "退出 UpComfyUI"
+            "清理本地LLM显存占用", "打开控制台", "重新启动", "退出 UpComfyUI"
         };
         Font headerFont = new Font(Theme.Button, FontStyle.Bold);
         int longest = 0;
@@ -1483,6 +1506,8 @@ class TrayMenu
 
         OpenItem = AddItem("打开控制台", TrayGlyph.Window(Theme.Muted),
             Theme.Text, false, openConsole, width);
+        RestartItem = AddItem("重新启动", TrayGlyph.Power(Theme.Muted),
+            Theme.Text, false, restart, width);
         ExitItem = AddItem("退出 UpComfyUI", TrayGlyph.Power(Theme.RedText),
             Theme.RedText, true, exit, width);
 
@@ -1535,6 +1560,7 @@ class TrayApplicationContext : ApplicationContext
     readonly TrayMenuItem _freeComfyItem;
     readonly TrayMenuItem _freeLlmItem;
     readonly TrayMenuItem _openItem;
+    readonly TrayMenuItem _restartItem;
     readonly TrayMenuItem _exitItem;
     readonly System.Collections.Concurrent.ConcurrentQueue<Action> _uiQueue =
         new System.Collections.Concurrent.ConcurrentQueue<Action>();
@@ -1547,13 +1573,14 @@ class TrayApplicationContext : ApplicationContext
     {
         _icon = LoadTrayIcon();
 
-        TrayMenu menu = new TrayMenu(OpenUpdream, OpenConsole, OpenComfyUi,
-            FreeComfyMemory, FreeLlmMemory, BeginExit);
+        TrayMenu menu = new TrayMenu(OpenUpdream, OpenConsole, Restart,
+            OpenComfyUi, FreeComfyMemory, FreeLlmMemory, BeginExit);
         _openUpdreamItem = menu.OpenUpdreamItem;
         _openComfyItem = menu.OpenComfyItem;
         _freeComfyItem = menu.FreeComfyItem;
         _freeLlmItem = menu.FreeLlmItem;
         _openItem = menu.OpenItem;
+        _restartItem = menu.RestartItem;
         _exitItem = menu.ExitItem;
 
         _tray = new NotifyIcon();
@@ -1638,6 +1665,37 @@ class TrayApplicationContext : ApplicationContext
             return;
         }
         Program.OpenUrl(Program.AdminUrl);
+    }
+
+    void Restart()
+    {
+        if (_exiting) return;
+        _exiting = true;
+        _openUpdreamItem.Enabled = false;
+        _openComfyItem.Enabled = false;
+        _freeComfyItem.Enabled = false;
+        _freeLlmItem.Enabled = false;
+        _openItem.Enabled = false;
+        _restartItem.Enabled = false;
+        _restartItem.Text = "正在重新启动…";
+        _exitItem.Enabled = false;
+        _tray.Text = "UpComfyUI · 正在重新启动";
+        ShowTipLater("重新启动", "正在关闭全部服务，随后将自动重新启动 UpComfyUI…", ToolTipIcon.Info);
+        Thread worker = new Thread(delegate()
+        {
+            // 先挂一个等待脚本：当前进程退出后再拉起新实例，避免单实例锁冲突
+            Program.ScheduleRelaunch();
+            try
+            {
+                Program.HttpPost(Program.AdminApi + "/process/stop-all", "{}", 120000);
+            }
+            catch { }
+            try { Program.WaitAdminDown(12000); }
+            catch { }
+            _stopped = true;
+        });
+        worker.IsBackground = true;
+        worker.Start();
     }
 
     void OpenComfyUi()
@@ -1736,6 +1794,7 @@ class TrayApplicationContext : ApplicationContext
         _freeComfyItem.Enabled = false;
         _freeLlmItem.Enabled = false;
         _openItem.Enabled = false;
+        _restartItem.Enabled = false;
         _exitItem.Enabled = false;
         _exitItem.Text = "正在退出…";
         _tray.Text = "UpComfyUI · 正在退出";
