@@ -27,41 +27,32 @@ UPdream 的本地 HTTP 中转服务。UPdream 只认 HTTP，代理把请求翻�
 
 ### 当前端口（以 8010「端口管理」为准）
 
-> 下表只反映当前一份配置，增删改后以页面为准，文档不把数量或端口号当常量。
-> 端口名称、后端与绑定工作流以「端口管理」的实时显示为准；配置里的显示名可能保留
-> 历史前缀（例如 8000 显示「[本地]」、8030 显示本地 UltraFast），不要按名称判断计费。
-> 旧端口 8006 / 8016 / 8020 / 8022 已不在当前配置；8014 当前存在（本地视频）。
+> 下表只反映 v0.1.9 当前一份配置，增删改后以页面为准，文档不把数量或端口号当常量。
+> 端口名称、后端与绑定工作流以「端口管理」的实时显示为准，不要只按名称判断是否计费。
 
 | 端口 | 名称 | 后端 | 类型 | 协议 |
 |---|---|---|---|---|
-| 8000 | MinimaxH3 标准 25 步 | RunningHub | 视频 | Seedance 兼容，异步 |
+| 8000 | 云端 MinimaxH3 UltraFast v80 5步 | RunningHub | 视频 | Seedance 兼容，异步 |
 | 8002 | GPT-Image-2 低价版 | RunningHub | 图片 | OpenAI Images，同步 |
-| 8004 | p-h3-image 文生图 | ComfyUI | 图片 | OpenAI Images，同步 |
-| 8034 | p-h3-image 图片编辑 | ComfyUI | 图片 | OpenAI Images，同步 |
-| 8012 | Qwen Image 2.1 Turbo 无审查 | ComfyUI | 图片 | OpenAI Images，同步 |
-| 8014 | 本地 H3 UltraFast v80 | ComfyUI | 视频 | Seedance 兼容，异步 |
-| 8032 | H3 极速 4 步 v11 | ComfyUI | 视频 | Seedance 兼容，异步 |
-| 8036 | H3 LongForge v7.9 长片 | ComfyUI | 视频 | Seedance 兼容，异步 |
-| 8038 | H3 UltraFast v11 4步 | ComfyUI | 视频 | Seedance 兼容，异步 |
-| 8030 | Wan 3.0（CLI） | Updream CLI | 视频 | Seedance 兼容，异步 |
-| 8024 | Wan 3.0（CLI） | Updream CLI | 视频 | Seedance 兼容，异步 |
 | 8008 | Seedance 2.5 草稿（CLI） | Updream CLI | 视频 | Seedance 兼容，异步 |
+| 8012 | Qwen Image 2.1 Turbo 无审查 | ComfyUI | 图片 | OpenAI Images，同步 |
+| 8014 | 本地 MinimaxH3 UltraFast v80 5步 | ComfyUI | 视频 | Seedance 兼容，异步 |
+| 8016 | 云端 MinimaxH3 标准 25步 | RunningHub | 视频 | Seedance 兼容，异步 |
+| 8020 | 本地 MinimaxH3 标准 25步 | ComfyUI | 视频 | Seedance 兼容，异步 |
+| 8030 | Wan 3.0（CLI） | Updream CLI | 视频 | Seedance 兼容，异步 |
+| 8034 | p-h3-image 图片编辑 | ComfyUI | 图片 | OpenAI Images，同步 |
 
 - 视频：提交拿 id → 轮询 → 成功拿 URL；云端可选自动超分。
 - 图片：同步返回 URL。
-- 8004 与 8034 使用单变体工作流：8004 只做文生图，请求带参考图会返回 400；
-  8034 只做图片编辑，无参考图会返回 400，输出尺寸跟随参考图（约 2K）。
-- 8032/8014/8036/8038 是本地视频；8030/8024/8008 走本机 updream CLI（Wan 3.0 / Seedance 草稿）。
-- 8036 长片用 `comfyui_local_h3_longforge`（LongForge v7.9，场景队列/FL2VA/REF2VA）；
-  8038 用 `comfyui_local_h3_ultrafast_v11`（UltraFast 4/6/8 步，参考图 + RTX 超分）。
-  两者分别在「07 长片工作台」「08 H3 极速设置」维护专属参数，保存后写入端口 `workflow_settings`。
-  8038 默认模型字段可选手动切换；作者模型 `h3ErosMax_beta4` 未下载完成前先用
-  `10Eros_Max_h3_ref2va_beta2_pruned_int8_convrot.safetensors` 兜底。
-- 旧设计里的 8006（本地 Pika H3）、8016（FLUX.3）、8020（Illustrious）、
-  8022（云端 Pika）、8028（Multishot）、旧 8036（导演版）均不在当前配置，说明仅作历史存档；
-  当前 8036 已改为 LongForge 长片端口。
+- 8034 使用单变体工作流，只做图片编辑：请求必须带参考图，否则返回 400；
+  输出尺寸跟随参考图（约 2K）。
+- 本地视频：8014 / 8020；CLI 视频：8030 / 8008；云端视频：8000 / 8016。
+- 旧设计里的 8004（p-h3-image 文生图）、8006（本地 Pika H3）、8022（云端 Pika）、
+  8024（Wan 3.0）、8028（Multishot）、8032（H3 极速 4 步 v11）、8036（LongForge 长片）、
+  8038（UltraFast v11）均不在当前配置，仅作历史存档；旧 8016（FLUX.3）与
+  8020（Illustrious）端口号已被当前 MinimaxH3 标准 25 步端口复用。
 
-### 8010 控制台导航（左侧 9 项）
+### 8010 控制台导航（左侧 8 项）
 
 | 入口 | 用途 |
 |---|---|
@@ -72,11 +63,9 @@ UPdream 的本地 HTTP 中转服务。UPdream 只认 HTTP，代理把请求翻�
 | 05 控制台 | ComfyUI、各业务端口与汇总日志；行数、自动刷新、复制。 |
 | 06 诊断 | 健康总览、配置问题、端口健康表、原始诊断 JSON、AI 诊断助手。 |
 | 07 备份迁移 | 导出/导入生成资源 bundle。 |
-| 08 长片工作台 | LongForge 场景队列、每段提示词/参考图/音频、采样与导出；保存后由 8036 执行。 |
-| 09 H3 极速设置 | UltraFast v11 模型、步数、Sigma、参考图、RTX 预览；保存后由 8038 执行。 |
-| 10 帮助 | 页面说明、首次配置流程、错误码。 |
+| 08 帮助 | 页面说明、首次配置流程、错误码。 |
 
-已删除的导航项：模型管理、提示词管理、设置、执行流程、长视频任务页。
+已删除的导航项：模型管理、提示词管理、设置、执行流程、长片工作台、H3 极速设置、长视频任务页。
 旧地址 `#/updream-models`、`#/pipelines`、`#/mapping/<port>`、`#/flow`、
 `#/prompts-*`、`#/settings`、`#/ports-upscale`、`#/workflows`、`#/rh-workflows`、
 `#/cli` 都会重定向到 `#/chain`（部分会直接切到对应面板）。
@@ -189,9 +178,9 @@ UPdream 的本地 HTTP 中转服务。UPdream 只认 HTTP，代理把请求翻�
 | 云端视频 | Seedance(火山方舟) | video | http://127.0.0.1:8000 | Seedance 2.5 | sed2 | 用户的 RunningHub Key |
 | 云端图片 | OpenAI Images API | image | http://127.0.0.1:8002 | GPT Image 2 | 留空 | 用户的 RunningHub Key |
 | 本地视频 | Seedance(火山方舟) | video | http://127.0.0.1:8014 或当前本地视频端口 | Seedance 2.5 | sed2 | 任意非空（可直接用同一个 Key） |
-| 本地图片 | OpenAI Images API | image | http://127.0.0.1:8004 | GPT Image 2 | 留空 | 任意非空（可直接用同一个 Key） |
+| 本地图片 | OpenAI Images API | image | http://127.0.0.1:8012 | Qwen Image 2.1 | 留空 | 任意非空（可直接用同一个 Key） |
 
-本地图片 8012（Qwen Image 2.1）、本地视频 8032、CLI 视频 8024 / 8030 / 8008
+本地图片 8012（Qwen Image 2.1）、本地视频 8020、CLI 视频 8030 / 8008
 按同样规则另建渠道；实际端口与绑定工作流以 8010 控制台的「端口管理」为准。
 
 操作要点：
@@ -372,12 +361,12 @@ MCP 默认只管理需要的基础端口（云端/本地各一组）；其余端
 
 ### 2026-12-02 界面与链路现状摘要
 
-- 左侧导航固定 10 项：运行状态 / 端口管理 / 参数链路 / 算力共享 / 控制台 / 诊断 / 备份迁移 / 长片工作台 / H3 极速设置 / 帮助。
-  模型管理、提示词管理、设置、执行流程、长视频任务页入口已删除，并入参数链路。
+- 左侧导航固定 8 项：运行状态 / 端口管理 / 参数链路 / 算力共享 / 控制台 / 诊断 / 备份迁移 / 帮助。
+  模型管理、提示词管理、设置、执行流程、长片工作台、H3 极速设置、长视频任务页入口已删除，并入参数链路。
 - 参数链路为单页：六链路带置顶吸附、站点即导航、参数卡片三段式、后处理折叠卡。
 - 端口管理：紧凑列表、行内编辑、拖动排序、状态点、「链路 / API / 删除」、
   表头列宽拖动（`updream.portCols.v1`）、新增 / 导入到 UPdream / 同步到 UPdream。
-- 控制台汇总 ComfyUI + 各业务端口 + 汇总日志（当前 12 个端口时共 14 个日志源）；
+- 控制台汇总 ComfyUI + 各业务端口 + 汇总日志（当前 9 个端口时共 11 个日志源）；
   200/500/1000/2000 行、2.5 秒自动刷新、复制。
 - 诊断：健康总览、端口健康、配置问题、原始 JSON、AI 助手（可带最近日志，重启/停止二次确认）；
   LLM「测试连接」会发真实对话请求。
