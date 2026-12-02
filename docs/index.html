@@ -1,0 +1,653 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UpComfyUI · 创作控制台</title>
+<meta name="description" content="UpComfyUI 是面向 ComfyUI 的多端口创作控制台：工作流编排、参数链路、P2P 算力共享、备份迁移与托盘控制，解压即用。">
+<meta name="theme-color" content="#070b10">
+<meta property="og:title" content="UpComfyUI · 创作控制台">
+<meta property="og:description" content="多端口管理、参数链路、P2P 算力共享，一套控制台搞定。">
+<meta property="og:type" content="website">
+<style>
+  :root{
+    --bg:#070b10;
+    --panel:#0c131b;
+    --panel-2:#0f1822;
+    --line:rgba(255,255,255,.08);
+    --line-strong:rgba(255,255,255,.14);
+    --text:#e9f0f8;
+    --muted:#8fa2b7;
+    --dim:#63758a;
+    --cyan:#4fd1ff;
+    --violet:#8b5cf6;
+    --green:#3ddc97;
+    --amber:#ffc857;
+    --radius:18px;
+    --shadow:0 24px 70px rgba(0,0,0,.45);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    color:var(--text);
+    font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    background:
+      radial-gradient(900px 620px at 82% -8%, rgba(79,209,255,.16), transparent 62%),
+      radial-gradient(760px 560px at 4% 18%, rgba(139,92,246,.14), transparent 62%),
+      var(--bg);
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+  }
+  body::before{
+    content:"";
+    position:fixed;
+    inset:0;
+    pointer-events:none;
+    z-index:-1;
+    background-image:
+      linear-gradient(rgba(255,255,255,.032) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.032) 1px, transparent 1px);
+    background-size:56px 56px;
+    mask-image:radial-gradient(ellipse 80% 70% at 50% 0%, #000 35%, transparent 78%);
+  }
+  a{color:inherit;text-decoration:none}
+  ::selection{background:rgba(79,209,255,.28)}
+  .wrap{width:min(1180px, calc(100% - 48px));margin:0 auto}
+
+  /* nav */
+  .nav{
+    position:sticky;top:0;z-index:20;
+    backdrop-filter:blur(18px);
+    background:rgba(7,11,16,.72);
+    border-bottom:1px solid rgba(255,255,255,.06);
+  }
+  .nav-inner{
+    height:68px;display:flex;align-items:center;justify-content:space-between;
+    width:min(1180px, calc(100% - 48px));margin:0 auto;
+  }
+  .brand{display:flex;align-items:center;gap:11px;font-weight:700;letter-spacing:-.01em}
+  .logo{
+    width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+    background:linear-gradient(145deg, rgba(79,209,255,.22), rgba(139,92,246,.26));
+    border:1px solid rgba(79,209,255,.35);
+    box-shadow:0 0 24px rgba(79,209,255,.18);
+  }
+  .logo svg{width:21px;height:21px}
+  .brand-text{font-size:15px;line-height:1.1}
+  .brand-text small{display:block;font-size:10px;color:var(--dim);font-weight:500;letter-spacing:.14em;margin-top:3px}
+  .nav-links{display:flex;align-items:center;gap:26px;font-size:13px;color:var(--muted)}
+  .nav-links a{transition:color .2s}
+  .nav-links a:hover{color:var(--text)}
+  .nav-github{
+    display:inline-flex;align-items:center;gap:6px;
+    padding:8px 13px;border:1px solid var(--line-strong);border-radius:999px;
+    color:var(--text)!important;background:rgba(255,255,255,.03);
+  }
+  .nav-github svg{width:14px;height:14px}
+
+  /* hero */
+  .hero{
+    display:grid;grid-template-columns:1.04fr .96fr;gap:56px;align-items:center;
+    padding:86px 0 76px;
+  }
+  .eyebrow{
+    display:inline-flex;align-items:center;gap:8px;
+    font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--cyan);
+    border:1px solid rgba(79,209,255,.22);background:rgba(79,209,255,.06);
+    padding:7px 12px;border-radius:999px;margin-bottom:22px;
+  }
+  .pulse{
+    width:6px;height:6px;border-radius:50%;background:var(--green);
+    box-shadow:0 0 0 0 rgba(61,220,151,.6);animation:pulse 2.4s infinite;
+  }
+  @keyframes pulse{
+    0%{box-shadow:0 0 0 0 rgba(61,220,151,.55)}
+    70%{box-shadow:0 0 0 7px rgba(61,220,151,0)}
+    100%{box-shadow:0 0 0 0 rgba(61,220,151,0)}
+  }
+  h1{
+    margin:0 0 22px;font-size:clamp(40px,5.7vw,70px);line-height:1.03;
+    letter-spacing:-.04em;font-weight:750;
+  }
+  .gradient{
+    background:linear-gradient(100deg,var(--cyan) 5%,#9b8cff 55%,#e879f9 100%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    filter:drop-shadow(0 0 34px rgba(79,209,255,.18));
+  }
+  .lede{
+    margin:0 0 30px;max-width:520px;color:var(--muted);
+    font-size:16px;line-height:1.85;
+  }
+  .actions{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:24px}
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:9px;
+    height:48px;padding:0 20px;border-radius:12px;font-size:14px;font-weight:600;
+    border:1px solid transparent;transition:transform .2s, box-shadow .2s, background .2s;
+    white-space:nowrap;
+  }
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{
+    color:#04121a;
+    background:linear-gradient(100deg,#7ee7ff,#4fd1ff 45%,#8b9dff);
+    box-shadow:0 14px 38px rgba(79,209,255,.22), inset 0 1px 0 rgba(255,255,255,.45);
+  }
+  .btn.primary:hover{transform:translateY(-2px);box-shadow:0 18px 46px rgba(79,209,255,.32), inset 0 1px 0 rgba(255,255,255,.5)}
+  .btn.ghost{
+    color:var(--text);border-color:var(--line-strong);
+    background:rgba(255,255,255,.025);
+  }
+  .btn.ghost:hover{background:rgba(255,255,255,.06);transform:translateY(-2px)}
+  .btn svg{width:17px;height:17px}
+  .ver{
+    font-size:11px;font-weight:600;padding:3px 7px;border-radius:6px;
+    background:rgba(4,18,26,.14);color:#06212c;
+  }
+  .btn.ghost .ver{background:rgba(255,255,255,.08);color:var(--muted)}
+  .facts{
+    display:flex;flex-wrap:wrap;gap:8px 18px;margin:0;padding:0;list-style:none;
+    color:var(--dim);font-size:12px;
+  }
+  .facts li{display:flex;align-items:center;gap:7px}
+  .facts li::before{content:"";width:4px;height:4px;border-radius:50%;background:rgba(79,209,255,.55)}
+
+  /* console mock */
+  .console-wrap{position:relative;perspective:1400px}
+  .console{
+    position:relative;border-radius:16px;overflow:hidden;
+    border:1px solid rgba(255,255,255,.12);
+    background:linear-gradient(180deg,#0d1621,#080e15);
+    box-shadow:var(--shadow), 0 0 0 1px rgba(79,209,255,.05) inset;
+    transform:rotateY(-7deg) rotateX(3deg);
+    transition:transform .5s ease;
+  }
+  .console-wrap:hover .console{transform:rotateY(-2deg) rotateX(1deg) translateY(-4px)}
+  .console-glow{
+    position:absolute;inset:-30px -20px -40px;z-index:-1;filter:blur(40px);
+    background:radial-gradient(50% 55% at 55% 45%, rgba(79,209,255,.22), rgba(139,92,246,.12) 45%, transparent 75%);
+  }
+  .console-bar{
+    height:38px;display:flex;align-items:center;gap:10px;padding:0 13px;
+    border-bottom:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.025);
+  }
+  .dots{display:flex;gap:5px}
+  .dots i{width:7px;height:7px;border-radius:50%;background:#2a3a4b}
+  .dots i:first-child{background:#ff6b6b55}
+  .dots i:nth-child(2){background:#ffc85755}
+  .dots i:nth-child(3){background:#3ddc9755}
+  .console-title{font-size:10px;color:var(--dim);letter-spacing:.05em}
+  .console-url{margin-left:auto;font-family:Consolas,monospace;font-size:9px;color:#54718a}
+  .console-body{display:grid;grid-template-columns:132px 1fr;min-height:318px}
+  .console-side{
+    padding:12px 9px;border-right:1px solid rgba(255,255,255,.06);
+    background:rgba(0,0,0,.16);display:flex;flex-direction:column;gap:3px;
+  }
+  .side-item{
+    display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:7px;
+    color:#70859b;font-size:9px;
+  }
+  .side-item.active{color:#c5f2ff;background:rgba(79,209,255,.09);border:1px solid rgba(79,209,255,.14)}
+  .side-ico{width:7px;height:7px;border-radius:2px;background:currentColor;opacity:.5}
+  .side-item.active .side-ico{opacity:1;background:var(--cyan)}
+  .side-foot{
+    margin-top:auto;display:flex;align-items:center;gap:6px;padding:8px;
+    font-size:8px;color:#5f7a91;border-top:1px solid rgba(255,255,255,.06);
+  }
+  .status-dot{width:5px;height:5px;border-radius:50%;background:var(--green);box-shadow:0 0 8px rgba(61,220,151,.8)}
+  .console-main{padding:15px 16px}
+  .console-head{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:13px}
+  .kicker{font-size:7px;letter-spacing:.18em;color:#4d657b;margin-bottom:3px}
+  .console-h{font-size:14px;font-weight:650;letter-spacing:-.01em}
+  .chip{
+    display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;
+    font-size:7px;letter-spacing:.03em;white-space:nowrap;
+  }
+  .chip-green{color:#8cf0c4;background:rgba(61,220,151,.1);border:1px solid rgba(61,220,151,.2)}
+  .chip-blue{color:#9fe6ff;background:rgba(79,209,255,.09);border:1px solid rgba(79,209,255,.18)}
+  .chip-violet{color:#c9b8ff;background:rgba(139,92,246,.1);border:1px solid rgba(139,92,246,.2)}
+  .chip-amber{color:#ffdc94;background:rgba(255,200,87,.08);border:1px solid rgba(255,200,87,.18)}
+  .port-row{
+    display:grid;grid-template-columns:38px 1fr auto;gap:8px;align-items:center;
+    padding:9px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.055);
+    background:rgba(255,255,255,.018);margin-bottom:6px;
+  }
+  .port-row.hot{border-color:rgba(79,209,255,.22);background:rgba(79,209,255,.05)}
+  .port-id{font-family:Consolas,monospace;font-size:9px;color:#8fe5ff}
+  .port-name{font-size:9px;color:#a9bed1}
+  .port-name small{display:block;font-size:7px;color:#526a80;margin-top:2px}
+  .port-tail{display:flex;align-items:center;gap:5px}
+  .console-stats{
+    display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:11px;
+    padding-top:10px;border-top:1px solid rgba(255,255,255,.06);
+  }
+  .console-stats strong{display:block;font-size:12px;font-weight:650;color:#cfe9f8}
+  .console-stats span{font-size:7px;color:#526a80}
+
+  /* sections */
+  section{padding:76px 0}
+  .section-head{margin-bottom:34px}
+  .section-head .index{
+    display:inline-block;font-family:Consolas,monospace;font-size:10px;letter-spacing:.18em;
+    color:var(--cyan);margin-bottom:10px;
+  }
+  .section-head h2{
+    margin:0;font-size:clamp(28px,3.6vw,42px);letter-spacing:-.03em;line-height:1.15;font-weight:700;
+  }
+  .section-head p{margin:12px 0 0;color:var(--muted);font-size:14px;line-height:1.8;max-width:620px}
+  .features{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .card{
+    position:relative;padding:22px;border-radius:var(--radius);
+    border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.032),rgba(255,255,255,.012));
+    transition:transform .25s, border-color .25s, background .25s;
+    overflow:hidden;
+  }
+  .card::after{
+    content:"";position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .25s;
+    background:radial-gradient(360px 180px at 20% 0%, rgba(79,209,255,.1), transparent 70%);
+  }
+  .card:hover{transform:translateY(-4px);border-color:rgba(79,209,255,.22);background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.015))}
+  .card:hover::after{opacity:1}
+  .icon{
+    width:38px;height:38px;border-radius:10px;display:grid;place-items:center;margin-bottom:16px;
+    color:var(--cyan);background:rgba(79,209,255,.08);border:1px solid rgba(79,209,255,.16);
+  }
+  .icon svg{width:19px;height:19px}
+  .card:nth-child(2) .icon{color:#b8a6ff;background:rgba(139,92,246,.09);border-color:rgba(139,92,246,.18)}
+  .card:nth-child(3) .icon{color:#7ff0c2;background:rgba(61,220,151,.08);border-color:rgba(61,220,151,.16)}
+  .card:nth-child(5) .icon{color:#ffd98a;background:rgba(255,200,87,.07);border-color:rgba(255,200,87,.16)}
+  .card h3{margin:0 0 8px;font-size:15px;letter-spacing:-.01em}
+  .card p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.75}
+  .card .tagline{
+    display:inline-block;margin-top:14px;font-family:Consolas,monospace;
+    font-size:9px;color:#628097;letter-spacing:.04em;
+  }
+
+  /* steps */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;counter-reset:step}
+  .step{
+    position:relative;padding:24px 22px 22px;border-radius:var(--radius);
+    border:1px solid var(--line);background:rgba(255,255,255,.02);
+  }
+  .step::before{
+    counter-increment:step;content:"0" counter(step);
+    font-family:Consolas,monospace;font-size:11px;color:var(--cyan);letter-spacing:.12em;
+  }
+  .step h3{margin:14px 0 8px;font-size:15px}
+  .step p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.75}
+  .step code{
+    display:inline-block;margin-top:12px;padding:6px 8px;border-radius:6px;
+    font-family:Consolas,monospace;font-size:10.5px;color:#a9e9ff;
+    background:rgba(79,209,255,.06);border:1px solid rgba(79,209,255,.12);
+    word-break:break-all;
+  }
+  .callout{
+    margin-top:14px;padding:14px 16px;border-radius:12px;
+    border:1px solid rgba(79,209,255,.13);background:rgba(79,209,255,.04);
+    color:#9fb9cb;font-size:12px;line-height:1.7;
+  }
+  .callout strong{color:#cfefff;font-weight:600}
+
+  /* download */
+  .download-card{
+    display:grid;grid-template-columns:1.15fr .85fr;gap:30px;align-items:center;
+    padding:34px;border-radius:24px;border:1px solid transparent;
+    background:
+      linear-gradient(180deg,#0d1722,#080e15) padding-box,
+      linear-gradient(120deg, rgba(79,209,255,.42), rgba(139,92,246,.3) 45%, rgba(255,255,255,.08)) border-box;
+    box-shadow:0 30px 80px rgba(0,0,0,.4);
+    position:relative;overflow:hidden;
+  }
+  .download-card::before{
+    content:"";position:absolute;width:420px;height:420px;right:-140px;top:-200px;
+    border-radius:50%;filter:blur(70px);
+    background:radial-gradient(circle, rgba(79,209,255,.2), transparent 65%);
+    pointer-events:none;
+  }
+  .badge{
+    display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;
+    font-size:10px;letter-spacing:.1em;color:#9fe9ff;
+    border:1px solid rgba(79,209,255,.22);background:rgba(79,209,255,.07);margin-bottom:14px;
+  }
+  .download-card h2{margin:0 0 10px;font-size:30px;letter-spacing:-.03em}
+  .download-card p{margin:0;color:var(--muted);font-size:13px;line-height:1.8;max-width:480px}
+  .checks{display:flex;flex-wrap:wrap;gap:8px 18px;margin:18px 0 0;padding:0;list-style:none;color:#8fa8ba;font-size:11.5px}
+  .checks li{display:flex;align-items:center;gap:6px}
+  .checks li::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--green);box-shadow:0 0 8px rgba(61,220,151,.6)}
+  .download-side{
+    position:relative;padding:22px;border-radius:16px;border:1px solid var(--line);
+    background:rgba(0,0,0,.22);display:flex;flex-direction:column;gap:12px;
+  }
+  .version-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+  .version-line strong{font-size:22px;letter-spacing:-.02em}
+  .version-line span{font-family:Consolas,monospace;font-size:10px;color:var(--dim)}
+  .download-side .btn{width:100%}
+  .download-side .link{text-align:center;font-size:11px;color:var(--muted)}
+  .download-side .link:hover{color:var(--cyan)}
+  .sha{font-family:Consolas,monospace;font-size:9px;color:#4f6a80;text-align:center;line-height:1.6;word-break:break-all}
+
+  /* faq */
+  .faq-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  details{
+    border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.018);
+    padding:0 16px;
+  }
+  details[open]{border-color:rgba(79,209,255,.18);background:rgba(79,209,255,.03)}
+  summary{
+    cursor:pointer;list-style:none;padding:15px 0;font-size:13px;font-weight:600;
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+  }
+  summary::-webkit-details-marker{display:none}
+  summary::after{content:"+";color:var(--dim);font-family:Consolas,monospace;font-size:15px;transition:transform .2s}
+  details[open] summary::after{transform:rotate(45deg);color:var(--cyan)}
+  details p{margin:0 0 15px;color:var(--muted);font-size:12px;line-height:1.8}
+
+  footer{
+    border-top:1px solid rgba(255,255,255,.06);
+    padding:30px 0 40px;color:var(--dim);font-size:11px;
+  }
+  .footer-inner{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
+  .footer-links{display:flex;gap:18px}
+  .footer-links a:hover{color:var(--text)}
+
+  @media (max-width:980px){
+    .hero{grid-template-columns:1fr;gap:46px;padding-top:64px}
+    .console{transform:none}
+    .features{grid-template-columns:repeat(2,1fr)}
+    .download-card{grid-template-columns:1fr}
+  }
+  @media (max-width:680px){
+    .wrap,.nav-inner{width:calc(100% - 32px)}
+    .nav-links a:not(.nav-github){display:none}
+    .hero{padding:48px 0 56px}
+    h1{font-size:40px}
+    .actions .btn{width:100%}
+    .features,.steps,.faq-grid{grid-template-columns:1fr}
+    .console-body{grid-template-columns:1fr}
+    .console-side{display:none}
+    .download-card{padding:24px}
+    .download-card h2{font-size:26px}
+    section{padding:58px 0}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+  }
+</style>
+</head>
+<body>
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#top" aria-label="UpComfyUI 首页">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#9fe9ff" stroke-width="2.1" stroke-linecap="round">
+          <path d="M5 6v8a7 7 0 0 0 14 0V6"/>
+          <path d="M9 20h6"/>
+        </svg>
+      </span>
+      <span class="brand-text">UpComfyUI<small>创作控制台</small></span>
+    </a>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="#features">功能</a>
+      <a href="#start">快速开始</a>
+      <a href="#download">下载</a>
+      <a class="nav-github" href="https://github.com/qq1174565384/UpComfyUI-Clean" target="_blank" rel="noopener">
+        GitHub
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg>
+      </a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero wrap">
+    <div class="hero-copy">
+      <div class="eyebrow"><span class="pulse"></span> ComfyUI · 多端口 · P2P 算力共享</div>
+      <h1>把 ComfyUI 变成<br><span class="gradient">可分享的创作算力</span></h1>
+      <p class="lede">一个控制台管理端口、工作流、参数链路与算力共享。解压即用，自带运行时，不折腾环境。</p>
+      <div class="actions">
+        <a class="btn primary" data-download href="https://github.com/qq1174565384/UpComfyUI-Clean/releases">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          下载最新版 <span class="ver" data-version>v0.1.9</span>
+        </a>
+        <a class="btn ghost" href="https://github.com/qq1174565384/UpComfyUI-Clean" target="_blank" rel="noopener">查看源码</a>
+      </div>
+      <ul class="facts">
+        <li>Windows 10/11 x64</li>
+        <li>免安装</li>
+        <li>自带 Python 运行时</li>
+        <li><span data-size>约 19 MB</span></li>
+      </ul>
+    </div>
+
+    <div class="console-wrap" aria-hidden="true">
+      <div class="console">
+        <div class="console-bar">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span class="console-title">UpComfyUI · 创作控制台</span>
+          <span class="console-url">127.0.0.1:8010</span>
+        </div>
+        <div class="console-body">
+          <aside class="console-side">
+            <div class="side-item"><span class="side-ico"></span>总览</div>
+            <div class="side-item"><span class="side-ico"></span>端口管理</div>
+            <div class="side-item"><span class="side-ico"></span>参数处理</div>
+            <div class="side-item"><span class="side-ico"></span>算力共享</div>
+            <div class="side-item active"><span class="side-ico"></span>备份迁移</div>
+            <div class="side-foot"><span class="status-dot"></span> 服务运行中</div>
+          </aside>
+          <div class="console-main">
+            <div class="console-head">
+              <div>
+                <div class="kicker">PORT OVERVIEW</div>
+                <div class="console-h">端口总览</div>
+              </div>
+              <span class="chip chip-green">P2P 在线</span>
+            </div>
+
+            <div class="port-row">
+              <span class="port-id">8012</span>
+              <span class="port-name">图片 · 本地<small>image_local_gen_v1</small></span>
+              <span class="port-tail"><span class="chip chip-green">运行中</span></span>
+            </div>
+            <div class="port-row">
+              <span class="port-id">8014</span>
+              <span class="port-name">视频 · 本地<small>video_local_v1</small></span>
+              <span class="port-tail"><span class="chip chip-green">运行中</span></span>
+            </div>
+            <div class="port-row">
+              <span class="port-id">8016</span>
+              <span class="port-name">视频 · 云端<small>video_cloud_v1</small></span>
+              <span class="port-tail"><span class="chip chip-violet">云端</span></span>
+            </div>
+            <div class="port-row hot">
+              <span class="port-id">8099</span>
+              <span class="port-name">共享算力 · P2P<small>Seedance 2.0 · 720p</small></span>
+              <span class="port-tail"><span class="chip chip-blue">共享中</span></span>
+            </div>
+
+            <div class="console-stats">
+              <div><strong>12</strong><span>在线机器</span></div>
+              <div><strong>1 + 2</strong><span>运行 / 排队</span></div>
+              <div><strong>28</strong><span>今日完成</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="console-glow"></div>
+    </div>
+  </section>
+
+  <section id="features" class="wrap">
+    <div class="section-head">
+      <span class="index">01 / FEATURES</span>
+      <h2>一个控制台，管住所有创作端口</h2>
+      <p>端口、工作流、参数、算力，原本散落在各处的配置，收进同一块面板。</p>
+    </div>
+    <div class="features">
+      <article class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
+        <h3>多端口编排</h3>
+        <p>每个端口独立绑定工作流与协议，图片、视频、本地、云端并行运行，互不打扰。</p>
+        <span class="tagline">8010 · 8012 · 8014 · 8016</span>
+      </article>
+      <article class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="17" r="2"/></svg></div>
+        <h3>参数链路</h3>
+        <p>比例、时长、分辨率、参考图统一解析，按工作流导出可分享的链路文件。</p>
+        <span class="tagline">.updream-chain.json</span>
+      </article>
+      <article class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 12h3.5a3 3 0 0 0 3-3V8.5M8.5 12h3.5a3 3 0 0 1 3 3v.5"/></svg></div>
+        <h3>P2P 算力共享</h3>
+        <p>同一房间自动发现，直连优先、失败自动中转；共享与索取保持等价交换。</p>
+        <span class="tagline">LAN + MQTT + Relay</span>
+      </article>
+      <article class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a2 2 0 0 1 2-2h3M20 8V5a2 2 0 0 0-2-2h-3M4 16v3a2 2 0 0 0 2 2h3M20 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 12h8"/></svg></div>
+        <h3>备份迁移</h3>
+        <p>工作流、流水线、端口配置一键打包；换机或分享时按链路粒度导入。</p>
+        <span class="tagline">Export · Import · Bundle</span>
+      </article>
+      <article class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/><path d="M8 11h3l2-3 2 5 1-2h2"/></svg></div>
+        <h3>托盘控制</h3>
+        <p>打开控制台、开关共享算力、清理显存，不用来回找窗口。</p>
+        <span class="tagline">Tray · Quick Actions</span>
+      </article>
+      <article class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4.5 7.8 7.5 4.2 7.5-4.2M12 12v9"/></svg></div>
+        <h3>免安装运行时</h3>
+        <p>自带 Python 运行时，解压即用，不污染系统环境，也不要求预装依赖。</p>
+        <span class="tagline">Portable · Zero Setup</span>
+      </article>
+    </div>
+  </section>
+
+  <section id="start" class="wrap">
+    <div class="section-head">
+      <span class="index">02 / QUICK START</span>
+      <h2>下载、解压、双击，三步开跑</h2>
+      <p>不需要命令行，不需要配置 Python 环境。</p>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <h3>下载并解压</h3>
+        <p>从 Releases 下载最新 ZIP，解压到容量充足的目录，路径尽量不要包含特殊字符。</p>
+        <code>UpComfyUI_Clean_vX.Y.Z.zip</code>
+      </div>
+      <div class="step">
+        <h3>启动程序</h3>
+        <p>双击 <code style="margin:0;padding:2px 5px">UpComfyUI.exe</code>，托盘出现图标即表示服务已就绪。</p>
+        <p style="margin-top:10px">首次启动会自动准备运行时和端口。</p>
+      </div>
+      <div class="step">
+        <h3>打开控制台</h3>
+        <p>浏览器访问本机控制台，开始配置端口、工作流和算力共享。</p>
+        <code>http://127.0.0.1:8010</code>
+      </div>
+    </div>
+    <div class="callout">
+      <strong>生成任务需要本机 ComfyUI 与 NVIDIA 显卡。</strong> 只测试控制台、端口和 P2P 发现时，没有独显也能启动。
+    </div>
+  </section>
+
+  <section id="download" class="wrap">
+    <div class="download-card">
+      <div>
+        <span class="badge">LATEST BUILD</span>
+        <h2>UpComfyUI Clean</h2>
+        <p>干净发行版：不含个人端口、工作流和密钥，只保留内置模板与运行时。适合新机器首次安装，也适合直接分享给朋友。</p>
+        <ul class="checks">
+          <li>内置 Python 运行时</li>
+          <li>0 端口 / 0 工作流初始配置</li>
+          <li>Windows 10/11 x64</li>
+          <li>解压即用</li>
+        </ul>
+      </div>
+      <div class="download-side">
+        <div class="version-line">
+          <strong data-version>v0.1.9</strong>
+          <span data-size>约 19 MB</span>
+        </div>
+        <a class="btn primary" data-download href="https://github.com/qq1174565384/UpComfyUI-Clean/releases">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          下载 ZIP
+        </a>
+        <a class="link" href="https://github.com/qq1174565384/UpComfyUI-Clean/releases">查看所有版本与更新说明</a>
+        <div class="sha">SHA256 与更新日志见 Release 说明</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap">
+    <div class="section-head">
+      <span class="index">03 / FAQ</span>
+      <h2>开始前，可能会问</h2>
+    </div>
+    <div class="faq-grid">
+      <details open>
+        <summary>需要自己安装 Python 吗？</summary>
+        <p>不需要。Clean 包自带 Python 运行时，解压后直接运行 UpComfyUI.exe。</p>
+      </details>
+      <details>
+        <summary>没有独立显卡能用吗？</summary>
+        <p>可以启动控制台、管理端口和测试 P2P 发现；真正跑 ComfyUI 生成需要可用的 NVIDIA 显卡与模型。</p>
+      </details>
+      <details>
+        <summary>为什么下载后 Windows 提示未知发布者？</summary>
+        <p>程序没有购买代码签名证书。确认文件来自本仓库 Releases 后，选择“仍要运行”即可。</p>
+      </details>
+      <details>
+        <summary>升级会覆盖我的配置吗？</summary>
+        <p>不会。升级前建议在“备份迁移”里导出一次；新版本解压到新目录后导入即可。</p>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap footer-inner">
+    <div>UpComfyUI · 本地优先的 ComfyUI 创作控制台</div>
+    <div class="footer-links">
+      <a href="https://github.com/qq1174565384/UpComfyUI-Clean" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/qq1174565384/UpComfyUI-Clean/releases" target="_blank" rel="noopener">Releases</a>
+      <span>© <span id="year">2026</span></span>
+    </div>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    var repo = "qq1174565384/UpComfyUI-Clean";
+    var fallback = "https://github.com/" + repo + "/releases";
+    document.getElementById("year").textContent = new Date().getFullYear();
+
+    function setText(selector, text) {
+      document.querySelectorAll(selector).forEach(function (el) { el.textContent = text; });
+    }
+
+    fetch("https://api.github.com/repos/" + repo + "/releases/latest", {
+      headers: { "Accept": "application/vnd.github+json" }
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error("no release");
+      return resp.json();
+    }).then(function (data) {
+      var tag = data.tag_name || "";
+      if (tag) setText("[data-version]", tag);
+      var asset = (data.assets || []).find(function (item) {
+        return /\.zip$/i.test(item.name || "");
+      });
+      if (asset) {
+        document.querySelectorAll("[data-download]").forEach(function (el) {
+          el.href = asset.browser_download_url;
+        });
+        if (asset.size) {
+          setText("[data-size]", "约 " + Math.max(1, Math.round(asset.size / 1024 / 1024)) + " MB");
+        }
+      }
+    }).catch(function () {
+      document.querySelectorAll("[data-download]").forEach(function (el) { el.href = fallback; });
+    });
+  })();
+</script>
+</body>
+</html>
