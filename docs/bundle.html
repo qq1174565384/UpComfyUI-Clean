@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>整合包安装 · UpComfyUI</title>
+<meta name="description" content="UpComfyUI 整合包 v0.1.9 安装说明：程序包与模型包分开下载，已有模型可跳过 92GB 下载；含模型放置路径、14 个模型清单与一键启动步骤。">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .steps-3 { grid-template-columns: repeat(3, 1fr); }
+  .path-highlight { color: var(--cyan); font-family: var(--mono); font-size: 13px; }
+  .bundle-pending {
+    margin: 18px 0 0; font-size: 13.4px; color: #e7d6b8;
+    background: rgba(255, 208, 138, .055);
+    border: 1px solid rgba(255, 208, 138, .25);
+    border-radius: 11px; padding: 12px 16px;
+  }
+  @media (max-width: 1020px) { .steps-3 { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 720px) { .steps-3 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="bg-glow"></div>
+<div class="grid-overlay"></div>
+
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="index.html">
+      <img src="assets/logo.png" alt="UpComfyUI">
+      <span>UpComfyUI<small>UPdream COMFY RELAY</small></span>
+    </a>
+    <button class="nav-toggle" id="navToggle" aria-label="打开菜单">☰</button>
+    <nav class="nav-links" id="navLinks">
+      <a href="index.html#what">概览</a>
+      <a href="index.html#features">能力</a>
+      <a href="index.html#architecture">架构</a>
+      <a href="index.html#ports">端口</a>
+      <a href="index.html#quickstart">快速开始</a>
+      <a href="bundle.html" class="active">整合包</a>
+      <a href="docs.html">文档</a>
+      <a class="nav-cta" href="downloads.html">获取软件</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- Hero -->
+  <section class="dl-hero">
+    <div class="wrap">
+      <div class="eyebrow">Bundle install</div>
+      <h2 class="section-title" style="margin-bottom:34px">整合包安装</h2>
+
+      <div class="dl-panel reveal">
+        <div class="dl-main">
+          <div class="dl-version">
+            <span class="tag">● 整合包 v0.1.9</span>
+            <span class="date">程序与模型分开下载 · 2026-12-03</span>
+          </div>
+          <h1>一次装好<br>ComfyUI + 模型 + updream</h1>
+          <p>整合包把 UpComfyUI 控制台、ComfyUI 便携运行时、4 个本地工作流所需的 14 个模型、Updream 0.3.0 客户端与 CLI 装在一起。程序包约 4 GB，模型包约 92 GB：已有同款模型的人只下程序包，按路径放好即可复用。</p>
+          <div class="dl-actions">
+            <a class="btn btn-primary" id="dl-program" href="#downloads">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              下载程序包 · 约 4 GB
+            </a>
+            <a class="btn btn-ghost" id="dl-models" href="#downloads">下载模型包 · 约 92 GB</a>
+          </div>
+          <div class="bundle-pending" id="download-pending">
+            <b>下载地址</b>：百度网盘链接与提取码上传完成后更新在下方「下载」区；已有机型模型可直接跳过模型包。
+          </div>
+          <div class="hash-row">
+            推荐目录：<code>UpComfyUI_Full_v0.1.9\ComfyUI_windows_portable\ComfyUI\models\</code>
+          </div>
+        </div>
+        <aside class="dl-side">
+          <h4>Bundle info</h4>
+          <dl>
+            <div><dt>整合包版本</dt><dd>v0.1.9</dd></div>
+            <div><dt>程序包</dt><dd>约 4.0 GB（zip）</dd></div>
+            <div><dt>解压后</dt><dd>约 6 GB</dd></div>
+            <div><dt>模型包</dt><dd>14 个 · 约 91.6 GB</dd></div>
+            <div><dt>平台</dt><dd>Windows 10 / 11 64 位</dd></div>
+            <div><dt>本地生成</dt><dd>NVIDIA 显卡 + ComfyUI</dd></div>
+            <div><dt>安装方式</dt><dd>解压 + 放模型</dd></div>
+          </dl>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- 为什么分开 -->
+  <section class="tight" id="why">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Why split</div>
+        <h2 class="section-title" style="font-size:clamp(24px,2.8vw,32px)">程序与模型分开，按需下载</h2>
+        <p class="section-sub">模型占整个整合包 90% 以上的体积。拆开后，已有模型的人不用重复下载，第一次使用的人也不会少任何一个文件。</p>
+      </div>
+      <div class="trio reveal">
+        <div class="card">
+          <span class="num">01 / SIZE</span>
+          <h3>少下 92 GB</h3>
+          <p>程序包约 4 GB，已经包含控制台、ComfyUI 运行时、updream 客户端与全部工作流；模型只在需要本地出片时下载。</p>
+        </div>
+        <div class="card">
+          <span class="num">02 / REUSE</span>
+          <h3>旧模型直接复用</h3>
+          <p>只要文件名与子目录一致，把现有模型放进 <span class="path-highlight">ComfyUI\models\</span> 就能被整合包识别，无需重新下载。</p>
+        </div>
+        <div class="card">
+          <span class="num">03 / PATH</span>
+          <h3>路径保持标准</h3>
+          <p>模型仍使用 ComfyUI 的官方目录结构，不修改工作流、不改文件名；以后单独升级程序或替换模型都互不影响。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 下载 -->
+  <section class="tight" id="downloads">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Downloads</div>
+        <h2 class="section-title" style="font-size:clamp(24px,2.8vw,32px)">两个包，按需选择</h2>
+        <p class="section-sub">百度网盘链接与提取码待上传完成后补充；下方地址为占位，更新后可直接点击。</p>
+      </div>
+      <div class="trio reveal">
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#ff9ec8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+          </div>
+          <h3>程序包 · 约 4 GB</h3>
+          <p>UpComfyUI 控制台 + ComfyUI 便携运行时 + updream 0.3.0 + CLI + 4 个本地工作流。解压即用，不含模型。</p>
+          <a class="btn btn-primary btn-sm" style="margin-top:18px" id="dl-program-card" href="#download-pending" aria-disabled="true">百度网盘 · 待补充</a>
+        </div>
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#7fd8ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 15.5l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z"/></svg>
+          </div>
+          <h3>模型包 · 约 92 GB</h3>
+          <p>14 个模型，按 <span class="path-highlight">ComfyUI\models</span> 的子目录整理好；解压后整个文件夹移动即可。</p>
+          <a class="btn btn-ghost btn-sm" style="margin-top:18px" id="dl-models-card" href="#download-pending" aria-disabled="true">百度网盘 · 待补充</a>
+        </div>
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#7fe3b0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.9a3.4 3.4 0 00-.9-2.6c3-.3 6.2-1.5 6.2-6.7A5.2 5.2 0 0019.9 5a4.9 4.9 0 00-.1-3.6s-1.1-.3-3.7 1.4a12.7 12.7 0 00-6.8 0C6.7 1.1 5.6 1.4 5.6 1.4A4.9 4.9 0 005.5 5a5.2 5.2 0 00-1.4 3.6c0 5.2 3.1 6.4 6.1 6.7a3.4 3.4 0 00-.9 2.6V22"/></svg>
+          </div>
+          <h3>只想先试云端 / CLI</h3>
+          <p>不需要模型。下载 GitHub 上的干净版，或用整合包的程序包，直接配置 RunningHub Key 与 updream CLI。</p>
+          <a class="btn btn-ghost btn-sm" style="margin-top:18px" href="downloads.html">查看纯净版</a>
+        </div>
+      </div>
+      <p class="small-note reveal">提示：程序包与模型包解压后，保持本页写的目录结构；不要修改模型文件名。</p>
+    </div>
+  </section>
+
+  <!-- 安装步骤 -->
+  <section id="install">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Install</div>
+        <h2 class="section-title">六步装好整合包</h2>
+        <p class="section-sub">从下载到出第一张图。全程不需要单独安装 Python，ComfyUI 运行时已经随包提供。</p>
+      </div>
+      <div class="steps steps-3 reveal">
+        <div class="step">
+          <h3>下载程序包</h3>
+          <p>下载约 4 GB 的程序包；需要本地出片时再下载约 92 GB 的模型包。</p>
+          <div class="cmd-line">UpComfyUI_Full_v0.1.9.zip</div>
+        </div>
+        <div class="step">
+          <h3>解压到非系统盘</h3>
+          <p>解压到空间充足的目录，建议预留 110 GB 以上；路径可含中文与空格。</p>
+          <div class="cmd-line">UpComfyUI_Full_v0.1.9\</div>
+        </div>
+        <div class="step">
+          <h3>放置 models</h3>
+          <p>把模型包的 <b>models</b> 文件夹整个移动到 <span class="path-highlight">ComfyUI_windows_portable\ComfyUI\</span> 下。</p>
+          <div class="cmd-line">ComfyUI\models\</div>
+        </div>
+        <div class="step">
+          <h3>双击启动</h3>
+          <p>启动整合包.bat 会拉起 8010 控制台、ComfyUI、全部已启用端口和 updream 客户端。</p>
+          <div class="cmd-line">启动整合包.bat</div>
+        </div>
+        <div class="step">
+          <h3>登录并导入端口</h3>
+          <p>在 Updream 客户端登录后，双击「导入端口到Updream.bat」，把 9 个端口写入客户端。</p>
+          <div class="cmd-line">导入端口到Updream.bat</div>
+        </div>
+        <div class="step">
+          <h3>配置云端与 CLI</h3>
+          <p>云端端口在控制台填 RunningHub Key；CLI 端口先运行「登录Updream命令行.bat」。</p>
+          <div class="cmd-line">updream auth login</div>
+        </div>
+      </div>
+      <div class="callout reveal" style="margin-top:26px;border-color:rgba(255,208,138,.25);background:rgba(255,208,138,.055);border-radius:14px;padding:18px 22px;font-size:14px;color:#e7d6b8;border-width:1px;border-style:solid">
+        <b style="color:#ffd8a3">只下程序包也能用</b>：控制台、云端端口（8000 / 8002 / 8016）和 CLI 端口（8008 / 8030）不依赖本地模型；只有 8014 / 8020 / 8012 / 8034 需要模型。
+      </div>
+    </div>
+  </section>
+
+  <!-- 模型放置 -->
+  <section id="models">
+    <div class="wrap">
+      <div class="split">
+        <div class="reveal">
+          <div class="eyebrow">Model placement</div>
+          <h2 class="section-title" style="font-size:clamp(24px,2.8vw,32px)">模型放这里</h2>
+          <p style="color:var(--muted)">模型包解压后只有一个 <b style="color:var(--text)">models</b> 文件夹。把它放到程序包的 <span class="path-highlight">ComfyUI_windows_portable\ComfyUI\</span> 下即可；如果该目录已有 models，则把 5 个子文件夹合并进去。</p>
+          <ul class="checklist" style="margin-top:20px">
+            <li><b>位置</b> · 必须是 <span class="path-highlight">ComfyUI\models\</span>，不是包根目录</li>
+            <li><b>层级</b> · 保留 diffusion_models / text_encoders / vae / vae_approx / loras</li>
+            <li><b>文件名</b> · 不要改名，大小写与连字符保持原样</li>
+            <li><b>已有模型</b> · 路径与文件名一致即可直接复用，无需重新下载</li>
+          </ul>
+          <div class="bundle-pending" style="margin-top:22px">
+            <b>常见放错</b>：放成 <code style="font-family:var(--mono)">ComfyUI_windows_portable\models</code> 或 <code style="font-family:var(--mono)">UpComfyUI_Full_v0.1.9\models</code>。这样 ComfyUI 扫描不到，本地端口会提示缺少模型。
+          </div>
+        </div>
+        <div class="reveal">
+          <div class="codeblock">
+            <div class="codeblock-head"><span>放置后的目录结构</span><button class="copy-btn" data-copy="tree">复制</button></div>
+            <pre id="treeCode">UpComfyUI_Full_v0.1.9\
+└─ ComfyUI_windows_portable\
+   └─ ComfyUI\
+      └─ models\
+         ├─ diffusion_models\
+         │  ├─ DasiwaMinimaxH3_dasiwaHybrid4turboV1.safetensors
+         │  ├─ minimax_h3_fl2va_pruned_int8_convrot.safetensors
+         │  └─ qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors
+         ├─ text_encoders\
+         │  ├─ qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
+         │  ├─ qwen3vl_8b_int8_convrot.safetensors
+         │  ├─ p-h3-image_text_encoder_int8_convrot.safetensors
+         │  └─ p-h3-image_prompt_upsampler_w4a8.safetensors
+         ├─ vae\
+         │  ├─ minimax_h3_video_vae_fp16.safetensors
+         │  ├─ minimax_h3_audio_vae_fp32.safetensors
+         │  ├─ p-h3-image_vae_int8_convrot.safetensors
+         │  └─ qwen_image_2.1_vae_bf16.safetensors
+         ├─ vae_approx\
+         │  └─ taeh3.safetensors
+         └─ loras\
+            ├─ p-h3-image_lora_bf16.safetensors
+            └─ chatrlabs-omni-turbo-8step-fp32.safetensors</pre>
+          </div>
+          <p class="small-note">解压后的程序包如果还没有 models 目录，直接放入整个 models 文件夹即可；ComfyUI 启动时也会自动补齐标准模型目录。</p>
+        </div>
+      </div>
+
+      <div class="reveal" style="margin-top:56px">
+        <div class="eyebrow">Model list</div>
+        <h2 class="section-title" style="font-size:clamp(24px,2.8vw,32px)">14 个模型清单</h2>
+        <p class="section-sub">合计约 91.6 GB。已有同名模型时，按「子目录 + 文件名」对照，直接放进对应位置即可。</p>
+      </div>
+      <div class="table-shell reveal">
+        <div class="table-toolbar">
+          <span class="pill on">14 个文件</span>
+          <span class="pill local">约 91.6 GB</span>
+          <span class="pill cli">文件名不可修改</span>
+        </div>
+        <div class="table-scroll">
+          <table class="ports">
+            <thead>
+              <tr><th>子目录</th><th>文件名</th><th>大小</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>diffusion_models</code></td><td>DasiwaMinimaxH3_dasiwaHybrid4turboV1.safetensors</td><td>19.53 GB</td></tr>
+              <tr><td><code>diffusion_models</code></td><td>minimax_h3_fl2va_pruned_int8_convrot.safetensors</td><td>19.53 GB</td></tr>
+              <tr><td><code>diffusion_models</code></td><td>qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors</td><td>6.76 GB</td></tr>
+              <tr><td><code>text_encoders</code></td><td>qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors</td><td>14.61 GB</td></tr>
+              <tr><td><code>text_encoders</code></td><td>qwen3vl_8b_int8_convrot.safetensors</td><td>8.71 GB</td></tr>
+              <tr><td><code>text_encoders</code></td><td>p-h3-image_text_encoder_int8_convrot.safetensors</td><td>4.77 GB</td></tr>
+              <tr><td><code>text_encoders</code></td><td>p-h3-image_prompt_upsampler_w4a8.safetensors</td><td>6.26 GB</td></tr>
+              <tr><td><code>vae</code></td><td>minimax_h3_video_vae_fp16.safetensors</td><td>4.85 GB</td></tr>
+              <tr><td><code>vae</code></td><td>minimax_h3_audio_vae_fp32.safetensors</td><td>0.56 GB</td></tr>
+              <tr><td><code>vae</code></td><td>p-h3-image_vae_int8_convrot.safetensors</td><td>2.93 GB</td></tr>
+              <tr><td><code>vae</code></td><td>qwen_image_2.1_vae_bf16.safetensors</td><td>0.63 GB</td></tr>
+              <tr><td><code>vae_approx</code></td><td>taeh3.safetensors</td><td>0.01 GB</td></tr>
+              <tr><td><code>loras</code></td><td>p-h3-image_lora_bf16.safetensors</td><td>1.82 GB</td></tr>
+              <tr><td><code>loras</code></td><td>chatrlabs-omni-turbo-8step-fp32.safetensors</td><td>0.63 GB</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="small-note reveal">下载包里已经按子目录整理好，直接移动整个 models 文件夹即可；不需要逐个改名或重新归类。</p>
+    </div>
+  </section>
+
+  <!-- 包内清单 -->
+  <section class="tight" id="contents">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Inside</div>
+        <h2 class="section-title" style="font-size:clamp(24px,2.8vw,32px)">程序包里有什么</h2>
+        <p class="section-sub">程序包已经包含运行所需的一切，只有模型按需下载。</p>
+      </div>
+      <div class="table-shell reveal">
+        <div class="table-scroll">
+          <table class="ports">
+            <thead><tr><th>组件</th><th>版本 / 说明</th><th>是否必需</th></tr></thead>
+            <tbody>
+              <tr><td>UpComfyUI 控制台</td><td>v0.1.9 · 8010 统一控制台与 9 个业务端口</td><td>是</td></tr>
+              <tr><td>ComfyUI 便携运行时</td><td>python_embeded + custom_nodes，无需另装 Python</td><td>是</td></tr>
+              <tr><td>本地工作流</td><td>H3 标准 25 步、H3 UltraFast v80、Qwen Image 2.1、p-h3-image 编辑</td><td>是</td></tr>
+              <tr><td>Updream 客户端</td><td>0.3.0 · updream_web.exe + _internal</td><td>是</td></tr>
+              <tr><td>Updream CLI</td><td>0.2.0 · tools\updream.exe，用于 8008 / 8030</td><td>可选</td></tr>
+              <tr><td>模型</td><td>14 个，约 91.6 GB，单独下载</td><td>本地出片必需</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="small-note reveal">包内不含任何 API Key、登录状态或他人的个人路径；首次使用按页面底部步骤登录与填写 Key。</p>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq">
+    <div class="wrap">
+      <div class="center reveal">
+        <div class="eyebrow">FAQ</div>
+        <h2 class="section-title">整合包常见问题</h2>
+        <p class="section-sub">关于模型、路径与首次启动。</p>
+      </div>
+      <div class="faq reveal">
+        <div class="faq-item">
+          <button class="faq-q">已经有模型，还需要下载模型包吗？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">不需要。只要文件名和子目录与本页清单一致，把现有模型放进 <code>ComfyUI_windows_portable\ComfyUI\models\</code> 即可。文件名不一致时 ComfyUI 找不到模型，需要改名或重新下载对应文件。</div></div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-q">只下程序包能做什么？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">控制台、云端端口与 CLI 端口都能正常使用；4 个本地端口（8012 / 8014 / 8020 / 8034）需要模型才能加载工作流。只想先试云端出图时，只下程序包即可。</div></div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-q">模型放错位置会怎样？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">ComfyUI 只会扫描 <code>ComfyUI\models\</code>。如果把 models 放到整合包根目录或 <code>ComfyUI_windows_portable\models</code>，本地端口会提示缺少模型。按上方目录树调整即可，不需要重装。</div></div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-q">磁盘要留多少空间？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">程序包解压后约 6 GB，模型约 91.6 GB，建议预留 110 GB 以上；下载 zip 与解压同时存在时还需要额外空间。模型放在同一块盘即可，不要求系统盘。</div></div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-q">启动器被杀毒软件拦截怎么办？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">UpComfyUI.exe 是本地启动器，可能被部分杀毒软件误报。将整合包目录加入信任区，或先关闭实时拦截再解压。程序不联网上传本地文件，云端请求只发往 RunningHub / UPdream。</div></div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-q">以后升级程序要重新下载模型吗？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">不用。模型独立放在 <code>models</code> 目录，升级程序时保留该目录与 <code>workflows.json</code>、<code>data</code> 即可；覆盖程序文件不会影响模型。</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="tight">
+    <div class="wrap">
+      <div class="cta-band reveal">
+        <h2>装好之后，从这里继续</h2>
+        <p>端口协议、参数链路、MCP 配置与排错说明都在使用文档里。</p>
+        <a class="btn btn-primary" href="docs.html">打开使用文档</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div class="foot-brand">
+        <a class="brand" href="index.html"><img src="assets/logo.png" alt="UpComfyUI"><span>UpComfyUI<small>UPdream COMFY RELAY</small></span></a>
+        <p>UPdream 的本地 HTTP 中转控制台。本地、云端、CLI 三种算力，一套端口与参数链路。</p>
+      </div>
+      <div class="foot-col">
+        <h5>产品</h5>
+        <a href="index.html#features">能力总览</a>
+        <a href="index.html#architecture">架构说明</a>
+        <a href="index.html#ports">端口矩阵</a>
+      </div>
+      <div class="foot-col">
+        <h5>资源</h5>
+        <a href="docs.html">使用文档</a>
+        <a href="docs.html#mcp">MCP 配置</a>
+        <a href="index.html#faq">常见问题</a>
+      </div>
+      <div class="foot-col">
+        <h5>下载</h5>
+        <a href="downloads.html#download">最新版本 v0.1.9</a>
+        <a href="bundle.html">整合包安装</a>
+        <a href="downloads.html#history">版本历史</a>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <span>© 2026 UpComfyUI. 保留所有权利。</span>
+      <span>当前最新版本 v0.1.9 · 2026-12-02</span>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

@@ -54,7 +54,7 @@
   });
 
   // 复制按钮
-  var copyMap = { mcp: 'mcpCode', mcp2: 'mcpCode2', check: 'checkCode', launch: 'launchCode' };
+  var copyMap = { mcp: 'mcpCode', mcp2: 'mcpCode2', check: 'checkCode', launch: 'launchCode', tree: 'treeCode' };
   document.querySelectorAll('.copy-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var targetId = copyMap[btn.getAttribute('data-copy')];
