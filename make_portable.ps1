@@ -57,7 +57,8 @@ $excludeDirs = @(
     "data\workflow_inbox",
     "rules_history",
     "p2p_registry",
-    "p2p_registry_deno"
+    "p2p_registry_deno",
+    "封面优化"
 )
 $excludeFiles = @("*.log", "*.pyc", "workflows.json.lock", ".rh_api_key", "prompt_cache.json",
     "workflows.v1.bak.json", "workflows.json.bak_*", "workflow_scan_state.json",

@@ -61,3 +61,6 @@ workflows.json.lock
 # ===== P2P 登记中心部署缓存与本地二进制 =====
 p2p_registry/.wrangler/
 tools/cloudflared.exe
+
+# ===== 个人创作目录 =====
+封面优化/

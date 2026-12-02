@@ -365,6 +365,16 @@ class Program
         }
     }
 
+    internal static bool JsonBool(string json, string key)
+    {
+        if (string.IsNullOrEmpty(json)) return false;
+        Match m = Regex.Match(json,
+            "\"" + Regex.Escape(key) + "\"\\s*:\\s*(true|false)",
+            RegexOptions.IgnoreCase);
+        return m.Success && string.Equals(m.Groups[1].Value, "true",
+            StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static string JsonString(string json, string key)
     {
         if (string.IsNullOrEmpty(json)) return "";
@@ -1460,10 +1470,11 @@ class TrayMenu
     public readonly TrayMenuItem FreeComfyItem;
     public readonly TrayMenuItem FreeLlmItem;
     public readonly TrayMenuItem OpenItem;
+    public readonly TrayMenuItem ShareItem;
     public readonly TrayMenuItem RestartItem;
     public readonly TrayMenuItem ExitItem;
 
-    public TrayMenu(Action openUpdream, Action openConsole, Action restart,
+    public TrayMenu(Action openUpdream, Action openConsole, Action toggleShare, Action restart,
         Action openComfyUi, Action freeComfy, Action freeLlm, Action exit)
     {
         Strip = new ContextMenuStrip();
@@ -1477,7 +1488,7 @@ class TrayMenu
 
         string[] labels = {
             "打开updream", "打开ComfyUI", "清理ComfyUI显存占用",
-            "清理本地LLM显存占用", "打开控制台", "重新启动", "退出 UpComfyUI"
+            "清理本地LLM显存占用", "打开控制台", "开启共享算力", "重新启动", "退出 UpComfyUI"
         };
         Font headerFont = new Font(Theme.Button, FontStyle.Bold);
         int longest = 0;
@@ -1506,6 +1517,8 @@ class TrayMenu
 
         OpenItem = AddItem("打开控制台", TrayGlyph.Window(Theme.Muted),
             Theme.Text, false, openConsole, width);
+        ShareItem = AddItem("开启共享算力", TrayGlyph.Chip(Theme.Muted),
+            Theme.Text, false, toggleShare, width);
         RestartItem = AddItem("重新启动", TrayGlyph.Power(Theme.Muted),
             Theme.Text, false, restart, width);
         ExitItem = AddItem("退出 UpComfyUI", TrayGlyph.Power(Theme.RedText),
@@ -1560,12 +1573,14 @@ class TrayApplicationContext : ApplicationContext
     readonly TrayMenuItem _freeComfyItem;
     readonly TrayMenuItem _freeLlmItem;
     readonly TrayMenuItem _openItem;
+    readonly TrayMenuItem _shareItem;
     readonly TrayMenuItem _restartItem;
     readonly TrayMenuItem _exitItem;
     readonly System.Collections.Concurrent.ConcurrentQueue<Action> _uiQueue =
         new System.Collections.Concurrent.ConcurrentQueue<Action>();
 
     volatile bool _stopped;
+    volatile bool _shareBusy;
     bool _exiting;
     bool _trayDisposed;
 
@@ -1573,13 +1588,14 @@ class TrayApplicationContext : ApplicationContext
     {
         _icon = LoadTrayIcon();
 
-        TrayMenu menu = new TrayMenu(OpenUpdream, OpenConsole, Restart,
+        TrayMenu menu = new TrayMenu(OpenUpdream, OpenConsole, ToggleShare, Restart,
             OpenComfyUi, FreeComfyMemory, FreeLlmMemory, BeginExit);
         _openUpdreamItem = menu.OpenUpdreamItem;
         _openComfyItem = menu.OpenComfyItem;
         _freeComfyItem = menu.FreeComfyItem;
         _freeLlmItem = menu.FreeLlmItem;
         _openItem = menu.OpenItem;
+        _shareItem = menu.ShareItem;
         _restartItem = menu.RestartItem;
         _exitItem = menu.ExitItem;
 
@@ -1588,6 +1604,8 @@ class TrayApplicationContext : ApplicationContext
         _tray.Text = "UpComfyUI · 创作控制台";
         _tray.ContextMenuStrip = menu.Strip;
         _tray.Visible = true;
+        menu.Strip.Opened += delegate { RefreshShareState(); };
+        RefreshShareState();
         _tray.MouseClick += delegate(object sender, MouseEventArgs e)
         {
             if (e.Button == MouseButtons.Left && e.Clicks == 1) OpenConsole();
@@ -1667,6 +1685,80 @@ class TrayApplicationContext : ApplicationContext
         Program.OpenUrl(Program.AdminUrl);
     }
 
+    void RefreshShareState()
+    {
+        if (_exiting || _shareBusy) return;
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            string json = Program.HttpGet(Program.AdminApi + "/p2p/status", 2500);
+            if (json == null) return;
+            bool on = Program.JsonBool(json, "running") && Program.JsonBool(json, "share_compute");
+            Post(delegate
+            {
+                if (_exiting || _shareBusy) return;
+                _shareItem.Text = on ? "关闭共享算力" : "开启共享算力";
+            });
+        });
+    }
+
+    void ToggleShare()
+    {
+        if (_exiting || _shareBusy) return;
+        _shareBusy = true;
+        string fallback = _shareItem.Text;
+        _shareItem.Enabled = false;
+        _shareItem.Text = "正在切换共享算力…";
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            string json = Program.HttpGet(Program.AdminApi + "/p2p/status", 4000);
+            if (json == null)
+            {
+                Post(delegate
+                {
+                    _shareBusy = false;
+                    _shareItem.Enabled = true;
+                    _shareItem.Text = fallback;
+                    ShowTip("控制台未运行", "请重新运行 UpComfyUI.exe。", ToolTipIcon.Warning);
+                });
+                return;
+            }
+            bool running = Program.JsonBool(json, "running");
+            bool sharing = Program.JsonBool(json, "share_compute");
+            bool turnOff = running && sharing;
+            string result = null;
+            string error = "";
+            try
+            {
+                result = Program.HttpPost(Program.AdminApi
+                    + (turnOff ? "/p2p/quick-stop" : "/p2p/quick-start"), "{}", 30000);
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+            }
+            Post(delegate
+            {
+                _shareBusy = false;
+                _shareItem.Enabled = true;
+                if (string.IsNullOrEmpty(result))
+                {
+                    _shareItem.Text = fallback;
+                    ShowTip("共享算力切换失败",
+                        string.IsNullOrEmpty(error) ? "控制台未响应，请稍后重试。" : error,
+                        ToolTipIcon.Error);
+                    return;
+                }
+                bool on = Program.JsonBool(result, "running")
+                    && Program.JsonBool(result, "share_compute");
+                _shareItem.Text = on ? "关闭共享算力" : "开启共享算力";
+                ShowTip("共享算力",
+                    on ? "已开启，同房间的伙伴可以发现并使用本机算力。"
+                       : "已关闭，本机不再接收共享任务。",
+                    ToolTipIcon.Info);
+            });
+        });
+    }
+
     void Restart()
     {
         if (_exiting) return;
@@ -1676,6 +1768,7 @@ class TrayApplicationContext : ApplicationContext
         _freeComfyItem.Enabled = false;
         _freeLlmItem.Enabled = false;
         _openItem.Enabled = false;
+        _shareItem.Enabled = false;
         _restartItem.Enabled = false;
         _restartItem.Text = "正在重新启动…";
         _exitItem.Enabled = false;
@@ -1794,6 +1887,7 @@ class TrayApplicationContext : ApplicationContext
         _freeComfyItem.Enabled = false;
         _freeLlmItem.Enabled = false;
         _openItem.Enabled = false;
+        _shareItem.Enabled = false;
         _restartItem.Enabled = false;
         _exitItem.Enabled = false;
         _exitItem.Text = "正在退出…";

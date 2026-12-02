@@ -3369,6 +3369,13 @@ function p2pHistoryRows(jobs, peerMap) {
   return jobs.map((job) => {
     const peer = peerMap.get(job.__peerKey || "");
     const assets = job.assets || job.asset_files || [];
+    const missing = job.asset_errors || [];
+    const missingHtml = missing.length
+      ? `<div class="p2p-history-warn">参考图 ${assets.length} 张，${missing.length} 张未获取：${esc(missing.slice(0, 3).map((item) => item.reason || "未知原因").join("；"))}</div>`
+      : "";
+    const postHtml = job.postprocess_error
+      ? `<div class="p2p-history-warn">超分插帧未完成：${esc(job.postprocess_error)}</div>`
+      : "";
     const files = job.files || [];
     const assetHtml = assets.length ? `<div class="p2p-history-assets">${assets.map((asset) => {
       const name = asset.name || "";
@@ -3394,7 +3401,7 @@ function p2pHistoryRows(jobs, peerMap) {
       : job.from ? `来自 ${job.from}` : "本机执行";
     const used = job.finished && job.started
       ? `${Math.max(1, Math.round(job.finished - job.started))}s` : "";
-    return `<article class="p2p-history-item">
+    return `<article class="p2p-history-item${outputHtml ? " has-output" : ""}">
       <div class="p2p-history-top">
         <span class="p2p-job-state ${esc(job.status)}">${esc(p2pStatusText(job.status))}</span>
         <span class="p2p-history-time">${esc(p2pDateTime(job.created))}</span>
@@ -3406,6 +3413,8 @@ function p2pHistoryRows(jobs, peerMap) {
         ${job.seed ? `<span>种子 ${esc(job.seed)}</span>` : ""}
         ${used ? `<span>耗时 ${esc(used)}</span>` : ""}
       </div>
+      ${missingHtml}
+      ${postHtml}
       ${assetHtml}
       ${outputHtml}
       ${job.error ? `<div class="p2p-history-error" title="${esc(job.error)}">${esc(job.error)}</div>` : ""}
@@ -3417,6 +3426,34 @@ function p2pPeerMap(peers) {
   const map = new Map();
   (peers || []).forEach((peer) => map.set(peer.node_id, peer));
   return map;
+}
+
+function p2pHistorySignature(jobs) {
+  return JSON.stringify((jobs || []).map((job) => ({
+    id: job.id, status: job.status, error: job.error || "",
+    prompt: job.prompt || "", seed: job.seed || "", finished: job.finished || 0,
+    assets: (job.assets || job.asset_files || []).map((item) => item.name || ""),
+    files: (job.files || []).map((item) => [item.filename || "", item.subfolder || "", item.type || "", item.url || ""]),
+  })));
+}
+
+function p2pCaptureVideos(box) {
+  return Array.from(box.querySelectorAll("video")).map((video) => ({
+    src: video.currentSrc || video.src,
+    time: video.currentTime || 0,
+    playing: !video.paused && !video.ended,
+  })).filter((item) => item.playing);
+}
+
+function p2pRestoreVideos(box, saved) {
+  if (!saved || !saved.length) return;
+  box.querySelectorAll("video").forEach((video) => {
+    const src = video.currentSrc || video.src;
+    const item = saved.find((entry) => entry.src === src);
+    if (!item) return;
+    try { video.currentTime = item.time; } catch (err) { /* ignore */ }
+    if (item.playing) video.play().catch(() => {});
+  });
 }
 
 async function refreshP2p(view) {
@@ -3445,7 +3482,15 @@ async function refreshP2p(view) {
   const jobs = [...(data.node ? data.node.jobs || [] : []), ...relayJobs];
   jobs.sort((a, b) => (b.created || 0) - (a.created || 0));
   const historyBox = $("#p2p-history-list", view);
-  if (historyBox) historyBox.innerHTML = p2pHistoryRows(jobs, p2pPeerMap(state.p2pPeers));
+  if (historyBox) {
+    const signature = p2pHistorySignature(jobs);
+    if (historyBox.dataset.signature !== signature) {
+      const savedVideos = p2pCaptureVideos(historyBox);
+      historyBox.innerHTML = p2pHistoryRows(jobs, p2pPeerMap(state.p2pPeers));
+      historyBox.dataset.signature = signature;
+      p2pRestoreVideos(historyBox, savedVideos);
+    }
+  }
   const historyCount = $("#p2p-history-count", view);
   if (historyCount) historyCount.textContent = String(jobs.length);
 }
@@ -3510,6 +3555,7 @@ async function renderP2p(view) {
             <div class="p2p-hero-head">
               <div>
                 <div class="card-title">公益 P2P 算力互换 🎈</div>
+                <div class="p2p-share-warn"><b>注意！</b>你的工作流和参考图以及输出会一起共享给别人！！</div>
                 <div class="card-sub">😎 你出一份闲置算力，就能借用别人的显卡和工作流——看看大家正在生成什么，人越多越好玩！</div>
               </div>
               <span id="p2p-status-badge">${p2pBadge(data)}</span>

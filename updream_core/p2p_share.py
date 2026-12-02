@@ -34,6 +34,10 @@ MAGIC = "upcomfy-p2p/1"
 CONFIG_FILE = os.path.join(paths.DATA_DIR, "p2p_share.json")
 HISTORY_DIR = os.path.join(paths.DATA_DIR, "p2p_history")
 MAX_RECENT_JOBS = 30
+# 共享算力入口：参考图张数、单张与总量上限（CDN 原图常见 10–20MB，不能按 10MB 截断）
+MAX_ENTRY_ASSETS = 9
+MAX_ENTRY_ASSET_BYTES = 40 * 1024 * 1024
+MAX_ENTRY_TOTAL_BYTES = 240 * 1024 * 1024
 # 直连 P2P 与公网 IP 探测必须绕过系统代理，否则会拿到代理出口 IP / 连不到对端
 _DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -241,7 +245,7 @@ def _persist_job(job):
             "id", "status", "prompt", "ratio", "duration", "resolution", "seed",
             "created", "started", "finished", "error", "files", "prompt_id",
             "from", "requester", "remote_job_id", "relay", "target", "mode",
-            "asset_files", "workflow")}
+            "asset_files", "asset_errors", "postprocess_error", "workflow")}
         tmp = os.path.join(folder, "job.json.tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(record, f, ensure_ascii=False)
@@ -1154,6 +1158,7 @@ class P2PNode:
                 "relay": bool(payload.get("relay")),
                 "assets": assets,
                 "asset_files": [],
+                "asset_errors": list(payload.get("asset_errors") or []),
                 "workflow": shared_workflow_id(self.config),
             }
             job["asset_files"] = _save_job_assets(job, assets)
@@ -1216,6 +1221,10 @@ class P2PNode:
             workflow = payload.get("workflow")
             if not workflow:
                 raise RuntimeError("未能构建 ComfyUI 工作流")
+            post_plan = None
+            if str(wf.get("type") or "video") != "image":
+                post_plan = _shared_post_plan(wf, job["resolution"],
+                                              job["duration"], workflow)
             submitted = client.submit(workflow)
             prompt_id = str((submitted or {}).get("prompt_id") or "")
             if not prompt_id:
@@ -1223,6 +1232,10 @@ class P2PNode:
             job["prompt_id"] = prompt_id
             entry = client.wait_history(prompt_id, timeout=1800, interval=2.0)
             job["files"] = _extract_files(entry)
+            if post_plan and job["files"]:
+                job["files"], post_err = _apply_shared_postprocess(job["files"], post_plan)
+                if post_err:
+                    job["postprocess_error"] = post_err
             job["status"] = "done"
         except Exception as exc:  # noqa: BLE001 任务失败要回传给对端
             job["status"] = "failed"
@@ -1249,6 +1262,8 @@ class P2PNode:
                 "ratio": job["ratio"], "duration": job["duration"],
                 "resolution": job["resolution"], "seed": job.get("seed"),
                 "assets": job.get("asset_files") or [],
+                "asset_errors": job.get("asset_errors") or [],
+                "postprocess_error": job.get("postprocess_error") or "",
                 "workflow": job.get("workflow") or shared_workflow_id(self.config),
                 "from": job.get("from") or "", "requester": job.get("requester") or "",
                 "relay": bool(job.get("relay")), "target": job.get("target") or "",
@@ -1272,6 +1287,60 @@ class P2PNode:
             "network": self.network_stats(),
             "jobs": jobs,
         }
+
+
+def _shared_post_plan(wf, resolution, duration, workflow):
+    """共享算力固定启用 RTX 超分 + 2x 插帧，不受全局输出策略关闭影响。"""
+    try:
+        import proxy_runninghub as post
+    except Exception:
+        return None
+    params = dict(post.COMFY_UPSCALE_DEFAULTS["rtx"])
+    params.update(post.comfy_upscale_params("rtx") or {})
+    params["sr"] = True
+    params["interp"] = True
+    if not params.get("multiplier"):
+        params["multiplier"] = 2
+    plan = {"mode": "rtx", "factor": 2.0,
+            "tier": post.comfy_tier(resolution) or "720p",
+            "params": params, "fps_factor": 2.0}
+    try:
+        plan["frames"] = post.comfy_frames(duration)
+        plan["fps"] = post.comfy_create_video_fps(workflow)
+    except Exception:
+        pass
+    return plan
+
+
+def _apply_shared_postprocess(files, plan):
+    """对共享算力成片做本地超分/插帧；失败保留原片并返回原因。"""
+    if not files or not plan:
+        return files, ""
+    try:
+        import proxy_runninghub as post
+    except Exception as exc:  # noqa: BLE001 后处理不可用不影响原片
+        return files, "后处理模块不可用：%s" % exc
+    try:
+        staged, err = post.comfy_upscale_stage_video(files[0])
+        if err:
+            return files, err
+        up_wf, err = post.comfy_build_upscale_workflow(staged, plan)
+        if err:
+            return files, err
+        up_id, err = post.comfy_submit_workflow(up_wf)
+        if err:
+            return files, err
+        deadline = time.time() + 1800
+        while time.time() < deadline:
+            status, up_item, qerr = post.comfy_query_task(up_id)
+            if status == "success" and up_item:
+                return [up_item], ""
+            if status == "failed":
+                return files, qerr or "超分插帧任务失败"
+            time.sleep(2)
+        return files, "超分插帧任务超时"
+    except Exception as exc:  # noqa: BLE001 后处理失败要保住生成结果
+        return files, str(exc)
 
 
 def _extract_files(entry):
@@ -1588,21 +1657,46 @@ def _entry_media(url, index):
     if url.startswith("data:"):
         header, _, payload = url.partition(",")
         raw = base64.b64decode(payload, validate=False)
+        if len(raw) > MAX_ENTRY_ASSET_BYTES:
+            raise ValueError("超过 %.0fMB" % (MAX_ENTRY_ASSET_BYTES / 1024 / 1024))
         mime = header[5:].split(";")[0] or "image/png"
         ext = mimetypes.guess_extension(mime) or ".png"
         return raw, "ref-%d%s" % (index + 1, ext)
-    request = urllib.request.Request(url, headers={"User-Agent": "UpComfyP2P/1.0"})
-    with _DIRECT_OPENER.open(request, timeout=20) as resp:
-        raw = resp.read(10 * 1024 * 1024 + 1)
-    if len(raw) > 10 * 1024 * 1024:
-        raise ValueError("参考图过大")
-    name = os.path.basename(urllib.parse.urlparse(url).path) or ("ref-%d.png" % (index + 1))
-    return raw, _safe_filename(name)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
+        "Referer": "https://www.bilibili.com/",
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+    }
+    last_error = None
+    for _attempt in range(2):
+        try:
+            request = urllib.request.Request(url, headers=headers)
+            with _DIRECT_OPENER.open(request, timeout=30) as resp:
+                declared = 0
+                try:
+                    declared = int(resp.headers.get("Content-Length") or 0)
+                except (TypeError, ValueError):
+                    declared = 0
+                if declared > MAX_ENTRY_ASSET_BYTES:
+                    raise ValueError("超过 %.0fMB" % (MAX_ENTRY_ASSET_BYTES / 1024 / 1024))
+                raw = resp.read(MAX_ENTRY_ASSET_BYTES + 1)
+            if len(raw) > MAX_ENTRY_ASSET_BYTES:
+                raise ValueError("超过 %.0fMB" % (MAX_ENTRY_ASSET_BYTES / 1024 / 1024))
+            name = os.path.basename(urllib.parse.urlparse(url).path) or ("ref-%d.png" % (index + 1))
+            return raw, _safe_filename(name)
+        except ValueError:
+            raise
+        except Exception as exc:  # noqa: BLE001 网络错误重试一次后给出原因
+            last_error = exc
+            time.sleep(0.3)
+    raise ValueError("下载失败：%s" % last_error)
 
 
 def _entry_payload(body):
     content = body.get("content") or []
-    prompt_parts, assets = [], []
+    prompt_parts, assets, asset_errors = [], [], []
+    total_bytes = 0
     for item in content:
         if not isinstance(item, dict):
             continue
@@ -1612,13 +1706,29 @@ def _entry_payload(body):
         url = item.get("image_url")
         if isinstance(url, dict):
             url = url.get("url")
-        if isinstance(url, str) and url and len(assets) < 9:
-            try:
-                raw, name = _entry_media(url, len(assets))
-            except Exception:
-                continue
-            if raw:
-                assets.append({"name": name, "data": raw})
+        if not (isinstance(url, str) and url):
+            continue
+        index = len(assets) + len(asset_errors)
+        label = "参考图 %d" % (index + 1)
+        if len(assets) >= MAX_ENTRY_ASSETS:
+            asset_errors.append({"index": index + 1, "name": label,
+                                 "reason": "超过 %d 张上限" % MAX_ENTRY_ASSETS})
+            continue
+        try:
+            raw, name = _entry_media(url, index)
+        except Exception as exc:  # noqa: BLE001 单张失败不影响其余素材
+            asset_errors.append({"index": index + 1, "name": label, "reason": str(exc)})
+            continue
+        if not raw:
+            asset_errors.append({"index": index + 1, "name": label, "reason": "内容为空"})
+            continue
+        if total_bytes + len(raw) > MAX_ENTRY_TOTAL_BYTES:
+            asset_errors.append({"index": index + 1, "name": label,
+                                 "reason": "素材总量超过 %.0fMB"
+                                           % (MAX_ENTRY_TOTAL_BYTES / 1024 / 1024)})
+            continue
+        total_bytes += len(raw)
+        assets.append({"name": name, "data": raw})
     prompt = "\n".join(prompt_parts).strip() or str(body.get("prompt") or "").strip()
     if not prompt:
         raise ValueError("缺少提示词")
@@ -1638,9 +1748,8 @@ def _entry_payload(body):
         "duration": max(1, min(duration, 30)),
         "resolution": str(body.get("resolution") or "720P"),
         "seed": seed,
-        "assets": [{"name": item["name"],
-                    "data": base64.b64encode(item["data"]).decode("ascii")}
-                   for item in assets],
+        "assets": assets,
+        "asset_errors": asset_errors,
     }
 
 
@@ -1652,7 +1761,12 @@ def _entry_submit(body):
     peer = next((item for item in node.live_peers() if item.get("share_compute")), None)
     if peer:
         try:
-            result = submit_to_peer(peer, payload) or {}
+            remote_payload = dict(payload)
+            remote_payload["assets"] = [
+                {"name": item["name"],
+                 "data": base64.b64encode(item["data"]).decode("ascii")}
+                for item in payload.get("assets") or []]
+            result = submit_to_peer(peer, remote_payload) or {}
             remote = result.get("job") or {}
             task_id = str(remote.get("id") or "")
             if not task_id:
