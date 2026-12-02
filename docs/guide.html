@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>安装指南 · 纯净版与整合包 · UpComfyUI</title>
+<meta name="description" content="UpComfyUI 两种安装方式：纯净版适合已有 ComfyUI 的用户，整合包适合新机器开箱即用。含对比、安装步骤、模型放置与账号配置。">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .steps-3 { grid-template-columns: repeat(3, 1fr); }
+  .path-highlight { color: var(--cyan); font-family: var(--mono); font-size: 13px; }
+  .route-card { display: flex; flex-direction: column; }
+  .route-card .route-tag {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: 11px; letter-spacing: .12em;
+    color: var(--muted); text-transform: uppercase; margin-bottom: 16px;
+  }
+  .route-card h3 { font-size: 24px; margin-bottom: 10px; }
+  .route-card .route-meta { display: grid; gap: 8px; margin: 18px 0 22px; font-size: 13.5px; color: var(--muted); }
+  .route-card .route-meta b { color: var(--text); font-weight: 600; }
+  .route-card .btn { margin-top: auto; }
+  .guide-note {
+    margin-top: 18px; font-size: 13.4px; color: #e7d6b8;
+    background: rgba(255, 208, 138, .055);
+    border: 1px solid rgba(255, 208, 138, .25);
+    border-radius: 11px; padding: 12px 16px;
+  }
+  @media (max-width: 1020px) { .steps-3 { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 720px) { .steps-3 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="bg-glow"></div>
+<div class="grid-overlay"></div>
+
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="index.html">
+      <img src="assets/logo.png" alt="UpComfyUI">
+      <span>UpComfyUI<small>UPdream COMFY RELAY</small></span>
+    </a>
+    <button class="nav-toggle" id="navToggle" aria-label="打开菜单">☰</button>
+    <nav class="nav-links" id="navLinks">
+      <a href="index.html#what">概览</a>
+      <a href="index.html#features">能力</a>
+      <a href="index.html#architecture">架构</a>
+      <a href="index.html#ports">端口</a>
+      <a href="guide.html" class="active">安装指南</a>
+      <a href="bundle.html">整合包</a>
+      <a href="docs.html">文档</a>
+      <a class="nav-cta" href="downloads.html">获取软件</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- Hero -->
+  <section class="dl-hero">
+    <div class="wrap">
+      <div class="eyebrow">Install guide</div>
+      <h2 class="section-title" style="margin-bottom:34px">两条安装路线</h2>
+      <div class="dl-panel reveal">
+        <div class="dl-main">
+          <div class="dl-version">
+            <span class="tag">● v0.1.9</span>
+            <span class="date">纯净版 19.40 MB · 整合包约 4 GB + 模型约 92 GB</span>
+          </div>
+          <h1>先选路线<br>再按步骤装好</h1>
+          <p>纯净版只包含控制台，适合已经有 ComfyUI 的用户；整合包把 ComfyUI 运行时、4 个本地工作流所需的 14 个模型与 updream 客户端一起装好，适合新机器或不想配置环境的用户。两条路线使用同一套控制台、端口协议与参数链路。</p>
+          <div class="dl-actions">
+            <a class="btn btn-primary" href="#choose">对比两种方式</a>
+            <a class="btn btn-ghost" href="#clean">直接看纯净版步骤</a>
+            <a class="btn btn-ghost" href="#bundle">直接看整合包步骤</a>
+          </div>
+        </div>
+        <aside class="dl-side">
+          <h4>At a glance</h4>
+          <dl>
+            <div><dt>纯净版</dt><dd>19.40 MB · GitHub Releases</dd></div>
+            <div><dt>整合包程序</dt><dd>约 4 GB · 百度 / 夸克</dd></div>
+            <div><dt>整合包模型</dt><dd>约 91.6 GB · 百度网盘</dd></div>
+            <div><dt>共同组件</dt><dd>8010 控制台 + 9 端口协议</dd></div>
+            <div><dt>平台</dt><dd>Windows 10 / 11 64 位</dd></div>
+            <div><dt>本地生成</dt><dd>需要 ComfyUI 与对应模型</dd></div>
+          </dl>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- 选择 -->
+  <section class="tight" id="choose">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Choose</div>
+        <h2 class="section-title" style="font-size:clamp(24px,2.8vw,32px)">你该下哪个？</h2>
+        <p class="section-sub">判断标准只有两条：本机有没有现成的 ComfyUI 与模型，以及是否要本地出片。</p>
+      </div>
+      <div class="split reveal">
+        <div class="card route-card">
+          <span class="route-tag">Route 01 · Clean</span>
+          <h3>纯净版</h3>
+          <p>只包含 UpComfyUI 控制台与启动器。适合已经装好 ComfyUI、模型齐全，或者主要使用云端与 CLI 的用户。</p>
+          <div class="route-meta">
+            <span><b>下载：</b>GitHub Releases · 19.40 MB</span>
+            <span><b>需要：</b>已有的 ComfyUI 目录与模型</span>
+            <span><b>本地出片：</b>接上自己的 ComfyUI 即可</span>
+          </div>
+          <a class="btn btn-primary" href="downloads.html#download">下载纯净版</a>
+        </div>
+        <div class="card route-card">
+          <span class="route-tag">Route 02 · Bundle</span>
+          <h3>整合包</h3>
+          <p>包含控制台、ComfyUI 便携运行时、14 个本地模型、updream 客户端与 CLI。适合新机器、想跳过环境配置的用户。</p>
+          <div class="route-meta">
+            <span><b>下载：</b>百度网盘 / 夸克网盘 · 程序约 4 GB</span>
+            <span><b>模型：</b>百度网盘 · 约 91.6 GB</span>
+            <span><b>本地出片：</b>解压 + 放模型即可</span>
+          </div>
+          <a class="btn btn-primary" href="bundle.html#downloads">下载整合包</a>
+        </div>
+      </div>
+      <div class="guide-note reveal">
+        <b>怎么判断：</b>能说出自己 ComfyUI 的安装目录、并且模型已经能用 → 选纯净版；不想碰 Python、ComfyUI、模型目录 → 选整合包。两者可以共存，共用同一份 <code>workflows.json</code>。
+      </div>
+    </div>
+  </section>
+
+  <!-- 对比表 -->
+  <section class="tight" id="compare">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Compare</div>
+        <h2 class="section-title" style="font-size:clamp(24px,2.8vw,32px)">差异一览</h2>
+        <p class="section-sub">除了体积与依赖，两者在端口协议、控制台功能与参数链路上完全一致。</p>
+      </div>
+      <div class="table-shell reveal">
+        <div class="table-scroll">
+          <table class="ports">
+            <thead><tr><th>项目</th><th>纯净版</th><th>整合包</th></tr></thead>
+            <tbody>
+              <tr><td>下载体积</td><td>19.40 MB</td><td>程序约 4 GB + 模型约 91.6 GB</td></tr>
+              <tr><td>ComfyUI</td><td>使用你已有的安装</td><td>内置便携运行时</td></tr>
+              <tr><td>模型</td><td>使用你已有的模型</td><td>随包提供 14 个模型（单独下载）</td></tr>
+              <tr><td>updream 客户端</td><td>自行安装或指定路径</td><td>内置 0.3.0 客户端与 CLI</td></tr>
+              <tr><td>本地出片</td><td>接上 ComfyUI 即可</td><td>解压 + 放模型即可</td></tr>
+              <tr><td>云端 / CLI</td><td>支持</td><td>支持</td></tr>
+              <tr><td>安装重点</td><td>填写 ComfyUI 地址与目录</td><td>把 models 放到正确位置</td></tr>
+              <tr><td>升级方式</td><td>替换程序文件</td><td>保留 models / workflows.json / data，替换程序</td></tr>
+              <tr><td>适合谁</td><td>已有 ComfyUI 的用户</td><td>新机器、不想配置环境的用户</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 纯净版步骤 -->
+  <section id="clean">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Route 01 · Clean</div>
+        <h2 class="section-title">纯净版安装</h2>
+        <p class="section-sub">从 GitHub Releases 下载，解压后先启动控制台，再接上你本机的 ComfyUI。</p>
+      </div>
+      <div class="steps reveal">
+        <div class="step">
+          <h3>下载并解压</h3>
+          <p>在 GitHub Releases 下载 <b>UpComfyUI_Clean_v0.1.9.zip</b>，解压到较短的英文路径，保留完整目录结构。</p>
+          <div class="cmd-line">UpComfyUI_Clean_v0.1.9\</div>
+        </div>
+        <div class="step">
+          <h3>启动控制台</h3>
+          <p>双击 <b>UpComfyUI.exe</b>。控制台、托盘与已启用端口会一起启动，浏览器打开 8010。</p>
+          <div class="cmd-line">UpComfyUI.exe</div>
+        </div>
+        <div class="step">
+          <h3>接入 ComfyUI</h3>
+          <p>进入「01 运行状态」，填写已有 ComfyUI 的地址（默认 8188）与安装目录，点击测试连接。</p>
+          <div class="cmd-line">http://127.0.0.1:8188</div>
+        </div>
+        <div class="step">
+          <h3>同步端口</h3>
+          <p>在「02 端口管理」确认或新增端口、绑定工作流，点击「同步到 UPdream」；再到「03 参数链路」保存映射。</p>
+          <div class="cmd-line">02 端口管理 → 同步到 UPdream</div>
+        </div>
+      </div>
+      <div class="split reveal" style="margin-top:36px">
+        <div>
+          <h3 style="font-size:20px;margin-bottom:12px">启动方式</h3>
+          <p style="color:var(--muted)">推荐直接双击 <b style="color:var(--text)">UpComfyUI.exe</b>；也可以使用下面两个脚本分开启动。</p>
+          <ul class="checklist" style="margin-top:16px">
+            <li><b>start_all.bat</b> · 控制台 + ComfyUI + 全部端口</li>
+            <li><b>start_updream_console.bat</b> · 只启动 8010 控制台</li>
+            <li><b>托盘菜单</b> · 停止全部服务后重新拉起</li>
+          </ul>
+        </div>
+        <div class="codeblock">
+          <div class="codeblock-head"><span>首次配置顺序</span><button class="copy-btn" data-copy="cleanFlow">复制</button></div>
+          <pre id="cleanFlow">1. 解压 UpComfyUI_Clean_v0.1.9.zip
+2. 双击 UpComfyUI.exe
+3. 打开 http://127.0.0.1:8010/
+4. 01 运行状态：填写 ComfyUI 地址与目录，测试连接
+5. 配置 RunningHub Key（云端端口）与 LLM（可选）
+6. 02 端口管理：同步到 UPdream
+7. 03 参数链路：确认映射并保存</pre>
+        </div>
+      </div>
+      <div class="guide-note reveal">
+        <b>纯净版不含业务端口：</b>解压后端口列表是空的，需要在「02 端口管理」按需新增或从工作流库绑定；云端与 CLI 端口也在这里配置。
+      </div>
+    </div>
+  </section>
+
+  <!-- 整合包步骤 -->
+  <section id="bundle">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Route 02 · Bundle</div>
+        <h2 class="section-title">整合包安装</h2>
+        <p class="section-sub">程序包约 4 GB，模型包约 91.6 GB；已有模型的人只下程序包。</p>
+      </div>
+      <div class="steps steps-3 reveal">
+        <div class="step">
+          <h3>下载程序包</h3>
+          <p>百度网盘或夸克网盘下载 <b>UpComfyUI_Full_v0.1.9.zip</b>；需要本地出片时再下模型包。</p>
+          <div class="cmd-line">约 4 GB</div>
+        </div>
+        <div class="step">
+          <h3>解压到非系统盘</h3>
+          <p>建议预留 110 GB 以上空间，解压后保持目录结构，不要单独移动运行时文件。</p>
+          <div class="cmd-line">UpComfyUI_Full_v0.1.9\</div>
+        </div>
+        <div class="step">
+          <h3>放置 models</h3>
+          <p>把模型包的 <b>models</b> 文件夹整个移动到 ComfyUI 目录下；已有模型则合并子目录。</p>
+          <div class="cmd-line">ComfyUI_windows_portable\ComfyUI\models\</div>
+        </div>
+        <div class="step">
+          <h3>双击启动</h3>
+          <p>运行「启动整合包.bat」，控制台、ComfyUI、9 个端口与 updream 客户端会一起启动。</p>
+          <div class="cmd-line">启动整合包.bat</div>
+        </div>
+        <div class="step">
+          <h3>登录并导入端口</h3>
+          <p>在 updream 客户端登录，双击「导入端口到Updream.bat」，把 9 个端口写入客户端。</p>
+          <div class="cmd-line">导入端口到Updream.bat</div>
+        </div>
+        <div class="step">
+          <h3>配置云端与 CLI</h3>
+          <p>云端端口在控制台填写 RunningHub Key；CLI 端口运行「登录Updream命令行.bat」。</p>
+          <div class="cmd-line">updream auth login</div>
+        </div>
+      </div>
+      <div class="split reveal" style="margin-top:36px">
+        <div>
+          <h3 style="font-size:20px;margin-bottom:12px">模型放置路径</h3>
+          <p style="color:var(--muted)">模型目录必须位于 <span class="path-highlight">ComfyUI_windows_portable\ComfyUI\</span> 下，子目录名称保持不变。</p>
+          <ul class="checklist" style="margin-top:16px">
+            <li><b>正确：</b>ComfyUI\models\diffusion_models\…</li>
+            <li><b>正确：</b>ComfyUI\models\text_encoders\…</li>
+            <li><b>错误：</b>整合包根目录\models</li>
+            <li><b>错误：</b>ComfyUI_windows_portable\models</li>
+          </ul>
+          <p style="color:var(--muted);margin-top:16px">完整清单与文件大小见 <a href="bundle.html#models" style="color:var(--cyan)">整合包页面的模型清单</a>。</p>
+        </div>
+        <div class="codeblock">
+          <div class="codeblock-head"><span>正确目录</span><button class="copy-btn" data-copy="tree">复制</button></div>
+          <pre id="treeCode">UpComfyUI_Full_v0.1.9\
+└─ ComfyUI_windows_portable\
+   └─ ComfyUI\
+      └─ models\
+         ├─ diffusion_models\
+         ├─ text_encoders\
+         ├─ vae\
+         ├─ vae_approx\
+         └─ loras\</pre>
+        </div>
+      </div>
+      <div class="guide-note reveal">
+        <b>只下程序包也能用：</b>控制台、云端端口（8000 / 8002 / 8016）与 CLI 端口（8008 / 8030）不依赖本地模型；本地端口 8012 / 8014 / 8020 / 8034 需要模型。
+      </div>
+    </div>
+  </section>
+
+  <!-- 共用步骤 -->
+  <section class="tight" id="shared">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">After install</div>
+        <h2 class="section-title" style="font-size:clamp(24px,2.8vw,32px)">装好之后，三条共用配置</h2>
+        <p class="section-sub">无论选哪条路线，最后都要把控制台、updream 客户端与账号接起来。</p>
+      </div>
+      <div class="trio reveal">
+        <div class="card">
+          <span class="num">01 / LOGIN</span>
+          <h3>登录 updream</h3>
+          <p>在 updream 客户端登录自己的账号。登录态保存在本机，不随安装包分发。</p>
+        </div>
+        <div class="card">
+          <span class="num">02 / SYNC</span>
+          <h3>同步端口</h3>
+          <p>纯净版在「02 端口管理」点同步；整合包双击「导入端口到Updream.bat」，把端口写入客户端。</p>
+        </div>
+        <div class="card">
+          <span class="num">03 / KEYS</span>
+          <h3>配置 Key 与 CLI</h3>
+          <p>云端端口填 RunningHub Key；CLI 端口先执行 <code>updream auth login</code>。Key 不写入安装包。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 下载 CTA -->
+  <section class="tight" id="download">
+    <div class="wrap">
+      <div class="cta-band reveal">
+        <h2>选好路线，开始下载</h2>
+        <p>纯净版在 GitHub Releases；整合包在百度网盘与夸克网盘，模型单独下载。</p>
+        <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
+          <a class="btn btn-primary" href="downloads.html#download">下载纯净版</a>
+          <a class="btn btn-ghost" href="bundle.html#downloads">下载整合包</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div class="foot-brand">
+        <a class="brand" href="index.html"><img src="assets/logo.png" alt="UpComfyUI"><span>UpComfyUI<small>UPdream COMFY RELAY</small></span></a>
+        <p>UPdream 的本地 HTTP 中转控制台。本地、云端、CLI 三种算力，一套端口与参数链路。</p>
+      </div>
+      <div class="foot-col">
+        <h5>产品</h5>
+        <a href="index.html#features">能力总览</a>
+        <a href="index.html#architecture">架构说明</a>
+        <a href="index.html#ports">端口矩阵</a>
+      </div>
+      <div class="foot-col">
+        <h5>资源</h5>
+        <a href="guide.html">安装指南</a>
+        <a href="docs.html">使用文档</a>
+        <a href="index.html#faq">常见问题</a>
+      </div>
+      <div class="foot-col">
+        <h5>下载</h5>
+        <a href="downloads.html#download">纯净版 v0.1.9</a>
+        <a href="bundle.html">整合包安装</a>
+        <a href="downloads.html#history">版本历史</a>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <span>© 2026 UpComfyUI. 保留所有权利。</span>
+      <span>当前最新版本 v0.1.9 · 2026-12-02</span>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/app.js"></script>
+</body>
+</html>
