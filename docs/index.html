@@ -16,7 +16,7 @@
   <div class="nav-inner">
     <a class="brand" href="index.html">
       <img src="assets/logo.png" alt="UpComfyUI">
-      <span>UpComfyUI<small>UPDRECOMFY RELAY</small></span>
+      <span>UpComfyUI<small>UPdream COMFY RELAY</small></span>
     </a>
     <button class="nav-toggle" id="navToggle" aria-label="打开菜单">☰</button>
     <nav class="nav-links" id="navLinks">
@@ -47,7 +47,7 @@
           <a class="btn btn-ghost" href="docs.html">查看使用文档</a>
         </div>
         <div class="hero-meta">
-          <div class="stat"><b>12<em>个</em></b><span>可管理业务端口</span></div>
+          <div class="stat"><b>9<em>个</em></b><span>可管理业务端口</span></div>
           <div class="stat"><b>3<em>种</em></b><span>后端运行位置</span></div>
           <div class="stat"><b>2<em>套</em></b><span>兼容协议</span></div>
           <div class="stat"><b>1<em>个</em></b><span>8010 统一控制台</span></div>
@@ -61,13 +61,13 @@
 <div><span class="dim">[launcher]</span> <span class="ok">启动 UpComfyUI 控制台 ...</span></div>
 <div><span class="dim">[console ]</span> http://127.0.0.1:<span class="accent">8010</span>/ <span class="dim">已监听</span></div>
 <div><span class="dim">[comfyui ]</span> 127.0.0.1:8188 <span class="ok">connected</span></div>
-<div><span class="dim">[port    ]</span> <span class="pink">8000</span>  MinimaxH3 标准   <span class="dim">RunningHub · 视频</span></div>
+<div><span class="dim">[port    ]</span> <span class="pink">8000</span>  H3 UltraFast    <span class="dim">RunningHub · 视频</span></div>
 <div><span class="dim">[port    ]</span> <span class="pink">8002</span>  GPT-Image-2     <span class="dim">RunningHub · 图片</span></div>
-<div><span class="dim">[port    ]</span> <span class="pink">8004</span>  p-h3-image      <span class="dim">ComfyUI · 图片</span></div>
-<div><span class="dim">[port    ]</span> <span class="pink">8036</span>  H3 LongForge    <span class="dim">ComfyUI · 长片</span></div>
-<div><span class="dim">[port    ]</span> <span class="pink">8038</span>  H3 UltraFast    <span class="dim">ComfyUI · 视频</span></div>
+<div><span class="dim">[port    ]</span> <span class="pink">8014</span>  H3 UltraFast    <span class="dim">ComfyUI · 视频</span></div>
+<div><span class="dim">[port    ]</span> <span class="pink">8034</span>  p-h3-image      <span class="dim">ComfyUI · 图片</span></div>
+<div><span class="dim">[port    ]</span> <span class="pink">8030</span>  Wan 3.0         <span class="dim">updream CLI</span></div>
 <div><span class="dim">[port    ]</span> <span class="pink">8008</span>  Seedance 2.5    <span class="dim">updream CLI</span></div>
-<div><span class="dim">[sync    ]</span> 端口已同步至 UPdream 客户端 <span class="ok">12/12</span></div>
+<div><span class="dim">[sync    ]</span> 端口已同步至 UPdream 客户端 <span class="ok">9/9</span></div>
 <div><span class="dim">[ready   ]</span> 生成请求就绪 <span class="term-cursor"></span></div>
           </div>
         </div>
@@ -211,7 +211,7 @@
       <div class="reveal">
         <div class="eyebrow">Capabilities</div>
         <h2 class="section-title">不只是转发，是一整套控制台</h2>
-        <p class="section-sub">端口、参数链路、提示词模板、工作流库、超分插帧、长片队列、算力共享、诊断与备份，都收在同一个 8010 页面里。</p>
+        <p class="section-sub">端口、参数链路、提示词模板、工作流库、超分插帧、算力共享、诊断与备份，都收在同一个 8010 页面里。</p>
       </div>
       <div class="feature-grid reveal">
         <div class="card">
@@ -242,17 +242,17 @@
           <div class="icon-tile">
             <svg viewBox="0 0 24 24" fill="none" stroke="#7fe3b0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2.5"/><path d="M8 21h8M12 18v3M8 9h8M8 12.5h5"/></svg>
           </div>
-          <h3>长片工作台</h3>
-          <p>LongForge 场景队列：逐段维护提示词、参考图与音频，统一采样并导出，由 8036 长片端口执行，适合多场景连续叙事。</p>
-          <span class="feature-tag">08 长片工作台 · LongForge v7.9</span>
+          <h3>工作流库</h3>
+          <p>ComfyUI、RunningHub 云端与 updream CLI 三个工作流库，支持导入、扫描并绑定到端口，换工作流不用改代码。</p>
+          <span class="feature-tag">03 参数链路 · 三库管理</span>
         </div>
         <div class="card">
           <div class="icon-tile">
             <svg viewBox="0 0 24 24" fill="none" stroke="#ffd08a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg>
           </div>
-          <h3>H3 极速设置</h3>
-          <p>UltraFast v11 的模型、步数、Sigma、参考图与 RTX 预览集中管理，保存后由 8038 端口执行，本地出片更快。</p>
-          <span class="feature-tag">09 H3 极速设置 · 4/6/8 步</span>
+          <h3>超分与插帧</h3>
+          <p>RTX 超分与补帧后处理，支持「超分 + 插帧」组合或仅插帧，默认 720p / 48fps，按端口保存后自动执行。</p>
+          <span class="feature-tag">05 超分/插帧 · RTX</span>
         </div>
         <div class="card">
           <div class="icon-tile">
@@ -308,7 +308,7 @@
       </div>
       <div class="table-shell reveal">
         <div class="table-toolbar">
-          <span class="pill on">12 个端口</span>
+          <span class="pill on">9 个端口</span>
           <span class="pill local">本地 ComfyUI</span>
           <span class="pill cloud">RunningHub 云端</span>
           <span class="pill cli">updream CLI</span>
@@ -319,23 +319,20 @@
               <tr><th>端口</th><th>名称</th><th>后端</th><th>类型</th><th>协议</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>8000</code></td><td>MinimaxH3 标准 25 步</td><td><span class="pill cloud">RunningHub</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8000</code></td><td>云端 MinimaxH3 UltraFast v80 5步</td><td><span class="pill cloud">RunningHub</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
               <tr><td><code>8002</code></td><td>GPT-Image-2 低价版</td><td><span class="pill cloud">RunningHub</span></td><td>图片</td><td>OpenAI Images · 同步</td></tr>
-              <tr><td><code>8004</code></td><td>p-h3-image 文生图</td><td><span class="pill local">ComfyUI</span></td><td>图片</td><td>OpenAI Images · 同步</td></tr>
-              <tr><td><code>8034</code></td><td>p-h3-image 图片编辑</td><td><span class="pill local">ComfyUI</span></td><td>图片</td><td>OpenAI Images · 同步</td></tr>
-              <tr><td><code>8012</code></td><td>Qwen Image 2.1 Turbo 无审查</td><td><span class="pill local">ComfyUI</span></td><td>图片</td><td>OpenAI Images · 同步</td></tr>
-              <tr><td><code>8014</code></td><td>本地 H3 UltraFast v80</td><td><span class="pill local">ComfyUI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
-              <tr><td><code>8032</code></td><td>H3 极速 4 步 v11</td><td><span class="pill local">ComfyUI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
-              <tr><td><code>8036</code></td><td>H3 LongForge v7.9 长片</td><td><span class="pill local">ComfyUI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
-              <tr><td><code>8038</code></td><td>H3 UltraFast v11 4 步</td><td><span class="pill local">ComfyUI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
-              <tr><td><code>8030</code></td><td>Wan 3.0</td><td><span class="pill cli">updream CLI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
-              <tr><td><code>8024</code></td><td>Wan 3.0</td><td><span class="pill cli">updream CLI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
               <tr><td><code>8008</code></td><td>Seedance 2.5 草稿</td><td><span class="pill cli">updream CLI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8012</code></td><td>Qwen Image 2.1 Turbo 无审查</td><td><span class="pill local">ComfyUI</span></td><td>图片</td><td>OpenAI Images · 同步</td></tr>
+              <tr><td><code>8014</code></td><td>本地 MinimaxH3 UltraFast v80 5步</td><td><span class="pill local">ComfyUI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8016</code></td><td>云端 MinimaxH3 标准 25步</td><td><span class="pill cloud">RunningHub</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8020</code></td><td>本地 MinimaxH3 标准 25步</td><td><span class="pill local">ComfyUI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8030</code></td><td>Wan 3.0</td><td><span class="pill cli">updream CLI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8034</code></td><td>p-h3-image 图片编辑</td><td><span class="pill local">ComfyUI</span></td><td>图片</td><td>OpenAI Images · 同步</td></tr>
             </tbody>
           </table>
         </div>
       </div>
-      <p class="small-note reveal">提示：8004 只做文生图，8034 只做图片编辑（必须带参考图）；图片端口支持一次生成 1–10 张，视频端口按协议固定 1 条。</p>
+      <p class="small-note reveal">提示：8034 只做图片编辑（必须带参考图）；图片端口支持一次生成 1–10 张，视频端口按协议固定 1 条。</p>
     </div>
   </section>
 
@@ -455,7 +452,7 @@
   <div class="wrap">
     <div class="foot-grid">
       <div class="foot-brand">
-        <a class="brand" href="index.html"><img src="assets/logo.png" alt="UpComfyUI"><span>UpComfyUI<small>UPDRECOMFY RELAY</small></span></a>
+        <a class="brand" href="index.html"><img src="assets/logo.png" alt="UpComfyUI"><span>UpComfyUI<small>UPdream COMFY RELAY</small></span></a>
         <p>UPdream 的本地 HTTP 中转控制台。本地、云端、CLI 三种算力，一套端口与参数链路。</p>
       </div>
       <div class="foot-col">

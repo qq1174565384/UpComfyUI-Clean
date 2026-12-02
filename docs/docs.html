@@ -16,7 +16,7 @@
   <div class="nav-inner">
     <a class="brand" href="index.html">
       <img src="assets/logo.png" alt="UpComfyUI">
-      <span>UpComfyUI<small>UPDRECOMFY RELAY</small></span>
+      <span>UpComfyUI<small>UPdream COMFY RELAY</small></span>
     </a>
     <button class="nav-toggle" id="navToggle" aria-label="打开菜单">☰</button>
     <nav class="nav-links" id="navLinks">
@@ -96,9 +96,7 @@ start_updream_console.bat   只启动 8010 控制台
           <tr><td>05 控制台</td><td>ComfyUI 与各业务端口日志，行数控制、自动刷新、复制</td></tr>
           <tr><td>06 诊断</td><td>健康总览、配置问题、端口健康表、原始诊断 JSON、AI 诊断助手</td></tr>
           <tr><td>07 备份迁移</td><td>导出 / 导入生成资源 bundle</td></tr>
-          <tr><td>08 长片工作台</td><td>LongForge 场景队列、分段提示词与参考图，保存后由 8036 执行</td></tr>
-          <tr><td>09 H3 极速设置</td><td>UltraFast v11 模型、步数、Sigma 与 RTX 预览，保存后由 8038 执行</td></tr>
-          <tr><td>10 帮助</td><td>页面说明、首次配置流程与错误码</td></tr>
+          <tr><td>08 帮助</td><td>页面说明、首次配置流程与错误码</td></tr>
         </tbody>
       </table>
       <p>「模型管理」「提示词管理」「设置」「执行流程」等旧入口已并入「03 参数链路」，旧地址会自动跳转，不需要手工收藏新地址。</p>
@@ -159,7 +157,7 @@ start_updream_console.bat   只启动 8010 控制台
           <tr><td>8010 页面打不开</td><td>确认端口未被占用，查看启动器窗口报错；用托盘菜单「重新启动」重建服务</td></tr>
           <tr><td>ComfyUI 连接失败</td><td>确认 8188 已启动，地址与安装目录正确，再点测试连接</td></tr>
           <tr><td>端口列表不显示在线</td><td>在「02 端口管理」重启该端口，并在「05 控制台」看日志</td></tr>
-          <tr><td>图片端口返回 400</td><td>8004 只做文生图；8034 只做图片编辑，必须携带参考图</td></tr>
+          <tr><td>图片端口返回 400</td><td>8034 只做图片编辑，必须携带参考图；其余图片端口按 OpenAI Images 协议请求</td></tr>
           <tr><td>云端任务报 Key 错误</td><td>在运行环境 LLM 卡检查 Key 与余额，本地端口不需要 Key</td></tr>
           <tr><td>生成长时间无结果</td><td>本地为串行队列，确认前序任务已结束；云端任务在「05 控制台」查看轮询状态</td></tr>
         </tbody>
@@ -191,7 +189,7 @@ start_updream_console.bat   只启动 8010 控制台
   <div class="wrap">
     <div class="foot-grid">
       <div class="foot-brand">
-        <a class="brand" href="index.html"><img src="assets/logo.png" alt="UpComfyUI"><span>UpComfyUI<small>UPDRECOMFY RELAY</small></span></a>
+        <a class="brand" href="index.html"><img src="assets/logo.png" alt="UpComfyUI"><span>UpComfyUI<small>UPdream COMFY RELAY</small></span></a>
         <p>UPdream 的本地 HTTP 中转控制台。本地、云端、CLI 三种算力，一套端口与参数链路。</p>
       </div>
       <div class="foot-col">
