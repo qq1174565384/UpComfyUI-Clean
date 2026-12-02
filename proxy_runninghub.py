@@ -2650,6 +2650,26 @@ def comfy_save_ui_workflow(task_id, ui_wf):
 
 def _comfy_find_video(entry):
     outputs = (entry or {}).get("outputs") or {}
+    # LongForge 的成片在 longforge UI 元数据里，不在 videos/images 数组
+    for out in outputs.values():
+        if not isinstance(out, dict):
+            continue
+        for item in out.get("longforge") or []:
+            if not isinstance(item, dict):
+                continue
+            preview = item.get("preview") or ((item.get("head") or {}).get("preview") or {}).get("file")
+            if not preview:
+                continue
+            rel = str(preview).replace("\\", "/")
+            if "/comfyui/output/" in rel.lower():
+                rel = rel[rel.lower().index("/comfyui/output/") + len("/comfyui/output/"):]
+            elif rel.lower().startswith("comfyui/output/"):
+                rel = rel[len("comfyui/output/"):]
+            rel = rel.lstrip("/")
+            name = rel.rsplit("/", 1)[-1]
+            sub = rel[:-len(name)].rstrip("/")
+            if name.lower().endswith(VIDEO_EXTS):
+                return {"filename": name, "subfolder": sub, "type": "output"}
     best = None
     best_area = -1
     for _nid, out in outputs.items():
@@ -3786,6 +3806,96 @@ def comfy_build_workflow(template, wf, prompt, image_names, audio_names, ratio, 
 
 # ============================ 本地图片 (p-h3-image) ============================
 # 比例吸附与百万像素换算见 updream_proxy.media_math（入口处已重导出）
+
+def _active_port_config():
+    """当前进程端口在 workflows.json 里的完整配置（找不到返回空 dict）。"""
+    for port in (_global_config.get("ports") or []):
+        if str(port.get("id")) == str(ACTIVE_PORT):
+            return port or {}
+    return {}
+
+
+def _active_workflow_settings():
+    cfg = _active_port_config()
+    value = cfg.get("workflow_settings")
+    return value if isinstance(value, dict) else {}
+
+
+def _set_json_path(raw, path, key, value):
+    """把 JSON 字符串里的某个字段改成指定值；失败时保留原样。"""
+    try:
+        data = json.loads(raw or "[]")
+        cur = data
+        for part in (path or []):
+            cur = cur[int(part)]
+        if key:
+            cur[key] = value
+        else:
+            data = value
+        return json.dumps(data, ensure_ascii=False)
+    except (TypeError, ValueError, KeyError, IndexError):
+        return raw
+
+
+def comfy_apply_workflow_settings(wf_json, wf, settings):
+    """按工作流的 ui_schema 把专属设置注入到 API 工作流。"""
+    if not isinstance(settings, dict) or not settings:
+        return wf_json
+    schema = wf.get("ui_schema") or {}
+    for group in schema.get("groups") or []:
+        for field in group.get("fields") or []:
+            key = str(field.get("key") or "")
+            if not key or key not in settings:
+                continue
+            node = wf_json.get(str(field.get("node") or ""))
+            if node is None:
+                continue
+            field_name = field.get("field") or "value"
+            value = settings[key]
+            if field.get("json_path") is not None:
+                raw = node.setdefault("inputs", {}).get(field_name)
+                node["inputs"][field_name] = _set_json_path(
+                    raw, field.get("json_path"), field.get("json_key"), value)
+            else:
+                node.setdefault("inputs", {})[field_name] = value
+    return wf_json
+
+
+def comfy_apply_longforge_scene(wf_json, prompt, image_names, audio_names, settings):
+    """LongForge 的项目节点吃 scene_data / media_state，不按普通 prompt 节点。"""
+    settings = settings or {}
+    scenes = settings.get("scenes")
+    if not isinstance(scenes, list) or not scenes:
+        scenes = [{"name": "Scene 1", "prompt": prompt or ""}]
+    clean = []
+    for index, item in enumerate(scenes):
+        if not isinstance(item, dict):
+            continue
+        entry = dict(item)
+        entry["name"] = str(entry.get("name") or "Scene %d" % (index + 1))
+        entry["prompt"] = str(entry.get("prompt") or "")
+        clean.append(entry)
+    if not clean:
+        clean = [{"name": "Scene 1", "prompt": prompt or ""}]
+    if len(clean) == 1 and not clean[0].get("prompt", "").strip() and prompt:
+        clean[0]["prompt"] = prompt
+    project = wf_json.get("9")
+    if project is not None:
+        project.setdefault("inputs", {})
+        project["inputs"]["scene_data"] = json.dumps(clean, ensure_ascii=False)
+        for key in ("action", "run_mode"):
+            if settings.get(key):
+                project["inputs"][key] = settings[key]
+    media = []
+    for name in image_names or []:
+        media.append({"kind": "picture", "file": name, "enabled": True})
+    for name in audio_names or []:
+        media.append({"kind": "audio", "file": name, "enabled": True})
+    loader = wf_json.get("19")
+    if loader is not None:
+        loader.setdefault("inputs", {})["media_state"] = json.dumps(media, ensure_ascii=False)
+    return wf_json
+
 
 def _mapping_transform(mapping, slot):
     """读取端口映射里为某标准槽位选择的转换插件 id（未选择返回空串）。"""
@@ -5052,6 +5162,11 @@ class ProxyHandler(BaseHTTPRequestHandler):
             str(ACTIVE_PORT), wf, template, prompt, image_names, audio_names,
             ratio, duration, megapixels, resolution, seed_override, final_wf,
             label="%s|%s" % (ACTIVE_PORT, wf.get("id")))
+        _port_settings = _active_workflow_settings()
+        final_wf = comfy_apply_workflow_settings(final_wf, wf, _port_settings)
+        if str(wf.get("id") or "") == "comfyui_local_h3_longforge":
+            final_wf = comfy_apply_longforge_scene(
+                final_wf, prompt, image_names, audio_names, _port_settings)
         ui_wf = comfy_load_ui_workflow(wf)
         if ui_wf:
             comfy_patch_ui_workflow(ui_wf, final_wf)

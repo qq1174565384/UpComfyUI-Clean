@@ -399,6 +399,32 @@ def _insert_port(conn, fields, used_names, provider_keys, stamp):
             "endpoint_id": fields["endpoint_id"]}
 
 
+def _reorder_configs(conn, ports):
+    """按端口管理顺序重排已有配置的 id，让 UPdream 列表跟随端口顺序。"""
+    desired = []
+    for port in ports or []:
+        fields = _port_fields(port)
+        if fields["port"]:
+            desired.append((fields["base_url"], fields["media"]))
+    rows = [tuple(row) for row in conn.execute(
+        "select id, base_url, generation_type from api_configs order by id")]
+    if not rows:
+        return
+    rank = {key: index for index, key in enumerate(desired)}
+    ordered = sorted(rows, key=lambda row: (rank.get((row[1], row[2]), len(desired)), row[0]))
+    start = min(row[0] for row in rows)
+    for index, row in enumerate(ordered):
+        conn.execute("update api_configs set id=? where id=?", (-(index + 1), row[0]))
+    for index, row in enumerate(ordered):
+        conn.execute("update api_configs set id=? where id=?", (start + index, -(index + 1)))
+    max_id = start + len(ordered) - 1
+    changed = conn.execute("update sqlite_sequence set seq=? where name='api_configs'",
+                           (max_id,)).rowcount
+    if not changed:
+        conn.execute("insert into sqlite_sequence(name, seq) values('api_configs', ?)",
+                     (max_id,))
+
+
 def import_ports(ports, db_path="", settings=None):
     """只新增端口对应的 API 配置，已存在的（同地址同类型）跳过。"""
     db = _db_path_for(settings, db_path)
@@ -437,6 +463,7 @@ def import_ports(ports, db_path="", settings=None):
                 continue
             results.append(_insert_port(conn, fields, used_names, provider_keys, stamp))
             inserted += 1
+        _reorder_configs(conn, ports)
         conn.commit()
         conn.close()
     except sqlite3.Error as exc:
@@ -475,6 +502,7 @@ def reset_ports(ports, db_path="", settings=None):
                 continue
             results.append(_insert_port(conn, fields, used_names, provider_keys, stamp))
             inserted += 1
+        _reorder_configs(conn, ports)
         conn.commit()
         conn.close()
     except sqlite3.Error as exc:

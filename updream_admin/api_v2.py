@@ -1,5 +1,6 @@
 """8010 控制台 API：配置读写、端口/工作流/模板管理、底座诊断。"""
 
+import base64
 import concurrent.futures
 import copy
 import json
@@ -12,13 +13,13 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime
-from urllib.parse import parse_qs, unquote, urlencode
+from urllib.parse import parse_qs, quote, unquote, urlencode
 
 from updream_core import (adapters, cli_models, cloud_seed, comfy_client, config_store,
-                          llm_gateway, longvideo_queue, model_migrate, paths, pipeline,
-                          pipeline_store, port_process, rtx_repair, schema, secrets,
-                          setup_wizard, upscale_schema, updream_client, workflow_import,
-                          workflow_repo, workflow_sync)
+                          llm_gateway, longvideo_queue, model_migrate, paths, p2p_share,
+                          pipeline, pipeline_store, port_process, rtx_repair, schema,
+                          secrets, setup_wizard, upscale_schema, updream_client,
+                          workflow_import, workflow_repo, workflow_sync)
 
 
 class ApiError(Exception):
@@ -414,6 +415,11 @@ class Console:
         self.started_at = time.time()
         # 由 admin_server 注入：停止 8010 控制台自身（终止服务时使用）
         self.request_shutdown = None
+        # 按配置自动加入 P2P 算力共享网络（默认关闭）
+        try:
+            p2p_share.ensure_started()
+        except Exception:
+            pass
 
     # ---------------- 基础 ----------------
 
@@ -859,6 +865,10 @@ class Console:
         status["cli"] = _updream_cli_status(settings)
         return status
 
+    def updream_restart(self):
+        settings = self.store.read().get("settings") or {}
+        return updream_client.restart_client(settings)
+
     def longvideo_tasks(self):
         return longvideo_queue.list_tasks()
 
@@ -948,6 +958,21 @@ class Console:
                     str(model.get("endpoint_id") or key)
                 item["updream_client"] = client
             out.append(item)
+        entry_port = str(p2p_share.load_config().get("entry_port") or 8099)
+        if not any(str(item.get("id")) == entry_port for item in out):
+            out.insert(0, {
+                "id": entry_port,
+                "label": "P2P 共享算力",
+                "enabled": True,
+                "type": "video",
+                "updream_model": "sed2",
+                "updream_client": {
+                    "provider": "seedance",
+                    "model_name": "sed2",
+                    "endpoint_id": "sed2",
+                    "notes": "P2P 共享算力入口：参数可传，任务自动分发给开启共享的节点",
+                },
+            })
         return out
 
     def import_updream(self):
@@ -1220,6 +1245,7 @@ class Console:
         add("negative_prompt_node", "negative_prompt_field")
         add("resolution_node", "resolution_field")
         add("resolution_node", "resolution_ratio_field")
+        add("resolution_node", "resolution_mp_field")
         add("dimension_node", "width_field", "width")
         add("dimension_node", "height_field", "height")
         add("megapixels_node", "megapixels_field", "megapixels")
@@ -2029,8 +2055,8 @@ class Console:
         if existing and not body.get("overwrite"):
             raise ApiError(409, "工作流 id 已存在：%s；勾选覆盖或换一个 id" % wid)
         filename = workflow_import.safe_filename(wid)
-        rel_path = "workflows/" + filename
-        absolute = os.path.join(paths.BASE_DIR, "workflows", filename)
+        rel_path = "workflows/library/comfyui/" + filename
+        absolute = os.path.join(paths.BASE_DIR, "workflows", "library", "comfyui", filename)
         os.makedirs(os.path.dirname(absolute), exist_ok=True)
         try:
             with open(absolute, "w", encoding="utf-8") as f:
@@ -2379,6 +2405,247 @@ class Console:
             bundle["updream_models"] = self._load_interface_json("mapping_templates.json", {})
         return bundle
 
+    def _chain_workflow_id(self, port):
+        """取端口当前绑定的工作流 id 与后端类型。"""
+        default = (port or {}).get("default_workflow") or {}
+        for backend in ("local", "cloud", "cli"):
+            wid = str(default.get(backend) or "").strip()
+            if wid:
+                return wid, backend
+        return "", ""
+
+    def _chain_pipeline_id(self, workflow_id):
+        safe = re.sub(r"[^A-Za-z0-9_-]+", "_", str(workflow_id or "")).strip("_")
+        return "chain_" + (safe or "workflow") + "_v1"
+
+    def _chain_file_name(self, workflow_id):
+        safe = workflow_import.safe_filename(str(workflow_id or "")) or "workflow"
+        if safe.lower().endswith(".json"):
+            safe = safe[:-5]
+        return safe + ".updream-chain.json"
+
+    def _chain_next_port(self, ports):
+        used = set()
+        for item in ports or []:
+            try:
+                used.add(int(item.get("id")))
+            except (TypeError, ValueError):
+                continue
+        candidate = max(used or [8099]) + 1
+        while candidate in used or candidate == 8099:
+            candidate += 1
+        return str(candidate)
+
+    def chains(self):
+        """列出所有可单独分享的参数链路（端口 → 工作流 → 流水线）。"""
+        data = self.store.read()
+        doc = pipeline_store.load()
+        rows = []
+        for port in data.get("ports") or []:
+            if not isinstance(port, dict):
+                continue
+            wid, backend = self._chain_workflow_id(port)
+            wf = workflow_repo.find(data, wid) if wid else None
+            if not wf:
+                continue
+            pipe_id = str((doc.get("bindings") or {}).get(str(port.get("id"))) or "")
+            rows.append({
+                "port_id": str(port.get("id") or ""),
+                "port_label": port.get("label") or "",
+                "type": port.get("type") or "",
+                "backend": backend,
+                "workflow_id": wid,
+                "workflow_name": wf.get("name") or wid,
+                "pipeline_id": pipe_id,
+                "file_name": self._chain_file_name(wid),
+            })
+        return {"ok": True, "chains": rows}
+
+    def export_chain(self, port_id):
+        """导出一条完整参数链路：端口、工作流文件、映射、流水线和回传设置。"""
+        data = self.store.read()
+        port = next((item for item in data.get("ports") or []
+                     if str(item.get("id")) == str(port_id)), None)
+        if not port:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        wid, backend = self._chain_workflow_id(port)
+        wf = workflow_repo.find(data, wid) if wid else None
+        if not wf:
+            raise ApiError(400, "端口 %s 未绑定工作流" % port_id)
+        doc = pipeline_store.load()
+        bound_id = str((doc.get("bindings") or {}).get(str(port.get("id"))) or "")
+        source = next((item for item in doc.get("pipelines") or []
+                       if item.get("id") == bound_id), None)
+        if not source:
+            source = next((item for item in doc.get("pipelines") or []
+                           if item.get("id") == pipeline.PIPELINE_ID), None)
+        pipeline_item = copy.deepcopy(source or {"steps": []})
+        chain_pid = self._chain_pipeline_id(wid)
+        pipeline_item["id"] = chain_pid
+        pipeline_item["name"] = (wf.get("name") or wid) + " · 参数链路"
+        if "builtin" in pipeline_item:
+            pipeline_item["builtin"] = False
+        wf_item = self._workflow_export_item(wf)
+        registry = copy.deepcopy((data.get("registry") or {}).get(wid) or {})
+        mapping = wf.get("mapping") or {}
+        return {
+            "version": 1,
+            "kind": "updream-parameter-chain",
+            "name": wf.get("name") or wid,
+            "workflow_id": wid,
+            "port_id": str(port.get("id")),
+            "exported_at": schema.now_iso(),
+            "file_name": self._chain_file_name(wid),
+            "chain": {
+                "port": copy.deepcopy(port),
+                "workflow": wf_item,
+                "pipeline": pipeline_item,
+                "binding": {"port": str(port.get("id")), "pipeline": chain_pid},
+            },
+            "registry": {wid: registry} if registry else {},
+            "return": {
+                "protocol": port.get("protocol") or "",
+                "save_node": mapping.get("save_node") or "",
+                "postprocess": copy.deepcopy(mapping.get("postprocess") or {}),
+                "pipeline_steps": [step.get("type") for step in
+                                   (pipeline_item.get("steps") or [])],
+            },
+        }
+
+    def _chain_conflict(self, chain, port_mode="auto"):
+        """分析链路导入冲突，返回工作流/端口/流水线状态与建议端口。"""
+        data = self.store.read()
+        chain_data = chain.get("chain") or {}
+        wf_item = chain_data.get("workflow") or {}
+        wf = wf_item.get("workflow") or {}
+        wid = str(chain.get("workflow_id") or wf.get("id") or "").strip()
+        port_in = chain_data.get("port") or {}
+        pid = str(chain.get("port_id") or port_in.get("id") or "").strip()
+        ports = data.get("ports") or []
+        existing = next((item for item in ports if str(item.get("id")) == pid), None)
+        existing_wid = self._chain_workflow_id(existing)[0] if existing else ""
+        conflict = bool(existing and existing_wid != wid)
+        assigned = pid
+        if conflict and port_mode not in ("overwrite", "skip"):
+            assigned = self._chain_next_port(ports)
+        if conflict and port_mode == "skip":
+            assigned = ""
+        return {
+            "workflow_id": wid,
+            "workflow_name": wf.get("name") or wid,
+            "workflow_exists": bool(workflow_repo.find(data, wid)) if wid else False,
+            "port_id": pid,
+            "port_exists": bool(existing),
+            "port_workflow_id": existing_wid,
+            "port_conflict": conflict,
+            "assigned_port": assigned,
+            "pipeline_id": self._chain_pipeline_id(wid),
+            "pipeline_exists": any(
+                item.get("id") == self._chain_pipeline_id(wid)
+                for item in (pipeline_store.load().get("pipelines") or [])),
+        }
+
+    def preview_chain(self, body):
+        body = body or {}
+        chain = body.get("chain") if isinstance(body.get("chain"), dict) else body
+        info = self._chain_conflict(chain, str(body.get("port_mode") or "auto"))
+        return {"ok": True, **info}
+
+    def import_chain(self, body):
+        """导入一条参数链路：工作流文件、映射、流水线、端口绑定一次写入。"""
+        body = body or {}
+        chain = body.get("chain") if isinstance(body.get("chain"), dict) else body
+        if not isinstance(chain, dict):
+            raise ApiError(400, "链路内容不是有效的 JSON")
+        kind = str(chain.get("kind") or "")
+        if kind and kind != "updream-parameter-chain":
+            raise ApiError(400, "不是参数链路文件（kind=%s）" % kind)
+        chain_data = chain.get("chain") or {}
+        wf_item = chain_data.get("workflow")
+        if not isinstance(wf_item, dict) or not isinstance(wf_item.get("workflow"), dict):
+            raise ApiError(400, "链路缺少工作流内容")
+        wf = wf_item["workflow"]
+        wid = str(chain.get("workflow_id") or wf.get("id") or "").strip()
+        if not wid:
+            raise ApiError(400, "链路缺少工作流 ID")
+        port_mode = str(body.get("port_mode") or "auto")
+        overwrite = bool(body.get("overwrite"))
+        info = self._chain_conflict(chain, port_mode)
+        registry = chain.get("registry") or {}
+        if isinstance(registry, dict) and "uid" in registry:
+            registry = {wid: registry}
+        imported = self.import_bundle({
+            "bundle": {"workflows": [wf_item], "registry": registry, "ports": []},
+            "overwrite": overwrite,
+        }).get("imported") or {}
+
+        port_in = copy.deepcopy(chain_data.get("port") or {})
+        pid = str(port_in.get("id") or chain.get("port_id") or "").strip()
+        warnings = []
+        if info.get("port_conflict") and port_mode == "skip":
+            warnings.append("端口 %s 已被其他链路占用，已跳过端口导入" % pid)
+            return {"ok": True, "workflow_id": wid, "skipped_port": True,
+                    "imported": imported, "warnings": warnings}
+        if info.get("port_conflict") and port_mode not in ("overwrite", "skip"):
+            pid = str(info.get("assigned_port") or self._chain_next_port(
+                self.store.read().get("ports") or []))
+            warnings.append("端口冲突，已自动分配到 %s" % pid)
+        if not pid.isdigit():
+            raise ApiError(400, "链路端口号无效：%s" % pid)
+        backend = "local"
+        default = port_in.get("default_workflow") or {}
+        for name in ("local", "cloud", "cli"):
+            if str(default.get(name) or "") == wid:
+                backend = name
+                break
+        port_in["id"] = pid
+        port_in.setdefault("default_workflow", {})[backend] = wid
+        client = port_in.setdefault("updream_client", {})
+        base = str(client.get("api_base") or "")
+        if not base or "127.0.0.1" in base or "localhost" in base:
+            client["api_base"] = "http://127.0.0.1:%s" % pid
+        current = next((item for item in (self.store.read().get("ports") or [])
+                        if str(item.get("id")) == pid), None)
+        port_in["created_at"] = (current or {}).get("created_at") or schema.now_iso()
+        port_in["updated_at"] = schema.now_iso()
+
+        def mutator(config):
+            ports = config.setdefault("ports", [])
+            replaced = False
+            rebuilt = []
+            for item in ports:
+                if str(item.get("id")) == pid:
+                    rebuilt.append(port_in)
+                    replaced = True
+                else:
+                    rebuilt.append(item)
+            if not replaced:
+                rebuilt.append(port_in)
+            config["ports"] = rebuilt
+            return {}
+
+        self.store.mutate(mutator)
+        chain_pid = self._chain_pipeline_id(wid)
+        pipe = copy.deepcopy(chain_data.get("pipeline") or {"steps": []})
+        pipe["id"] = chain_pid
+        pipe["name"] = (wf.get("name") or wid) + " · 参数链路"
+        if "builtin" in pipe:
+            pipe["builtin"] = False
+        if not (info.get("pipeline_exists") and not overwrite):
+            result = pipeline_store.save_pipeline(pipe)
+            if not result.get("ok"):
+                raise ApiError(400, "流水线导入失败：%s" % "；".join(
+                    result.get("errors") or ["未知错误"]))
+        else:
+            warnings.append("流水线 %s 已存在，按现有内容保留" % chain_pid)
+        bind = pipeline_store.bind_port(pid, chain_pid)
+        if not bind.get("ok"):
+            raise ApiError(400, "端口绑定失败：%s" % "；".join(
+                bind.get("errors") or ["未知错误"]))
+        return {"ok": True, "workflow_id": wid, "port_id": pid,
+                "pipeline_id": chain_pid, "imported": imported,
+                "warnings": warnings, "port_renamed": pid != str(info.get("port_id"))}
+
     def import_bundle(self, body):
         body = body or {}
         bundle = body.get("bundle")
@@ -2441,7 +2708,8 @@ class Console:
             "mapping_templates.json", bundle.get("updream_models"),
             lambda p: bool(p.get("models")), "updream_models")
         prepared = []
-        os.makedirs(os.path.join(paths.BASE_DIR, "workflows"), exist_ok=True)
+        os.makedirs(os.path.join(paths.BASE_DIR, "workflows", "library", "comfyui"),
+                    exist_ok=True)
         existing_ids = {str(item.get("id")) for item in
                         (self.store.read().get("workflows") or [])}
         for item in workflows:
@@ -2458,7 +2726,7 @@ class Console:
             rel = wf.get("workflow_file") or ""
             if content:
                 filename = workflow_import.safe_filename(wid) + ".json"
-                rel = "workflows/" + filename
+                rel = "workflows/library/comfyui/" + filename
                 with open(os.path.join(paths.BASE_DIR, rel), "w",
                           encoding="utf-8") as f:
                     f.write(content)
@@ -2832,6 +3100,36 @@ class Console:
         self.store.mutate(mutator)
         return {"ok": True, "port": _public_port(merged, self.store.read())}
 
+    def save_port_workflow_settings(self, port_id, body):
+        """保存端口专属工作流设置（只改 workflow_settings，不动端口其它字段）。"""
+        settings = (body or {}).get("settings", body)
+        if not isinstance(settings, dict):
+            raise ApiError(400, "设置必须是对象")
+        port_id = str(port_id)
+        found = False
+        current = self.store.read()
+        existing = next((p for p in (current.get("ports") or []) if str(p.get("id")) == port_id), None)
+        if existing is None:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        if not (existing.get("backends") or {}).get("local"):
+            raise ApiError(400, "云端/CLI 端口没有本地工作流设置")
+
+        def mutator(config):
+            nonlocal found
+            for port in config.get("ports") or []:
+                if str(port.get("id")) == port_id:
+                    merged = copy.deepcopy(port.get("workflow_settings") or {})
+                    merged.update(copy.deepcopy(settings))
+                    port["workflow_settings"] = merged
+                    port["updated_at"] = schema.now_iso()
+                    found = True
+                    return copy.deepcopy(port)
+            return None
+        updated = self.store.mutate(mutator)
+        if not found or updated is None:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        return {"ok": True, "port": _public_port(updated, self.store.read())}
+
     def delete_port(self, port_id):
         if str(port_id) in schema.RESERVED_PORTS:
             raise ApiError(400, "端口 %s 保留给控制台" % port_id)
@@ -3156,20 +3454,44 @@ class Console:
         tpl = self.store.update_template(kind, template_id, body)
         return {"ok": True, "template": tpl}
 
-    def delete_template(self, kind, template_id):
+    def delete_template(self, kind, template_id, force=False):
         tpl = self._template(kind, template_id)
         if tpl.get("builtin"):
             raise ApiError(400, "内置模板不可删除，可改名或改内容")
         data = self.store.read()
+        field = {"prompt": "enhancer", "upscale": "upscale", "interp": "interp",
+                 "long_video": "long_video"}.get(kind)
+        users = []
         for port in data.get("ports") or []:
-            refs = {
-                "prompt": (port.get("enhancer") or {}).get("template"),
-                "upscale": (port.get("upscale") or {}).get("template"),
-                "interp": (port.get("interp") or {}).get("template"),
-                "long_video": (port.get("long_video") or {}).get("template"),
-            }
-            if refs.get(kind) == template_id:
-                raise ApiError(400, "端口 %s 正在使用该模板" % port.get("id"))
+            section = port.get(field) or {}
+            if section.get("template") == template_id:
+                users.append(port)
+        if users and not force:
+            raise ApiError(400, "端口 %s 正在使用该模板；可先切换端口模板，或确认后强制删除并回退到默认模板"
+                           % "、".join(str(p.get("id")) for p in users))
+        if users:
+            items = [t for t in (data.get("templates") or {}).get(kind) or []
+                     if t.get("builtin") and t.get("id") != template_id]
+            media = tpl.get("media") or ""
+            fallback = next((t for t in items if t.get("media") in (media, "both")), None)
+            if not fallback and items:
+                fallback = items[0]
+            fallback_id = (fallback or {}).get("id") or ""
+            detached = []
+
+            def mutator(cfg):
+                for port in cfg.get("ports") or []:
+                    section = port.get(field) or {}
+                    if section.get("template") == template_id:
+                        section["template"] = fallback_id
+                        detached.append(str(port.get("id")))
+                templates = cfg.get("templates") or {}
+                templates[kind] = [t for t in templates.get(kind) or []
+                                   if t.get("id") != template_id]
+                return detached
+
+            self.store.mutate(mutator)
+            return {"ok": True, "detached_ports": detached, "fallback": fallback_id}
         self.store.delete_template(kind, template_id)
         return {"ok": True}
 
@@ -3846,6 +4168,246 @@ class Console:
 
         result = self.store.mutate(mutator)
         return {"ok": True, **result, "settings": self.settings_get()}
+
+    # ---------------- 算力共享（P2P，无中心） ----------------
+
+    def _p2p_peer(self, node_id):
+        node = p2p_share.current()
+        peers = node.live_peers() if node else []
+        peer = next((p for p in peers if p.get("node_id") == node_id), None)
+        if not peer:
+            raise ApiError(404, "节点不在线：%s" % node_id)
+        return peer
+
+    def p2p_status(self):
+        return p2p_share.status()
+
+    def p2p_save(self, body):
+        body = body or {}
+        patch = {key: body[key] for key in (
+            "enabled", "display_name", "listen_port", "discovery_port",
+            "announce_interval", "peer_timeout", "max_queue",
+            "share_compute", "share_project", "default_seconds",
+            "default_ratio", "default_resolution",
+            "registry_url", "registry_key", "public_port",
+            "mqtt_enabled", "mqtt_broker", "mqtt_port", "mqtt_room",
+            "transfer_mode", "relay_url", "tunnel_enabled", "tunnel_binary") if key in body}
+        cfg = p2p_share.save_config(patch)
+        try:
+            p2p_share.restart(cfg)
+        except RuntimeError as exc:
+            raise ApiError(400, str(exc))
+        return p2p_share.status()
+
+    def p2p_quick_start(self):
+        """一键启用：共享 + MQTT + 公网隧道，全部用推荐默认值。"""
+        cfg = p2p_share.save_config({
+            "enabled": True,
+            "share_compute": True,
+            "share_project": True,
+            "mqtt_enabled": True,
+            "tunnel_enabled": True,
+            "transfer_mode": "direct",
+        })
+        try:
+            p2p_share.restart(cfg)
+        except RuntimeError as exc:
+            raise ApiError(400, str(exc))
+        return p2p_share.status()
+
+    def p2p_quick_stop(self):
+        cfg = p2p_share.save_config({
+            "enabled": False,
+            "mqtt_enabled": False,
+            "tunnel_enabled": False,
+        })
+        try:
+            p2p_share.restart(cfg)
+        except RuntimeError as exc:
+            raise ApiError(400, str(exc))
+        return p2p_share.status()
+
+    def p2p_refresh(self):
+        node = p2p_share.current()
+        if node:
+            node.broadcast()
+            try:
+                node.registry_sync()
+            except Exception:
+                pass
+            try:
+                node.mqtt_publish_now()
+            except Exception:
+                pass
+        return {"ok": True, "peers": node.live_peers() if node else []}
+
+    def _p2p_assets(self, body):
+        assets = []
+        total = 0
+        for item in (body.get("assets") or [])[:9]:
+            if not isinstance(item, dict):
+                continue
+            raw = str(item.get("data") or "")
+            if raw.startswith("data:") and "," in raw:
+                raw = raw.split(",", 1)[1]
+            try:
+                data = base64.b64decode(raw, validate=True)
+            except Exception as exc:  # noqa: BLE001 前端传来的编码不可信
+                raise ApiError(400, "素材编码无效：%s" % exc)
+            total += len(data)
+            if total > 20 * 1024 * 1024:
+                raise ApiError(413, "素材总大小超过 20MB")
+            assets.append({"name": str(item.get("name") or "asset.png")[:80], "data": data})
+        return assets
+
+    def p2p_submit(self, body):
+        body = body or {}
+        target = str(body.get("target") or "local")
+        assets = self._p2p_assets(body)
+        payload = {key: body.get(key) for key in
+                   ("prompt", "ratio", "duration", "resolution", "seed")}
+        payload["from"] = "console"
+        node = p2p_share.current()
+        if target == "local":
+            if not node:
+                raise ApiError(400, "本机尚未加入算力共享网络")
+            if assets:
+                payload["assets"] = assets
+            try:
+                job = node.submit(payload)
+            except ValueError as exc:
+                raise ApiError(400, str(exc))
+            return {"ok": True, "target": "local", "mode": "local",
+                    "job": {"id": job["id"], "status": job["status"]}}
+        peer = self._p2p_peer(target)
+        if not peer.get("share_compute"):
+            raise ApiError(400, "该节点未开启算力共享")
+        mode = str((node.config if node else {}).get("transfer_mode") or "auto")
+        has_direct = bool(peer.get("url") or peer.get("ip"))
+        use_relay = mode == "relay" or not has_direct
+        if use_relay and mode == "direct":
+            raise ApiError(400, "直连模式需要对方公网可达，请改用自动或中转")
+        if use_relay:
+            if not node:
+                raise ApiError(400, "本机尚未加入算力共享网络")
+            try:
+                job = node.submit_relay(target, payload, assets)
+            except ValueError as exc:
+                raise ApiError(400, str(exc))
+            return {"ok": True, "target": target, "mode": "relay",
+                    "job": {"id": job["id"], "status": job["status"]}}
+        if assets:
+            payload["assets"] = [{"name": item["name"],
+                                  "data": base64.b64encode(item["data"]).decode("ascii")}
+                                 for item in assets]
+        try:
+            result = p2p_share.submit_to_peer(peer, payload)
+        except RuntimeError as exc:
+            raise ApiError(502, str(exc))
+        return {"ok": True, "target": target, "mode": "direct", "job": result.get("job"),
+                "node": result.get("node")}
+
+    def p2p_job(self, query):
+        job_id = (query.get("id") or [""])[0]
+        target = (query.get("node") or [""])[0]
+        if target and target != "local":
+            try:
+                peer = self._p2p_peer(target)
+            except ApiError as exc:
+                return {"ok": True, "online": False, "error": exc.message}
+            try:
+                data = p2p_share.fetch_peer(peer, "/p2p/jobs/%s" % quote(job_id))
+            except RuntimeError as exc:
+                return {"ok": True, "online": False, "error": str(exc)}
+            return {"ok": True, "online": True, **data}
+        node = p2p_share.current()
+        if not node:
+            return {"ok": True, "online": False}
+        jobs = node.snapshot()["jobs"]
+        if job_id:
+            job = next((item for item in jobs if item["id"] == job_id), None)
+            return {"ok": True, "online": True, "job": job}
+        return {"ok": True, "online": True, "jobs": jobs}
+
+    def p2p_project(self, query):
+        target = (query.get("node") or [""])[0]
+        if target and target != "local":
+            peer = self._p2p_peer(target)
+            try:
+                data = p2p_share.fetch_peer(peer, "/p2p/project")
+            except RuntimeError as exc:
+                raise ApiError(502, str(exc))
+            return {"ok": True, "local": False, **data}
+        return {"ok": True, "local": True, "node": {"node_id": "", "name": "本机"},
+                "workflow": p2p_share.workflow_info(),
+                "files": ([p2p_share.workflow_info()]
+                          if p2p_share.workflow_info().get("available") else [])}
+
+    def p2p_file(self, query):
+        target = (query.get("node") or [""])[0]
+        rel = (query.get("path") or [""])[0]
+        if target and target != "local":
+            peer = self._p2p_peer(target)
+            try:
+                return "application/json; charset=utf-8", p2p_share.fetch_peer_bytes(
+                    peer, "/p2p/file?path=" + quote(rel))
+            except RuntimeError as exc:
+                raise ApiError(502, str(exc))
+        allowed = p2p_share._shared_files()
+        if rel not in allowed:
+            raise ApiError(403, "该文件不在共享白名单")
+        absolute = paths.resolve(rel)
+        if not os.path.isfile(absolute):
+            raise ApiError(404, "文件不存在：%s" % rel)
+        with open(absolute, "rb") as f:
+            return "application/json; charset=utf-8", f.read()
+
+    def p2p_view(self, query):
+        filename = (query.get("filename") or [""])[0]
+        if not filename:
+            raise ApiError(400, "缺少 filename")
+        subfolder = (query.get("subfolder") or [""])[0]
+        folder_type = (query.get("type") or ["output"])[0]
+        data = self.store.read()
+        base = data.get("base") or {}
+        url = str((base.get("comfyui") or {}).get("url") or "").strip() \
+            or "http://127.0.0.1:8188"
+        try:
+            body = comfy_client.ComfyClient(url, timeout=60).view(
+                filename, subfolder, folder_type)
+        except Exception as exc:  # noqa: BLE001 ComfyUI 取文件失败直接回传
+            raise ApiError(502, str(exc))
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        mime = "application/octet-stream"
+        lower = filename.lower()
+        for suffix, kind in ((".mp4", "video/mp4"), (".webm", "video/webm"),
+                             (".png", "image/png"), (".jpg", "image/jpeg"),
+                             (".jpeg", "image/jpeg"), (".webp", "image/webp"),
+                             (".gif", "image/gif")):
+            if lower.endswith(suffix):
+                mime = kind
+                break
+        return mime, body
+
+    def p2p_asset(self, query):
+        job_id = (query.get("job") or [""])[0]
+        name = (query.get("name") or [""])[0]
+        absolute = p2p_share.asset_path(job_id, name)
+        if not absolute:
+            raise ApiError(404, "素材不存在")
+        with open(absolute, "rb") as f:
+            body = f.read()
+        mime = "application/octet-stream"
+        lower = name.lower()
+        for suffix, kind in ((".mp4", "video/mp4"), (".webm", "video/webm"),
+                             (".png", "image/png"), (".jpg", "image/jpeg"),
+                             (".jpeg", "image/jpeg"), (".webp", "image/webp"),
+                             (".gif", "image/gif")):
+            if lower.endswith(suffix):
+                mime = kind
+                break
+        return mime, body
 
     # ---------------- 进程管理（诊断页） ----------------
 

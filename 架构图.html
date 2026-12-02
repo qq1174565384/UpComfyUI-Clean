@@ -622,7 +622,7 @@
     <h1>UpComfyUI 整体架构</h1>
     <p class="sub">UPdream 云端 / 客户端 → UpComfyUI → ComfyUI / RunningHub / 其它 CLI · 业务端口以「端口管理」为准</p>
     <div class="meta">更新 2026-12-02 · 代码入口 <code style="color:#bfdbfe;">proxy_runninghub.py</code> · 配置入口 <code style="color:#bfdbfe;">workflows.json</code> · 控制台 <code style="color:#bfdbfe;">8010</code></div>
-    <div class="meta" style="margin-top:10px;color:#fecdd3;">现状提示：当前配置为 10 个业务端口（8000 / 8002 / 8004 / 8008 / 8012 / 8014 / 8024 / 8030 / 8032 / 8034），增删改以 8010「02 端口管理」为准；长视频入口已下线，文中长视频链路仅作存档；旧端口 8006 / 8016 / 8020 / 8022 已不在当前配置。</div>
+    <div class="meta" style="margin-top:10px;color:#fecdd3;">现状提示：当前配置为 12 个业务端口（8000 / 8002 / 8004 / 8008 / 8012 / 8014 / 8024 / 8030 / 8032 / 8034 / 8036 / 8038），增删改以 8010「02 端口管理」为准；旧长视频入口已下线，8036 LongForge 使用独立的场景队列长片工作台；旧端口 8006 / 8016 / 8020 / 8022 已不在当前配置。</div>
     <div class="legend">
       <span><i class="dot cloud"></i>云端 · 按次计费</span>
       <span><i class="dot local"></i>本地 · 免费串行</span>
@@ -671,13 +671,13 @@
         <div class="core-ports">
           <span>8000</span><span>8002</span><span>8004</span><span>8034</span>
           <span>8012</span><span>8014</span><span>8032</span><span>8030</span>
-          <span>8024</span><span>8008</span>
+          <span>8024</span><span>8008</span><span>8036</span><span>8038</span>
         </div>
         <div class="core-features">
           <div class="core-feature"><b>提示词优化</b><small>按端口配置开关与模板；失败回退原文</small></div>
           <div class="core-feature"><b>参数链路</b><small>UPdream 参数 → 处理节点 → ComfyUI 字段 / CLI 参数</small></div>
           <div class="core-feature"><b>超分 / 插帧</b><small>rtx / SeedVR2 / RelayVSR；失败返回原片</small></div>
-          <div class="core-feature"><b>长视频模式</b><small>入口已下线；拆段链路仅作存档</small></div>
+          <div class="core-feature"><b>长片工作台</b><small>8036 LongForge 场景队列；旧长视频入口已下线</small></div>
         </div>
       </div>
 
@@ -803,6 +803,38 @@
             <span class="chip green">免费</span>
             <span class="chip slate">串行</span>
             <span class="chip slate">无长视频</span>
+          </div>
+        </div>
+
+        <div class="port local">
+          <h3><span class="portno">8036</span>LongForge 长片</h3>
+          <p class="proto">Seedance 兼容 · 异步任务 · 本地 ComfyUI</p>
+          <ul>
+            <li>LongForge v7.9：FL2VA / REF2VA，场景队列逐段生成</li>
+            <li>「07 长片工作台」维护场景提示词、参考图/音频与采样参数</li>
+            <li>支持 Before / Bridge / Follow scenes 与配对音频</li>
+            <li>RTX 超分 / 插帧沿用端口后处理</li>
+          </ul>
+          <div class="chips">
+            <span class="chip green">免费</span>
+            <span class="chip slate">串行</span>
+            <span class="chip slate">场景队列</span>
+          </div>
+        </div>
+
+        <div class="port local">
+          <h3><span class="portno">8038</span>UltraFast v11</h3>
+          <p class="proto">Seedance 兼容 · 异步任务 · 本地 ComfyUI</p>
+          <ul>
+            <li>UltraFast True 4 Steps + HD 音频；4/6/8 步切换</li>
+            <li>「08 H3 极速设置」维护模型、Sigma、预览与 LoRA</li>
+            <li>参考图最多 9 张；RTX 超分 / 插帧</li>
+            <li>作者模型未就绪时使用 10Eros beta2 兜底</li>
+          </ul>
+          <div class="chips">
+            <span class="chip green">免费</span>
+            <span class="chip slate">串行</span>
+            <span class="chip slate">4/6/8 步</span>
           </div>
         </div>
       </div>

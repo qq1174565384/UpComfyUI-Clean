@@ -109,6 +109,8 @@ def _resolve_bypass(origin, link, by_id, links, depth):
                 return _resolve_link(inp["link"], by_id, links, depth + 1)
     if len(candidates) == 1:
         return _resolve_link(candidates[0]["link"], by_id, links, depth + 1)
+    if not candidates:
+        return None
     raise _ConvertError(
         "节点 %s（%s）处于 bypass，且无法确定透传的上游输入；请在 ComfyUI 里导出 API 格式" % (
             origin.get("id"), origin.get("type")))
@@ -403,8 +405,9 @@ def _move_inbox(path, sub):
 
 def _publish(store, key, path, payload, report, name):
     workflow_id = _workflow_id(key)
-    rel_path = "workflows/%s.json" % workflow_id
-    absolute = os.path.join(paths.BASE_DIR, "workflows", workflow_id + ".json")
+    rel_path = "workflows/library/comfyui/%s.json" % workflow_id
+    absolute = os.path.join(paths.BASE_DIR, "workflows", "library", "comfyui",
+                            workflow_id + ".json")
     os.makedirs(os.path.dirname(absolute), exist_ok=True)
     with open(absolute, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)

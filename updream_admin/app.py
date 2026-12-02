@@ -263,6 +263,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             include = (query.get("include") or [""])[0]
             self._send_json(200, console.export_bundle(include))
             return
+        if rest == ["chains"]:
+            self._send_json(200, console.chains())
+            return
+        if len(rest) == 2 and rest[0] == "chains":
+            self._send_json(200, console.export_chain(unquote(rest[1])))
+            return
         if rest == ["migrate", "manifests"]:
             self._send_json(200, console.migrate_manifests())
             return
@@ -271,6 +277,27 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         if len(rest) == 3 and rest[0] == "templates":
             self._send_json(200, {"template": console._template(rest[1], rest[2])})
+            return
+        if rest == ["p2p", "status"]:
+            self._send_json(200, console.p2p_status())
+            return
+        if rest == ["p2p", "job"]:
+            self._send_json(200, console.p2p_job(query))
+            return
+        if rest == ["p2p", "project"]:
+            self._send_json(200, console.p2p_project(query))
+            return
+        if rest == ["p2p", "file"]:
+            mime, body = console.p2p_file(query)
+            self._send(200, body, mime)
+            return
+        if rest == ["p2p", "view"]:
+            mime, body = console.p2p_view(query)
+            self._send(200, body, mime)
+            return
+        if rest == ["p2p", "asset"]:
+            mime, body = console.p2p_asset(query)
+            self._send(200, body, mime)
             return
         self._send_json(404, {"ok": False, "error": "未知 API：%s" % path})
 
@@ -290,6 +317,21 @@ class ConsoleHandler(BaseHTTPRequestHandler):
     def _handle_api_post(self, path, body):
         console = self.console
         rest = [unquote(p) for p in path.strip("/").split("/")][2:]
+        if rest == ["p2p", "config"]:
+            self._send_json(200, console.p2p_save(body))
+            return
+        if rest == ["p2p", "refresh"]:
+            self._send_json(200, console.p2p_refresh())
+            return
+        if rest == ["p2p", "quick-start"]:
+            self._send_json(200, console.p2p_quick_start())
+            return
+        if rest == ["p2p", "quick-stop"]:
+            self._send_json(200, console.p2p_quick_stop())
+            return
+        if rest == ["p2p", "submit"]:
+            self._send_json(200, console.p2p_submit(body))
+            return
         if rest == ["setup", "apply"]:
             self._send_json(200, console.setup_apply(body))
             return
@@ -313,6 +355,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         if rest == ["pipelines", "dry-run"]:
             self._send_json(200, console.dry_run_pipeline(body))
+            return
+        if rest == ["updream", "restart"]:
+            self._send_json(200, console.updream_restart())
             return
         if rest == ["updream", "import"]:
             self._send_json(200, console.import_updream())
@@ -377,6 +422,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if rest == ["import", "bundle"]:
             self._send_json(200, console.import_bundle(body))
             return
+        if rest == ["chains", "preview"]:
+            self._send_json(200, console.preview_chain(body))
+            return
+        if rest == ["chains", "import"]:
+            self._send_json(200, console.import_chain(body))
+            return
         if rest == ["process", "stop-all"]:
             self._send_json(200, console.process_stop_all())
             return
@@ -436,6 +487,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if len(rest) == 3 and rest[0] == "mapping" and rest[1] == "port":
             self._send_json(200, console.save_port_mapping(rest[2], body))
             return
+        if len(rest) == 3 and rest[0] == "ports" and rest[2] == "workflow-settings":
+            self._send_json(200, console.save_port_workflow_settings(rest[1], body))
+            return
         if rest == ["ports"]:
             self._send_json(200, console.save_port(body))
             return
@@ -490,7 +544,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._send_json(200, self.console.delete_port(rest[1]))
                 return
             if len(rest) == 3 and rest[0] == "templates":
-                self._send_json(200, self.console.delete_template(rest[1], rest[2]))
+                query = parse_qs(urlparse(self.path).query)
+                force = str((query.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
+                self._send_json(200, self.console.delete_template(rest[1], rest[2], force=force))
                 return
             if len(rest) == 3 and rest[0] == "llm" and rest[1] == "endpoints":
                 self._send_json(200, self.console.delete_llm_endpoint(rest[2]))

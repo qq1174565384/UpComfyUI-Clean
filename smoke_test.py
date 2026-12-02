@@ -178,7 +178,7 @@ def main():
     check("导出全部分类", ok, status)
 
     # ---------- 导入分析（不发布） ----------
-    sample = os.path.join(ROOT, "workflows", "workflow_minimax_h3_api.json")
+    sample = os.path.join(ROOT, "workflows", "library", "comfyui", "h3_standard_v2.json")
     with open(sample, encoding="utf-8") as fp:
         sample_wf = json.load(fp)
     status, analyze = api("/import/analyze", "POST", {

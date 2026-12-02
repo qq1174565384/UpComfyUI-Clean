@@ -55,14 +55,17 @@ $excludeDirs = @(
     "data\tmp",
     "data\workflow_need_api",
     "data\workflow_inbox",
-    "rules_history"
+    "rules_history",
+    "p2p_registry",
+    "p2p_registry_deno"
 )
 $excludeFiles = @("*.log", "*.pyc", "workflows.json.lock", ".rh_api_key", "prompt_cache.json",
     "workflows.v1.bak.json", "workflows.json.bak_*", "workflow_scan_state.json",
     "workflow_scan_state.json.bak_*",
     "smoke_report.json", "mcp_config.json", "comfyui_start.json",
     "*.bak", "*.bak_*", "standards_v1_inventory.json", "standards_v1_inventory.md",
-    "PROGRESS.md", "ScreenShot_*.png", "param_slot_smoke_report.*")
+    "PROGRESS.md", "ScreenShot_*.png", "param_slot_smoke_report.*", "_tmp_*.png",
+    (Join-Path $Root "tools\cloudflared.exe"))
 
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 $rcArgs = @($Root, $Dest, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/R:2", "/W:2")
@@ -80,24 +83,50 @@ foreach ($sub in @("logs", "config_backups", "template_backups", "temp", "cache"
 }
 
 if ($Clean) {
-    # 个人运行时数据不属于发行包
-    foreach ($name in @("cli_models.json", "cli_platforms.json", "workflow_scan_state.json",
-            "comfyui_start.json", "pipelines.json")) {
-        $path = Join-Path $dataDir $name
-        if (Test-Path $path) { Remove-Item $path -Force }
+    # data 仅保留内置契约与内置云端模板，其余运行数据全部清除
+    $keepData = @("interface_standards.json", "mapping_templates.json", "templates\builtin_cloud.json")
+    $stash = Join-Path $env:TEMP ("upcomfy_keep_" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $stash | Out-Null
+    foreach ($rel in $keepData) {
+        $src = Join-Path $dataDir $rel
+        if (Test-Path -LiteralPath $src) {
+            $dst = Join-Path $stash $rel
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+        }
     }
-    # 提示词规则历史与个人模板属于运行数据，首次启动会自动重建
+    Get-ChildItem -LiteralPath $dataDir -Force -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force
+    foreach ($rel in $keepData) {
+        $src = Join-Path $stash $rel
+        if (Test-Path -LiteralPath $src) {
+            $dst = Join-Path $dataDir $rel
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+        }
+    }
+    Remove-Item -LiteralPath $stash -Recurse -Force -ErrorAction SilentlyContinue
+    # 运行目录首次启动会自动重建
+    foreach ($sub in @("logs", "config_backups", "template_backups", "temp", "cache", "outputs",
+            "workflow_need_api", "workflow_inbox")) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $dataDir $sub) | Out-Null
+    }
+    # 提示词规则历史属于个人运行数据
     $rulesHistory = Join-Path $Dest "rules_history"
     if (Test-Path $rulesHistory) { Remove-Item $rulesHistory -Recurse -Force }
-    $userTemplates = Join-Path $dataDir "templates\prompt"
-    if (Test-Path $userTemplates) { Remove-Item $userTemplates -Recurse -Force }
-    # 工作流仅保留内置提示词优化工作流，其余为扫描/同步生成
+    # 工作流仅保留内置提示词优化工作流；用户库与社区副本都不进发行包
     $wfDir = Join-Path $Dest "workflows"
     if (Test-Path $wfDir) {
-        Get-ChildItem -LiteralPath $wfDir -File -Force |
+        Get-ChildItem -LiteralPath $wfDir -Force |
             Where-Object { $_.Name -ne "workflow_prompt_qwen3vl_api.json" } |
-            Remove-Item -Force
+            Remove-Item -Recurse -Force
     }
+    # 作者账号的工作流 ID 不随包分发
+    $importedIds = Join-Path $Dest "cloud_export\imported_ids.json"
+    if (Test-Path $importedIds) { Remove-Item $importedIds -Force }
+    # cloudflared 为可选外网隧道工具，不随发行包分发
+    $cloudflared = Join-Path $Dest "tools\cloudflared.exe"
+    if (Test-Path $cloudflared) { Remove-Item $cloudflared -Force }
     $py = Join-Path $Dest "runtime\python\python.exe"
     $script = "import json, sys; sys.path.insert(0, r'$Dest'); " +
         "from updream_core import schema; " +

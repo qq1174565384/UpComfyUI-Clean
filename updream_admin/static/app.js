@@ -49,7 +49,7 @@ const ROUTES = {
   },
   backup: {
     title: "备份迁移",
-    sub: "生成资源与配置的导入导出：工作流、端口、提示词模板、CLI；先预览，再执行",
+    sub: "整包导出导入生成资源，或按工作流单独分享参数链路；先预览，再执行",
   },
   ports: {
     title: "端口管理",
@@ -106,6 +106,10 @@ const ROUTES = {
   diagnostics: {
     title: "诊断",
     sub: "底座连通性、配置校验与 AI 诊断助手",
+  },
+  p2p: {
+    title: "算力共享",
+    sub: "公益性 P2P 互助：默认局域网直连，可选公共 MQTT 或 HTTP 登记；无计费、无加密",
   },
   consoles: {
     title: "控制台",
@@ -412,6 +416,10 @@ async function navigate() {
     clearInterval(state.portStateTimer);
     state.portStateTimer = null;
   }
+  if (state.p2pTimer) {
+    clearInterval(state.p2pTimer);
+    state.p2pTimer = null;
+  }
   let route = currentRoute();
   // 三个旧页面已合并：统一跳到参数链路，保留端口号
   if (route === "updream-models" || route === "pipelines" || route === "mapping" || route === "flow") {
@@ -444,6 +452,7 @@ async function navigate() {
     else if (route === "help") renderHelp(view);
     else if (route === "diagnostics") await renderDiagnostics(view);
     else if (route === "consoles") await renderConsoles(view);
+    else if (route === "p2p") await renderP2p(view);
   } catch (err) {
     view.innerHTML = errorHtml(err.message || String(err));
   }
@@ -514,20 +523,64 @@ async function renderPortsPanel(view, tab = "ports") {
 /* ---------------- 端口表：手动拖动列宽 ---------------- */
 
 const PORT_COL_STORAGE = "updream.portCols.v1";
+const PORT_COL_PX_STORAGE = "updream.portColsPx.v1";
 const PORT_COL_MIN = [86, 78, 150, 92, 150, 96, 96, 118, 30, 128];
+const PORT_COL_FIXED = [88, 230, 430, 136, 401, 148, 136, 453, 65, 153];
+const PORT_FIXED_TOTAL = PORT_COL_FIXED.reduce((sum, value) => sum + value, 0);
+
+function portSavedFractions(count) {
+  try {
+    let saved = JSON.parse(localStorage.getItem(PORT_COL_STORAGE) || "null");
+    if (Array.isArray(saved) && saved.length === count + 1) saved = saved.slice(1);
+    return Array.isArray(saved) && saved.length === count ? saved : null;
+  } catch (err) { return null; }
+}
+
+function portSavedPixels(count) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PORT_COL_PX_STORAGE) || "null");
+    return Array.isArray(saved) && saved.length === count ? saved.map(Number) : null;
+  } catch (err) { return null; }
+}
+
+function savePortPixelWidths(widths) {
+  try { localStorage.setItem(PORT_COL_PX_STORAGE, JSON.stringify(widths.map((value) => Math.round(value)))); } catch (err) { /* 忽略 */ }
+}
 
 function applyPortColumnWidths(table) {
   const cols = Array.from(table.querySelectorAll("colgroup col"));
   if (!cols.length) return;
-  let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(PORT_COL_STORAGE) || "null"); } catch (err) { saved = null; }
-  if (Array.isArray(saved) && saved.length === cols.length + 1) saved = saved.slice(1);
-  if (!Array.isArray(saved) || saved.length !== cols.length) return;
-  const total = saved.reduce((sum, value) => sum + (Number(value) || 0), 0);
-  if (!total) return;
-  cols.forEach((col, index) => {
-    col.style.width = ((Number(saved[index]) || 0) / total * 100).toFixed(4) + "%";
-  });
+  const page = table.closest(".ports-page");
+  table.classList.add("no-stretch");
+  if (page) page.classList.add("fixed-width");
+  const count = cols.length;
+  let widths = portSavedPixels(count);
+  if (!widths) {
+    const fractions = portSavedFractions(count);
+    widths = fractions
+      ? fractions.map((value) => Math.max(30, Math.round((Number(value) || 0) * PORT_FIXED_TOTAL)))
+      : PORT_COL_FIXED.slice();
+  }
+  widths = widths.map((value) => Math.max(30, Number(value) || 0));
+  let total = Math.round(widths.reduce((sum, value) => sum + value, 0));
+  const writeFixed = () => {
+    cols.forEach((col, index) => { col.style.width = widths[index] + "px"; });
+    table.style.width = total + "px";
+    table.style.minWidth = total + "px";
+    if (page) page.style.width = (total + 6) + "px";
+  };
+  writeFixed();
+  const wrap = table.closest(".table-wrap");
+  if (wrap) {
+    const overflow = wrap.scrollWidth - wrap.clientWidth;
+    if (overflow > 0 && overflow <= 4) {
+      let widest = 0;
+      widths.forEach((value, index) => { if (value > widths[widest]) widest = index; });
+      widths[widest] = Math.max(30, widths[widest] - overflow);
+      total = Math.round(widths.reduce((sum, value) => sum + value, 0));
+      writeFixed();
+    }
+  }
 }
 
 function startPortColumnDrag(event, table, index) {
@@ -555,7 +608,7 @@ function startPortColumnDrag(event, table, index) {
     const right = pairWidth - left;
     widths.forEach((width, colIndex) => {
       const px = colIndex === index ? left : (colIndex === index + 1 ? right : width);
-      cols[colIndex].style.width = (px / tableWidth * 100).toFixed(4) + "%";
+      cols[colIndex].style.width = Math.round(px) + "px";
     });
   };
   const onUp = () => {
@@ -569,6 +622,17 @@ function startPortColumnDrag(event, table, index) {
     try {
       localStorage.setItem(PORT_COL_STORAGE, JSON.stringify(fractions.map((value) => value / total)));
     } catch (err) { /* 存储失败时只影响本次 */ }
+    const pxWidths = Array.from(cols).map((col) => {
+      const raw = String(col.style.width || "");
+      if (raw.endsWith("%")) return (parseFloat(raw) || 0) / 100 * tableWidth;
+      return parseFloat(raw) || 0;
+    });
+    savePortPixelWidths(pxWidths);
+    const totalPx = Math.round(pxWidths.reduce((sum, value) => sum + value, 0));
+    const card = table.closest(".ports-page");
+    table.style.width = totalPx + "px";
+    table.style.minWidth = totalPx + "px";
+    if (card) card.style.width = (totalPx + 6) + "px";
   };
   document.body.classList.add("col-resizing");
   document.addEventListener("mousemove", onMove);
@@ -861,12 +925,72 @@ async function renderPortsBody(view) {
   };
 
   const groups = [["video", "视频端口"], ["image", "图片端口"]];
+  const fixedWf = (options.workflows || []).find(
+    (wf) => String(wf.id) === "comfyui_local_h3_ultrafast4v80") || {};
+  const fixedWfName = fixedWf.name || "MinimaxH3 UltraFast v8 5步";
+  const lockedPortRow = `
+    <tr class="p2p-port-locked" data-p2p-locked-port>
+      <td class="port-id-cell">
+        <div class="port-id-row">
+          <span class="port-drag" title="固定端口，不可拖动">⠿</span>
+          <span class="port-state on" title="固定共享端口，始终启用"></span>
+          <input class="port-id mono" type="text" value="8099" readonly aria-label="固定端口">
+          <button class="port-type-tag" type="button" disabled title="视频端口">视频</button>
+        </div>
+      </td>
+      <td>
+        <select class="port-updream port-model-mini" disabled title="固定使用 Seedance 2.0">
+          <option>Seedance 2.0</option>
+        </select>
+      </td>
+      <td class="port-opt-cell">
+        <div class="port-inline">
+          <label class="port-check" title="不支持提示词优化"><input type="checkbox" disabled aria-label="提示词优化"></label>
+          <select class="port-tpl" disabled title="默认"><option>默认</option></select>
+        </div>
+      </td>
+      <td class="port-backend-cell">
+        <div class="port-backend">
+          <button type="button" class="port-be on" disabled title="仅使用本机算力">本地</button>
+          <button type="button" class="port-be" disabled>云端</button>
+          <button type="button" class="port-be" disabled>CLI</button>
+        </div>
+      </td>
+      <td>
+        <select class="port-wf" disabled title="固定工作流，不支持切换">
+          <option selected>${esc(fixedWfName)}</option>
+        </select>
+      </td>
+      <td class="port-opt-cell">
+        <div class="port-inline">
+          <label class="port-check" title="固定开启"><input type="checkbox" checked disabled aria-label="超分"></label>
+          <select class="port-opt-tpl" disabled title="默认"><option>默认</option></select>
+        </div>
+      </td>
+      <td class="port-opt-cell">
+        <div class="port-inline">
+          <label class="port-check" title="固定开启"><input type="checkbox" checked disabled aria-label="插帧"></label>
+          <select class="port-opt-tpl" disabled title="默认"><option>默认</option></select>
+        </div>
+      </td>
+      <td class="port-name-cell">
+        <div class="port-inline">
+          <input class="port-name" type="text" value="共享算力H3" readonly title="默认 720P · 16:9 · 5s · 最多 9 张参考图">
+        </div>
+      </td>
+      <td class="port-enable-cell">
+        <label class="port-check" title="固定启用"><input type="checkbox" checked disabled></label>
+      </td>
+      <td class="right"><span class="faint">—</span></td>
+    </tr>`;
   const rows = groups.map(([type, label]) => {
     const list = ports.filter((port) => (port.type || "video") === type);
     const draft = state.portDraft && (state.portDraft.type || "video") === type
       ? rowHtml(state.portDraft, true) : "";
-    const body = list.map((port) => rowHtml(port, false)).join("") + draft;
-    return `<tr class="port-group-row" data-group="${esc(type)}"><td colspan="10">${label}<span class="port-group-count">${list.length}</span></td></tr>`
+    const body = (type === "video" ? lockedPortRow : "")
+      + list.map((port) => rowHtml(port, false)).join("") + draft;
+    const count = list.length + (type === "video" ? 1 : 0);
+    return `<tr class="port-group-row" data-group="${esc(type)}"><td colspan="10">${label}<span class="port-group-count">${count}</span></td></tr>`
       + (body || `<tr><td colspan="10"><div class="empty">没有${label}</div></td></tr>`);
   }).join("");
   view.innerHTML = `
@@ -874,7 +998,7 @@ async function renderPortsBody(view) {
       <div class="ports-head">
         <div>
           <div class="card-title">端口列表</div>
-          <div class="card-sub">一行对应一个端口和一个工作流；可直接在列表内编辑，修改即自动保存，业务端口重启后生效。拖动表头分隔线可调整列宽（双击恢复默认）。</div>
+          <div class="card-sub">一行对应一个端口和一个工作流；可直接在列表内编辑，修改即自动保存，业务端口重启后生效。P2P 共享算力行会一并同步到 UPdream。拖动表头分隔线可调整列宽（双击恢复默认）。</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           <button class="btn primary" id="btn-add-port">新增端口</button>
@@ -888,7 +1012,7 @@ async function renderPortsBody(view) {
             <col class="col-port"><col class="col-model"><col class="col-prompt"><col class="col-backend"><col class="col-workflow">
             <col class="col-up"><col class="col-interp"><col class="col-name"><col class="col-enable"><col class="col-actions">
           </colgroup>
-          <thead><tr><th>端口</th><th title="该端口使用的 UPdream 模型；跟随表示使用「参数链路」里的媒体级选择">UPdream 模型</th><th title="提示词优化（LLM 改写）">提示词优化</th><th title="本机 ComfyUI / 云端 RunningHub / 本机 CLI 模型">后端</th><th>工作流</th><th title="超分辨率后处理">超分</th><th title="插帧后处理">插帧</th><th>名称</th><th>启用</th><th></th></tr></thead>
+          <thead><tr><th>端口</th><th title="该端口使用的 UPdream 模型；跟随表示使用「参数链路」里的媒体级选择">UPdream 模型</th><th title="提示词优化（LLM 改写）">提示词优化</th><th title="本机 ComfyUI / 云端 RunningHub / 本机 CLI 模型">后端</th><th>工作流</th><th title="超分辨率后处理">超分</th><th title="插帧后处理">插帧</th><th>名称</th><th>启用</th><th>操作</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -2657,16 +2781,37 @@ async function renderTemplates(view, prefetched) {
       toast(err.message, "err");
     }
   });
+  const delBtn = $("#ptpl-del");
+  if (delBtn && tpl && tpl.builtin) {
+    delBtn.disabled = true;
+    delBtn.title = "内置模板不可删除；可重命名或改内容";
+  }
   $("#ptpl-del").addEventListener("click", async () => {
     if (!tpl) return;
     if (tpl.builtin) {
       toast("内置模板不可删除，可重命名或改内容", "err");
       return;
     }
-    if (!(await uiConfirm("确定删除模板 " + (tpl.name || tpl.id) + "？"))) return;
+    let users = [];
     try {
-      await api("/templates/" + meta.kind + "/" + encodeURIComponent(tpl.id), { method: "DELETE" });
-      toast("模板已删除", "ok");
+      const portData = await api("/ports");
+      users = (portData.ports || []).filter((p) => {
+        const section = meta.kind === "prompt" ? p.enhancer
+          : meta.kind === "upscale" ? p.upscale
+          : meta.kind === "interp" ? p.interp : p.long_video;
+        return (section || {}).template === tpl.id;
+      });
+    } catch (err) {}
+    const portText = users.map((p) => p.id).join("、");
+    const message = users.length
+      ? "模板正在被端口 " + portText + " 使用。删除后这些端口会切回默认模板，确定继续？"
+      : "确定删除模板 " + (tpl.name || tpl.id) + "？";
+    if (!(await uiConfirm(message))) return;
+    try {
+      const res = await api("/templates/" + meta.kind + "/" + encodeURIComponent(tpl.id)
+        + (users.length ? "?force=1" : ""), { method: "DELETE" });
+      const detached = res && res.detached_ports ? res.detached_ports : [];
+      toast(detached.length ? "模板已删除，端口 " + detached.join("、") + " 已切回默认模板" : "模板已删除", "ok");
       state.promptTemplateId = "";
       await refresh();
     } catch (err) {
@@ -3141,6 +3286,306 @@ async function renderLongVideo(view) {
 
 /* ---------------- 运行状态 ---------------- */
 
+/* ---------------- 算力共享（P2P） ---------------- */
+
+function p2pStatusText(status) {
+  return { preparing: "准备中", sent: "已发送", queued: "排队中", running: "执行中", done: "已完成", failed: "失败" }[status] || status;
+}
+
+function p2pBadge(data) {
+  if (data && data.running) {
+    const busy = data.node && data.node.busy;
+    return `<span class="p2p-badge ${busy ? "busy" : "on"}">${busy ? "🔥 共享中 · 有任务" : "🟢 共享中 · 空闲"}</span>`;
+  }
+  return `<span class="p2p-badge off">💤 未参与互换</span>`;
+}
+
+function p2pSelfPeer(data) {
+  if (!data || !data.running) return null;
+  const cfg = data.config || {};
+  const node = data.node || {};
+  return {
+    self: true,
+    node_id: node.node_id || cfg.node_id || "local",
+    name: cfg.display_name || node.name || "本机",
+    ip: data.public_address || "",
+    http_port: data.listen_port || cfg.listen_port,
+    share_compute: node.share_compute != null ? node.share_compute : cfg.share_compute,
+    share_project: node.share_project != null ? node.share_project : cfg.share_project,
+    busy: !!node.busy,
+    age: 0,
+    url: (data.tunnel || {}).url || "",
+  };
+}
+
+function p2pPeerRows(peers, self) {
+  const all = self ? [self, ...(peers || [])] : (peers || []);
+  if (!all.length) {
+    return `<tr><td colspan="5" class="p2p-empty">🌱 还没发现其他节点。确保对方也已开启共享并填写同一个房间号，列表会自动刷新。</td></tr>`;
+  }
+  const shown = all.slice(0, 10);
+  const hidden = all.length - shown.length;
+  return shown.map((peer) => `
+    <tr class="${peer.self ? "p2p-self-row" : ""}">
+      <td><strong>${esc(peer.name || peer.node_id)}</strong>${peer.self ? ` <span class="p2p-badge on">本机</span>` : ""}${peer.via === "registry" ? ` <span class="p2p-badge off">公网</span>` : ""}${peer.relay ? ` <span class="p2p-badge off">中转</span>` : ""}${peer.url ? ` <span class="p2p-badge off">隧道</span>` : ""}<div class="small muted">${esc(peer.node_id)}</div></td>
+      <td class="mono">${peer.url ? `<span title="${esc(peer.url)}">公网隧道</span>` : peer.ip ? `${esc(peer.ip)}:${esc(peer.http_port)}` : (peer.self && peer.http_port ? `127.0.0.1:${esc(peer.http_port)}` : "文件中转")}</td>
+      <td>${peer.share_compute ? (peer.busy ? `<span class="p2p-badge busy">忙碌</span>` : `<span class="p2p-badge on">空闲</span>`) : `<span class="p2p-badge off">不接任务</span>`}</td>
+      <td>${peer.share_project ? "已共享" : "未共享"}</td>
+      <td class="small muted">${peer.self ? "本机" : `${esc(peer.age)}s 前`}</td>
+    </tr>`).join("")
+    + (hidden > 0 ? `<tr><td colspan="5" class="p2p-more">还有 ${hidden} 台机器已隐藏</td></tr>` : "");
+}
+
+function p2pDateTime(ts) {
+  if (!ts) return "-";
+  const d = new Date(ts * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function p2pMediaKind(name) {
+  const lower = String(name || "").toLowerCase();
+  if (/\.(mp4|webm|mov)$/.test(lower)) return "video";
+  if (/\.(png|jpg|jpeg|webp|gif|avif)$/.test(lower)) return "image";
+  return "file";
+}
+
+function p2pOutputUrl(job, file, peer) {
+  if (file.url) return file.url;
+  if (!file.filename) return "";
+  const query = `filename=${encodeURIComponent(file.filename)}&subfolder=${encodeURIComponent(file.subfolder || "")}&type=${encodeURIComponent(file.type || "output")}`;
+  if (peer) {
+    const base = peer.url ? String(peer.url).replace(/\/$/, "")
+      : (peer.ip ? `http://${peer.ip}:${peer.http_port}` : "");
+    if (base) return `${base}/p2p/view?${query}`;
+  }
+  return `/api/v2/p2p/view?${query}`;
+}
+
+function p2pHistoryRows(jobs, peerMap) {
+  if (!jobs || !jobs.length) {
+    return `<div class="p2p-empty">🎬 还没有生成记录。开启共享后，本机执行和伙伴提交的任务都会留在这里。</div>`;
+  }
+  return jobs.map((job) => {
+    const peer = peerMap.get(job.__peerKey || "");
+    const assets = job.assets || job.asset_files || [];
+    const files = job.files || [];
+    const assetHtml = assets.length ? `<div class="p2p-history-assets">${assets.map((asset) => {
+      const name = asset.name || "";
+      const url = `/api/v2/p2p/asset?job=${encodeURIComponent(job.id)}&name=${encodeURIComponent(name)}`;
+      return p2pMediaKind(name) === "image"
+        ? `<a class="p2p-asset-thumb" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(name)}"><img src="${esc(url)}" alt="${esc(name)}" loading="lazy"></a>`
+        : `<a class="p2p-asset-chip" href="${esc(url)}" target="_blank" rel="noopener">📎 ${esc(name)}</a>`;
+    }).join("")}</div>` : "";
+    const outputHtml = files.length ? `<div class="p2p-history-output">${files.map((file) => {
+      const url = p2pOutputUrl(job, file, peer);
+      if (!url) return "";
+      const kind = p2pMediaKind(file.filename || file.name || url);
+      const name = file.filename || file.name || "结果";
+      if (kind === "video") {
+        return `<div class="p2p-output-media"><video controls preload="metadata" src="${esc(url)}"></video><a class="p2p-output-name" href="${esc(url)}" target="_blank" rel="noopener">${esc(name)}</a></div>`;
+      }
+      if (kind === "image") {
+        return `<a class="p2p-output-media" href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="${esc(name)}" loading="lazy"></a>`;
+      }
+      return `<a class="btn ghost" href="${esc(url)}" target="_blank" rel="noopener">下载 ${esc(name)}</a>`;
+    }).join("")}</div>` : "";
+    const source = job.mode === "relay" ? `中转 · ${job.target || "对方节点"}`
+      : job.from ? `来自 ${job.from}` : "本机执行";
+    const used = job.finished && job.started
+      ? `${Math.max(1, Math.round(job.finished - job.started))}s` : "";
+    return `<article class="p2p-history-item">
+      <div class="p2p-history-top">
+        <span class="p2p-job-state ${esc(job.status)}">${esc(p2pStatusText(job.status))}</span>
+        <span class="p2p-history-time">${esc(p2pDateTime(job.created))}</span>
+      </div>
+      <div class="p2p-history-prompt" title="${esc(job.prompt || "")}">${esc(job.prompt || "")}</div>
+      <div class="p2p-history-meta">
+        <span>${esc(job.ratio || "-")} · ${esc(String(job.duration || "-"))}s · ${esc(job.resolution || "-")}</span>
+        <span>${esc(source)}</span>
+        ${job.seed ? `<span>种子 ${esc(job.seed)}</span>` : ""}
+        ${used ? `<span>耗时 ${esc(used)}</span>` : ""}
+      </div>
+      ${assetHtml}
+      ${outputHtml}
+      ${job.error ? `<div class="p2p-history-error" title="${esc(job.error)}">${esc(job.error)}</div>` : ""}
+    </article>`;
+  }).join("");
+}
+
+function p2pPeerMap(peers) {
+  const map = new Map();
+  (peers || []).forEach((peer) => map.set(peer.node_id, peer));
+  return map;
+}
+
+async function refreshP2p(view) {
+  if (!view || !document.body.contains(view)) {
+    if (state.p2pTimer) { clearInterval(state.p2pTimer); state.p2pTimer = null; }
+    return;
+  }
+  let data = null;
+  try { data = await api("/p2p/status"); } catch (err) { return; }
+  state.p2pLast = data;
+  state.p2pPeers = data.peers || [];
+  const badge = $("#p2p-status-badge", view);
+  if (badge) badge.innerHTML = p2pBadge(data);
+  const nodeState = $("#p2p-node-state", view);
+  if (nodeState) {
+    const net = data.network || {};
+    nodeState.textContent = data.running
+      ? `👥 在线 ${net.online || 1} 台 · 开启算力共享 ${net.sharing || 0} 台`
+      : "😴 共享已关闭 · 开启后去看看别人在生成什么";
+  }
+  const count = $("#p2p-peer-count", view);
+  if (count) count.textContent = String((data.network || {}).online || state.p2pPeers.length);
+  const tbody = $("#p2p-peers-body", view);
+  if (tbody) tbody.innerHTML = p2pPeerRows(state.p2pPeers, p2pSelfPeer(data));
+  const relayJobs = (data.relay_jobs || []).map((job) => ({ ...job, __relay: true }));
+  const jobs = [...(data.node ? data.node.jobs || [] : []), ...relayJobs];
+  jobs.sort((a, b) => (b.created || 0) - (a.created || 0));
+  const historyBox = $("#p2p-history-list", view);
+  if (historyBox) historyBox.innerHTML = p2pHistoryRows(jobs, p2pPeerMap(state.p2pPeers));
+  const historyCount = $("#p2p-history-count", view);
+  if (historyCount) historyCount.textContent = String(jobs.length);
+}
+
+function bindP2p(view) {
+  const save = async (patch, message) => {
+    try {
+      await api("/p2p/config", { method: "POST", body: patch });
+      toast(message || "已保存");
+      await renderP2p(view);
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  };
+
+  const enabled = $("#p2p-enabled", view);
+  if (enabled) {
+    enabled.addEventListener("change", async () => {
+      enabled.disabled = true;
+      try {
+        await api(enabled.checked ? "/p2p/quick-start" : "/p2p/quick-stop", { method: "POST", body: {} });
+        toast(enabled.checked ? "已加入互换，正在连接其他节点" : "共享已关闭");
+        await renderP2p(view);
+      } catch (err) {
+        toast(err.message, "err");
+        enabled.checked = !enabled.checked;
+        enabled.disabled = false;
+      }
+    });
+  }
+  const roomSave = $("#p2p-room-save", view);
+  if (roomSave) {
+    roomSave.addEventListener("click", () => {
+      const room = $("#p2p-room", view).value.trim();
+      if (!room) { toast("请填写房间号", "err"); return; }
+      save({ mqtt_room: room }, "房间号已保存");
+    });
+  }
+}
+
+async function renderP2p(view) {
+  let data = null;
+  try {
+    data = await api("/p2p/status");
+  } catch (err) {
+    view.innerHTML = errorHtml(err.message || String(err));
+    return;
+  }
+  state.p2pLast = data;
+  state.p2pPeers = data.peers || [];
+  const cfg = data.config || {};
+  const on = !!cfg.enabled;
+  const relayJobs = (data.relay_jobs || []).map((job) => ({ ...job, __relay: true }));
+  const jobs = [...(data.node ? data.node.jobs || [] : []), ...relayJobs];
+  jobs.sort((a, b) => (b.created || 0) - (a.created || 0));
+
+  view.innerHTML = `
+    <div class="p2p-page">
+      <div class="card p2p-hero">
+        <div class="p2p-hero-grid">
+          <div class="p2p-hero-main">
+            <div class="p2p-hero-head">
+              <div>
+                <div class="card-title">公益 P2P 算力互换 🎈</div>
+                <div class="card-sub">😎 你出一份闲置算力，就能借用别人的显卡和工作流——看看大家正在生成什么，人越多越好玩！</div>
+              </div>
+              <span id="p2p-status-badge">${p2pBadge(data)}</span>
+            </div>
+            <label class="p2p-switch">
+              <input type="checkbox" id="p2p-enabled" ${on ? "checked" : ""}>
+              <span class="p2p-switch-track"><span class="p2p-switch-dot"></span></span>
+              <span class="p2p-switch-text">${on ? "🟢 共享中 · 可互借算力" : "开启共享 · 参与互换 🚀"}</span>
+            </label>
+            <div class="p2p-room-row">
+              <label class="small muted" for="p2p-room">房间号</label>
+              <input id="p2p-room" type="text" maxlength="64" value="${esc(cfg.mqtt_room || "updream-p2p-v1")}" placeholder="updream-p2p-v1">
+              <button class="btn" type="button" id="p2p-room-save">保存</button>
+              <span class="small muted">🔑 和伙伴填同一个房间号，就能互相串门用算力</span>
+            </div>
+            <div class="p2p-node-state" id="p2p-node-state">${data.running
+              ? `👥 在线 ${(data.network || {}).online || 1} 台 · 开启算力共享 ${(data.network || {}).sharing || 0} 台`
+              : "😴 共享已关闭 · 开启后去看看别人在生成什么"}</div>
+            <ul class="p2p-notes">
+              <li>🤝 <strong>等价交换</strong>：共享出自己的算力，同时获得使用其他节点算力和工作流工程的权利。</li>
+              <li>🎁 <strong>完全免费</strong>：不收费、不记积分、不绑定账号，只靠大家互相贡献；人越多，可用的算力越大。</li>
+              <li>👀 <strong>看看别人在生成什么</strong>：开启后大家互相串门，把任务丢给有空闲显卡的伙伴就行，围观和参与都随意～</li>
+              <li>🔒 <strong>固定共享配置</strong>：只跑内置 UltraFast v8 工作流；默认 720P · 16:9 · 5 秒、随机种子，提交方可自带参数；提示词优化关闭，超分与插帧开启，只用本机算力。参考图最多 9 张。在 UPdream 里选「P2P 共享算力」端口即可传参提交。</li>
+              <li>😴 <strong>闲置时贡献</strong>：接单任务进入本机 ComfyUI 队列，忙时关掉开关即可停止，不影响日常使用。</li>
+              <li>🙈 <strong>隐私提醒</strong>：传输不加密，请不要提交敏感素材或提示词。</li>
+            </ul>
+          </div>
+          <aside class="p2p-flow-card">
+            <div class="p2p-flow-head">流程链路原理</div>
+            <ol class="p2p-flow-steps">
+              <li><span class="p2p-flow-idx">1</span><div><strong>开启共享</strong><p>本机加入互换网络，对外提供空闲显卡和共享工作流。</p></div></li>
+              <li><span class="p2p-flow-idx">2</span><div><strong>自动发现</strong><p>同房间号的节点通过局域网广播或公共 MQTT 互相找到，不经过中心服务器。</p></div></li>
+              <li><span class="p2p-flow-idx">3</span><div><strong>任务直达</strong><p>任务直连对方节点，或经匿名文件中转；素材和提示词不会存到中心库。</p></div></li>
+              <li><span class="p2p-flow-idx">4</span><div><strong>本地执行</strong><p>对方用本机 ComfyUI 跑固定共享工作流（默认 720P，超分 + 插帧），端口不暴露。</p></div></li>
+              <li><span class="p2p-flow-idx">5</span><div><strong>结果回传</strong><p>视频或图片回传后进入任务历史，提示词、素材、结果都能回看。</p></div></li>
+            </ol>
+            <div class="p2p-flow-foot">去中心 · 免费公益 · 等价互换</div>
+          </aside>
+        </div>
+      </div>
+
+      <div class="p2p-main">
+        <div class="card p2p-peers-card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">🛰️ 在线机器 · <span id="p2p-peer-count">${(data.network || {}).online || state.p2pPeers.length}</span></div>
+              <div class="card-sub">含本机；开启共享的节点可以互相接单。列表每 4 秒自动刷新。</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="p2p-table">
+              <thead><tr><th>节点</th><th>地址</th><th>算力</th><th>工程</th><th>最后广播</th></tr></thead>
+              <tbody id="p2p-peers-body">${p2pPeerRows(state.p2pPeers, p2pSelfPeer(data))}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card p2p-history-card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">🎬 任务历史 · <span id="p2p-history-count">${jobs.length}</span></div>
+              <div class="card-sub">本机执行和伙伴提交的任务都会保留提示词、素材与生成结果。</div>
+            </div>
+          </div>
+          <div id="p2p-history-list" class="p2p-history-list">${p2pHistoryRows(jobs, p2pPeerMap(state.p2pPeers))}</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  bindP2p(view);
+  if (state.p2pTimer) clearInterval(state.p2pTimer);
+  state.p2pTimer = setInterval(() => refreshP2p(view), 4000);
+}
+
+
 async function renderBases(view) {
   if (state.basesTimer) { clearTimeout(state.basesTimer); state.basesTimer = null; }
   const [snapshot, portStatus, diagData, scanStatus, updreamStatus] = await Promise.all([
@@ -3225,11 +3670,11 @@ async function renderBases(view) {
     ${sectionHead("底座与连接", "每列上半是实时状态、下半是连接配置；「测试连接」只验证连通性，点「保存」后写入。")}
     <div class="grid cols-3 dash-cols">
       <div class="dash-col">
-<div class="card">
+<div class="card base-status-card">
         <div class="card-head"><div class="card-title">ComfyUI ${(diagData.comfyui_process || {}).pid ? badge("PID " + diagData.comfyui_process.pid, "ok") : ""}</div>${comfyStatus.ok ? badge("在线", "ok") : (comfyStarting ? badge("启动中", "warn") : badge("离线", "err"))}</div>
         <dl class="kv" style="grid-template-columns:110px 1fr"><dt>地址</dt><dd class="mono">${esc(comfyStatus.url || "-")}</dd><dt>版本</dt><dd>${esc(comfyStatus.version || "-")}</dd><dt>队列</dt><dd>${esc(comfyStatus.queue_running == null ? "-" : comfyStatus.queue_running + " 运行 / " + (comfyStatus.queue_pending || 0) + " 排队")}</dd><dt>延迟</dt><dd>${esc(comfyStatus.latency_ms ? comfyStatus.latency_ms + "ms" : "-")}</dd><dt>ComfyUI 目录</dt><dd class="mono">${esc(dirsStatus.path || "-")} ${dirsStatus.exists ? badge("存在", "ok") : badge("缺失", "warn")}</dd><dt>models 目录</dt><dd>${dirsStatus.models_dir ? badge("存在", "ok") : badge("缺失", "warn")}</dd></dl>
         ${comfyStarting ? `<div class="starting-box"><i class="dot warn pulse"></i><span>ComfyUI 正在启动，端口 ${esc(comfyStatus.url || "")} 尚未就绪${comfyElapsed ? "（已等待 " + comfyElapsed + " 秒）" : ""}；启动完成后会自动刷新。</span></div>` : (comfyStatus.error ? `<div class="error-box" style="margin-top:8px">${esc(comfyStatus.error)}</div>` : "")}
-        <div style="display:flex;gap:8px;margin-top:10px">
+        <div class="base-actions">
           <button class="btn sm" data-comfy-action="restart" ${comfyStarting ? "disabled" : ""}>${comfyStarting ? "正在启动…" : "重启 ComfyUI"}</button>
           <button class="btn sm danger" data-comfy-action="stop">停止 ComfyUI</button>
         </div>
@@ -3301,7 +3746,7 @@ async function renderBases(view) {
       </div>
       </div>
       <div class="dash-col">
-<div class="card">
+<div class="card base-status-card">
         <div class="card-head"><div class="card-title">updream</div>${updreamBadge}</div>
         <dl class="kv" style="grid-template-columns:110px 1fr">
           <dt>启动状态</dt><dd>${updreamRunning ? badge("运行中", "ok") + ` <span class="mono small">PID ${esc(String(updreamPid))}</span>` : (updreamStatus.exe_exists ? badge("未运行", "warn") : badge("未找到客户端", "warn"))}</dd>
@@ -3309,6 +3754,9 @@ async function renderBases(view) {
           <dt>Updream 客户端</dt><dd class="mono">${esc(updreamStatus.exe || "未找到")} ${updreamStatus.exe_exists ? badge("存在", "ok") : badge("未找到", "warn")}</dd>
           <dt>API 配置</dt><dd>${esc(updreamStatus.config_count == null ? "-" : updreamStatus.config_count)} 条</dd>
         </dl>
+        <div class="base-actions">
+          <button class="btn sm ghost" id="btn-restart-updream" type="button">重启</button>
+        </div>
       </div>
 <div class="card cfg-card">
         <div class="card-head"><div><div class="card-title">Updream 路径</div><div class="card-sub">updream CLI 与客户端可执行文件位置</div></div><span class="cfg-head-tail"><span class="badge warn cfg-dirty" id="dirty-updream">未保存</span></span></div>
@@ -3400,6 +3848,23 @@ async function renderBases(view) {
       toast(err.message, "error");
       button.disabled = false;
       button.textContent = "终止服务";
+    }
+  });
+  $("#btn-restart-updream").addEventListener("click", async () => {
+    if (!(await uiConfirm("确定重启 Updream 客户端？正在生成的任务可能会中断。",
+      { title: "重启 Updream", okText: "重启", tone: "primary" }))) return;
+    const button = $("#btn-restart-updream");
+    button.disabled = true;
+    button.textContent = "重启中…";
+    try {
+      const res = await api("/updream/restart", { method: "POST", body: {} });
+      toast(res.message || (res.ok ? "Updream 已重启" : "重启失败"), res.ok ? "ok" : "error");
+      setTimeout(() => renderBases($("#view")), 1800);
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      button.disabled = false;
+      button.textContent = "重启";
     }
   });
   $("#btn-detect-cli").addEventListener("click", async () => {
@@ -4254,7 +4719,7 @@ async function renderImport(view, embeddedSource) {
     <div class="card">
       <div class="card-title">CLI 是怎么接进来的</div>
       <div class="roadmap" style="margin-top:8px">
-        <div class="roadmap-item"><div class="roadmap-phase">01</div><div><strong>安装平台 CLI</strong><div class="small muted">UPdream 装到 <span class="mono">%USERPROFILE%\\bin\\updream.exe</span>；即梦 <span class="mono">dreamina-canvas</span>、RunningHub <span class="mono">rh</span> 安装后会自动探测，无需手填命令。</div></div></div>
+        <div class="roadmap-item"><div class="roadmap-phase">01</div><div><strong>安装平台 CLI</strong><div class="small muted">UPdream 装到 <span class="mono">%USERPROFILE%\\bin\\updream.exe</span>；即梦 <span class="mono">dreamina-canvas</span>、RunningHub <span class="mono">rh</span> 安装后点「探测模型」再登记，无需手填命令。</div></div></div>
         <div class="roadmap-item"><div class="roadmap-phase">02</div><div><strong>拿到帮助与 Key</strong><div class="small muted">在终端运行 <span class="mono">&lt;cli&gt; --help</span>，把输出整段粘贴到下面；Key 从平台控制台获取。两者只保存在本机。</div></div></div>
         <div class="roadmap-item"><div class="roadmap-phase">03</div><div><strong>自动探测与映射</strong><div class="small muted">UPdream 调用 <span class="mono">model list</span>，即梦调用 <span class="mono">model ls</span>，RunningHub 调用 <span class="mono">rh model list</span>；结构化结果直接登记到 CLI 库用于端口映射。</div></div></div>
       </div>
@@ -4959,7 +5424,7 @@ async function renderCli(view) {
     const status = platform.installed
       ? badge("已安装", "ok") : badge("未安装", "warn");
     const emptyText = autoCli && !platform.installed
-      ? `未检测到本地 ${platform.name} CLI（${cliName}）：安装后刷新本页会自动探测模型`
+      ? `未检测到本地 ${platform.name} CLI（${cliName}）：安装后点「探测模型」才会登记模型`
       : "该平台还没有模型；确认 CLI 已安装并有可用模型后刷新本页";
     const table = items.length ? `
       <div class="table-wrap"><table>
@@ -5194,11 +5659,7 @@ async function renderCli(view) {
     button.textContent = "探测中…";
     await probePlatformCli(button.dataset.cliProbePlatform, false);
   }));
-  const autoProbe = tab === "probe" ? platforms.find((p) => (p.id === "jimeng" || p.id === "runninghub")
-    && p.installed && !p.model_count) : null;
-  if (autoProbe) {
-    probePlatformCli(autoProbe.id, true);
-  }
+  // 只允许手动点击「探测」；不再在页面渲染时自动探测/回填模型。
 }
 
 const migrateState = { old: "", new: "", plan: null, selected: [], mode: "junction", backup: true };
@@ -5598,6 +6059,8 @@ const backupState = {
   exportBundle: null,
   importBundle: null,
   sets: null,
+  chains: [],
+  importChain: null,
   exportSections: { workflows: true, cli: true, ports: true, templates: true,
     standards: true, updream_models: true },
 };
@@ -5891,6 +6354,30 @@ async function renderBackup(view) {
         <div class="form-actions"><button class="btn primary" id="bk-import" type="button" disabled>确认导入</button></div>
       </div>
     </div>
+    <div class="card" style="margin-top:14px">
+      <div class="card-head">
+        <div><div class="card-title">参数链路（按工作流分享）</div>
+        <div class="card-sub">每条链路包含端口、工作流、映射、参数处理与回传；文件名按工作流对齐，可单独导出/导入</div></div>
+        <button class="btn sm ghost" id="bk-chain-refresh" type="button">刷新</button>
+      </div>
+      <div id="bk-chain-list" style="max-height:280px;overflow:auto;border-top:1px solid var(--line)">
+        <div class="loading">读取中…</div>
+      </div>
+      <div style="padding:16px 18px;border-top:1px solid var(--line)">
+        <div class="card-title" style="font-size:14px">导入单条参数链路</div>
+        <div class="dropzone" id="bk-chain-drop" style="margin-top:10px">
+          <div><strong>点击选择或拖入 .updream-chain.json</strong></div>
+          <div class="small muted" id="bk-chain-file-name">导入后会直接写入工作流文件、映射、流水线并绑定端口</div>
+        </div>
+        <input type="file" id="bk-chain-file" accept=".json,application/json" hidden>
+        <div id="bk-chain-preview" class="hint" style="margin-top:10px">尚未选择链路文件</div>
+        <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px">
+          <label class="check-line"><input id="bk-chain-overwrite" type="checkbox" checked> 覆盖同 ID 工作流 / 流水线</label>
+          <label class="check-line"><input id="bk-chain-auto" type="checkbox" checked> 端口冲突时自动分配新端口</label>
+        </div>
+        <div class="form-actions"><button class="btn primary" id="bk-chain-import" type="button" disabled>确认导入链路</button></div>
+      </div>
+    </div>
   `;
 
   const exportSections = () => Object.keys(backupState.exportSections)
@@ -6030,7 +6517,287 @@ async function renderBackup(view) {
     }
   });
 
+  async function refreshChains() {
+    try {
+      const data = await api("/chains");
+      backupState.chains = data.chains || [];
+      const host = $("#bk-chain-list");
+      if (!host) return;
+      host.innerHTML = backupState.chains.length
+        ? backupState.chains.map((chain) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px;border-bottom:1px solid var(--line)">
+            <div style="min-width:0">
+              <div style="font-weight:600">${esc(chain.workflow_name || chain.workflow_id)}</div>
+              <div class="small muted">端口 ${esc(chain.port_id)} · ${esc(chain.pipeline_id || "默认链路")} · ${esc(chain.file_name)}</div>
+            </div>
+            <button class="btn sm ghost" type="button" data-chain-export="${esc(chain.port_id)}">导出链路</button>
+          </div>`).join("")
+        : `<div class="hint" style="padding:14px 18px">暂无可用链路</div>`;
+      $$("[data-chain-export]", host).forEach((btn) => btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          const chain = await api("/chains/" + encodeURIComponent(btn.dataset.chainExport));
+          downloadJson(chain, chain.file_name || ((chain.workflow_id || "workflow") + ".updream-chain.json"));
+          toast("已导出参数链路", "ok");
+        } catch (err) {
+          toast(err.message, "error");
+        }
+        btn.disabled = false;
+      }));
+    } catch (err) {
+      const host = $("#bk-chain-list");
+      if (host) host.innerHTML = `<div class="hint" style="color:var(--red);padding:14px 18px">${esc(err.message)}</div>`;
+    }
+  }
+
+  async function previewChain() {
+    const chain = backupState.importChain;
+    if (!chain) return;
+    const info = await api("/chains/preview", {
+      method: "POST",
+      body: {
+        chain,
+        overwrite: $("#bk-chain-overwrite").checked,
+        port_mode: $("#bk-chain-auto").checked ? "auto" : "overwrite",
+      },
+    });
+    backupState.chainPreview = info;
+    const portState = !info.port_exists ? "新增"
+      : (info.port_conflict ? `冲突 → ${info.assigned_port || "跳过"}` : "复用");
+    $("#bk-chain-preview").innerHTML = `<div style="line-height:1.9">`
+      + `工作流：${esc(info.workflow_name)}（${info.workflow_exists ? "已存在" : "新增"}）<br>`
+      + `端口：${esc(info.port_id)}（${portState}）<br>`
+      + `流水线：${esc(info.pipeline_id)}（${info.pipeline_exists ? "已存在" : "新增"}）`
+      + `</div>`;
+    $("#bk-chain-import").disabled = false;
+  }
+
+  async function loadChainFile(file) {
+    if (!file) return;
+    $("#bk-chain-file-name").textContent = file.name;
+    $("#bk-chain-import").disabled = true;
+    backupState.importChain = null;
+    try {
+      const chain = JSON.parse(await file.text());
+      if (!chain || chain.kind !== "updream-parameter-chain" || !chain.chain) {
+        throw new Error("不是参数链路文件（需要 .updream-chain.json）");
+      }
+      backupState.importChain = chain;
+      await previewChain();
+    } catch (err) {
+      $("#bk-chain-preview").innerHTML = `<span style="color:var(--red)">${esc(err.message)}</span>`;
+    }
+  }
+
+  $("#bk-chain-refresh").addEventListener("click", () => refreshChains());
+  $("#bk-chain-overwrite").addEventListener("change", () => previewChain().catch((err) => toast(err.message, "error")));
+  $("#bk-chain-auto").addEventListener("change", () => previewChain().catch((err) => toast(err.message, "error")));
+  const chainDrop = $("#bk-chain-drop");
+  chainDrop.addEventListener("click", () => $("#bk-chain-file").click());
+  chainDrop.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    chainDrop.classList.add("over");
+  });
+  chainDrop.addEventListener("dragleave", () => chainDrop.classList.remove("over"));
+  chainDrop.addEventListener("drop", async (event) => {
+    event.preventDefault();
+    chainDrop.classList.remove("over");
+    const file = event.dataTransfer.files && event.dataTransfer.files[0];
+    if (file) await loadChainFile(file);
+  });
+  $("#bk-chain-file").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (file) await loadChainFile(file);
+  });
+  $("#bk-chain-import").addEventListener("click", async () => {
+    if (!backupState.importChain) return;
+    $("#bk-chain-import").disabled = true;
+    try {
+      const result = await api("/chains/import", {
+        method: "POST",
+        body: {
+          chain: backupState.importChain,
+          overwrite: $("#bk-chain-overwrite").checked,
+          port_mode: $("#bk-chain-auto").checked ? "auto" : "overwrite",
+        },
+      });
+      toast(`链路导入完成：端口 ${result.port_id} · 流水线 ${result.pipeline_id}`
+        + ((result.warnings || []).length ? `（${result.warnings.join("；")}）` : ""), "ok");
+      backupState.importChain = null;
+      $("#bk-chain-preview").innerHTML = `<div class="hint">已导入。可继续选择新的链路文件。</div>`;
+      $("#bk-chain-file-name").textContent = "可继续选择新的链路文件";
+      await refreshChains();
+      await refreshExport();
+    } catch (err) {
+      $("#bk-chain-import").disabled = false;
+      toast(err.message, "error");
+    }
+  });
+
   await refreshExport();
+  await refreshChains();
+}
+
+function h3FieldValue(field, settings) {
+  const value = settings[field.key];
+  return value === undefined || value === null || value === "" ? (field.default ?? "") : value;
+}
+
+function h3FieldHtml(field, settings) {
+  const value = h3FieldValue(field, settings);
+  const type = field.type || "text";
+  const key = esc(field.key);
+  const common = `data-wf-field="${key}" data-wf-type="${esc(type)}"`;
+  let input = "";
+  if (type === "select") {
+    const options = (field.options || []).map((opt) =>
+      `<option value="${esc(opt)}"${String(opt) === String(value) ? " selected" : ""}>${esc(opt)}</option>`).join("");
+    input = `<select ${common}>${options}</select>`;
+  } else if (type === "number") {
+    const numExtra = field.key === "frames" ? ' min="5" step="17"' : (field.step ? ` step="${esc(field.step)}"` : ' step="any"');
+    input = `<input type="number"${numExtra} ${common} value="${esc(value)}">`;
+  } else if (type === "boolean") {
+    input = `<label class="switch-line"><input type="checkbox" ${common}${value ? " checked" : ""}> 开启</label>`;
+  } else if (type === "textarea") {
+    input = `<textarea rows="3" ${common}>${esc(value)}</textarea>`;
+  } else {
+    input = `<input type="text" ${common} value="${esc(value)}" spellcheck="false">`;
+  }
+  return `<div class="field"><label>${esc(field.label || field.key)}</label>${input}${
+    field.help ? `<div class="hint">${esc(field.help)}</div>` : ""}</div>`;
+}
+
+function h3SceneHtml(scene, index) {
+  return `<div class="lf-scene" data-scene>
+    <div class="lf-scene-head">
+      <input class="lf-scene-name" value="${esc(scene.name || `Scene ${index + 1}`)}" placeholder="场景名称">
+      <button class="btn sm ghost" data-remove-scene>移除</button>
+    </div>
+    <textarea class="lf-scene-prompt" rows="3" placeholder="本场景提示词；可写 VIDEO / SOUND / MUSIC 行">${esc(scene.prompt || "")}</textarea>
+  </div>`;
+}
+
+async function renderH3Studio(view, options) {
+  const [detail, portData] = await Promise.all([
+    api(`/workflows/${options.workflowId}`),
+    api("/ports"),
+  ]);
+  const workflow = detail.workflow || {};
+  const schema = workflow.ui_schema || { groups: [] };
+  const port = (portData.ports || []).find((item) => String(item.id) === String(options.portId)) || {};
+  const settings = port.workflow_settings || {};
+  const scenes = Array.isArray(settings.scenes) && settings.scenes.length
+    ? settings.scenes : [{ name: "Scene 1", prompt: "" }];
+  const isLongForge = options.kind === "longforge";
+
+  view.innerHTML = `
+    <div class="studio-banner">
+      <div><b>${esc(options.portId)}</b> · ${esc(port.label || "端口未配置")}</div>
+      <span class="badge ${port.enabled === false ? "warn" : "ok"}">${port.enabled === false ? "已停用" : "本地端口"}</span>
+      <a class="btn sm ghost" href="#/chain/${esc(options.portId)}">打开参数链路</a>
+    </div>
+    <div class="studio-grid">
+      <div class="studio-main" id="wf-form">
+        ${(schema.groups || []).map((group) => `
+          <div class="card studio-card">
+            <div class="card-head"><div><div class="card-title">${esc(group.label || group.key)}</div>
+              <div class="card-sub">${(group.fields || []).length} 项</div></div></div>
+            <div class="field-grid">${(group.fields || []).map((field) => h3FieldHtml(field, settings)).join("")}</div>
+          </div>`).join("")}
+        ${isLongForge ? `<div class="card studio-card">
+          <div class="card-head"><div><div class="card-title">场景队列</div>
+            <div class="card-sub">LongForge 按场景顺序生成；场景提示词写入 scene_data</div></div>
+            <button class="btn sm ghost" id="lf-add-scene">+ 加场景</button></div>
+          <div id="lf-scenes">${scenes.map(h3SceneHtml).join("")}</div>
+        </div>` : ""}
+      </div>
+      <aside class="studio-side">
+        <div class="card studio-card">
+          <div class="card-head"><div class="card-title">当前工作流</div></div>
+          <div class="studio-kv"><span>ID</span><code>${esc(workflow.id || options.workflowId)}</code></div>
+          <div class="studio-kv"><span>类型</span>${typeBadge(workflow.type || "video")}</div>
+          <div class="studio-kv"><span>模板</span><code>${esc((workflow.workflow_file || "").split("/").pop() || "—")}</code></div>
+          <div class="hint">专属设置会写入端口 <b>${esc(options.portId)}</b> 的 <code>workflow_settings</code>，不影响其它端口。</div>
+        </div>
+        <div class="card studio-card">
+          <div class="card-head"><div class="card-title">${isLongForge ? "运行提示" : "参数提示"}</div></div>
+          <div class="hint">${isLongForge
+            ? "场景队列支持逐段生成；参考图/音频从 UPdream 请求进入时，会写入 LongForge Media Loader。Before / Bridge 等高级动作仍由 LongForge 画布执行。"
+            : "4 步最快，6 步平衡，8 步人脸最稳；RTX 超分和插帧由参数链路的 05 站点控制。"}</div>
+        </div>
+      </aside>
+    </div>
+    <div class="studio-actions">
+      <button class="btn primary" id="wf-save">保存专属设置</button>
+      <span class="hint" id="wf-save-hint">${settings.updated_at ? "上次保存：" + esc(settings.updated_at) : "尚未保存专属设置"}</span>
+    </div>`;
+
+  if (isLongForge) {
+    $("#lf-add-scene", view).addEventListener("click", () => {
+      const list = $("#lf-scenes", view);
+      list.insertAdjacentHTML("beforeend", h3SceneHtml({ name: `Scene ${list.children.length + 1}`, prompt: "" }, list.children.length));
+    });
+    $("#lf-scenes", view).addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-remove-scene]");
+      if (!btn) return;
+      const rows = $$(".lf-scene", $("#lf-scenes", view));
+      if (rows.length <= 1) return;
+      btn.closest(".lf-scene").remove();
+    });
+  }
+
+  $("#wf-save", view).addEventListener("click", async () => {
+    const button = $("#wf-save", view);
+    button.disabled = true;
+    try {
+      const next = { ...settings };
+      $$("#wf-form [data-wf-field]", view).forEach((input) => {
+        const key = input.dataset.wfField;
+        let value = input.value;
+        if (input.dataset.wfType === "number") {
+          value = input.value === "" ? "" : Number(input.value);
+        } else if (input.dataset.wfType === "boolean") {
+          value = input.checked;
+        }
+        next[key] = value;
+      });
+      if (isLongForge) {
+        next.scenes = $$("#lf-scenes .lf-scene", view).map((row, index) => ({
+          name: ($(".lf-scene-name", row)?.value || `Scene ${index + 1}`).trim(),
+          prompt: $(".lf-scene-prompt", row)?.value || "",
+        }));
+      }
+      next.updated_at = new Date().toISOString();
+      await api(`/ports/${options.portId}/workflow-settings`, { method: "POST", body: { settings: next } });
+      toast("专属设置已保存");
+      $("#wf-save-hint", view).textContent = "已保存，端口下次提交时生效";
+    } catch (err) {
+      toast(err.message || String(err), "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+async function renderUltraFast(view) {
+  return renderH3Studio(view, {
+    kind: "ultrafast",
+    workflowId: "comfyui_local_h3_ultrafast_v11",
+    portId: "8038",
+    title: "H3 UltraFast v11 专属设置",
+    desc: "C站 UltraFast True 4 Steps：4/6/8 步、H3 参考生视频、HD 音频；保存到这里只作用于 8038。",
+  });
+}
+
+async function renderLongForge(view) {
+  return renderH3Studio(view, {
+    kind: "longforge",
+    workflowId: "comfyui_local_h3_longforge",
+    portId: "8036",
+    title: "LongForge 长片工作台",
+    desc: "按场景写长片：每段一个场景提示词，LongForge 负责接缝、配对音频与导出；保存后由 8036 执行。",
+  });
 }
 
 function renderHelp(view) {
@@ -6048,7 +6815,7 @@ function renderHelp(view) {
     ["E_PORT_WF", "端口绑定的工作流不可用", "重新选择默认工作流"],
   ];
   view.innerHTML = `
-    <div class="diag-section-desc" style="margin-top:-4px">这里说明控制台的作用、七个页面的分工与完整配置流程；遇到错误时可对照末尾的错误码表排查。</div>
+    <div class="diag-section-desc" style="margin-top:-4px">这里说明控制台的作用、八个页面的分工与完整配置流程；遇到错误时可对照末尾的错误码表排查。</div>
     <div class="section-title">这是什么 <span class="line"></span></div>
     <div class="card">
       <div class="small muted">本机 HTTP 中转：UPdream 把生成请求发到业务端口，端口再翻译给本机 ComfyUI（免费、串行）、RunningHub 云端（计费、可并发）或本机 updream CLI。同一套代理代码跑多个端口，每个端口绑定一条工作流和一种协议（视频异步 / 图片同步）。</div>
@@ -6062,10 +6829,11 @@ function renderHelp(view) {
         <tr><td class="mono small">01 运行状态</td><td class="small muted">ComfyUI、LLM、RunningHub Key、Updream 路径与端口监听总览；启动/停止底座，自动探测 CLI 与客户端路径。</td></tr>
         <tr><td class="mono small">02 端口管理</td><td class="small muted">增删改端口、勾选本地/云端/CLI 后端、绑定工作流、设置提示词/超分/插帧、拖动排序；每行可直接跳「链路」。</td></tr>
         <tr><td class="mono small">03 参数链路</td><td class="small muted">核心页面：一个端口一条参数链路，调参数、接处理节点、维护提示词模板、管理三个工作流库、设置后处理。</td></tr>
-        <tr><td class="mono small">04 控制台</td><td class="small muted">ComfyUI、各业务端口与汇总日志，支持切换日志源、行数、自动刷新与复制。</td></tr>
-        <tr><td class="mono small">05 诊断</td><td class="small muted">健康总览、配置校验、端口健康表、原始诊断数据与 AI 诊断助手。</td></tr>
-        <tr><td class="mono small">06 备份迁移</td><td class="small muted">导出/导入生成资源（工作流、端口、模板、CLI、标准中间层、UPdream 模型模板）。</td></tr>
-        <tr><td class="mono small">07 帮助</td><td class="small muted">本页。</td></tr>
+        <tr><td class="mono small">04 算力共享</td><td class="small muted">公益性 P2P 算力共享：查看节点状态、加入/退出共享网络与贡献设置。</td></tr>
+        <tr><td class="mono small">05 控制台</td><td class="small muted">ComfyUI、各业务端口与汇总日志，支持切换日志源、行数、自动刷新与复制。</td></tr>
+        <tr><td class="mono small">06 诊断</td><td class="small muted">健康总览、配置校验、端口健康表、原始诊断数据与 AI 诊断助手。</td></tr>
+        <tr><td class="mono small">07 备份迁移</td><td class="small muted">导出/导入生成资源（工作流、端口、模板、CLI、标准中间层、UPdream 模型模板）；按工作流单独导出/导入参数链路文件。</td></tr>
+        <tr><td class="mono small">08 帮助</td><td class="small muted">本页。</td></tr>
       </tbody></table></div>
     </div>
     <div class="section-title">参数链路（03） <span class="line"></span></div>
@@ -6089,9 +6857,11 @@ function renderHelp(view) {
       <div class="small muted" style="margin-top:6px">诊断页先看健康总览（ComfyUI / 生成端口 / LLM / 配置校验），再看端口健康表和配置问题；底部可展开原始诊断 JSON。AI 诊断助手会带健康快照（可选最近日志），涉及重启/停止会二次确认。</div>
       <div class="small muted" style="margin-top:6px">LLM「测试连接」会做一次真实对话请求（不只看 /models）；失败时先检查 Key 与端点地址。</div>
     </div>
-    <div class="section-title">备份迁移（06） <span class="line"></span></div>
+    <div class="section-title">备份迁移与参数链路分享（07） <span class="line"></span></div>
     <div class="card">
-      <div class="small muted">备份用于在工作区之间迁移生成资源：勾选分类（工作流、CLI、端口、提示词模板、标准中间层、UPdream 模型模板）→ 先预览 → 下载 JSON；导入时先校验并预览新增/覆盖项，确认后才写入。关闭「覆盖」时已存在的条目会跳过，重复导入是安全的。</div>
+      <div class="small muted">整包迁移：勾选分类（工作流、CLI、端口、提示词模板、标准中间层、UPdream 模型模板）→ 先预览 → 下载 JSON；导入时先校验并预览新增/覆盖项，确认后才写入。关闭「覆盖」时已存在的条目会跳过，重复导入是安全的。</div>
+      <div class="small muted" style="margin-top:6px">单条链路：下方「参数链路（按工作流分享）」按工作流列出当前链路，点「导出链路」下载 <span class="mono">&lt;workflow_id&gt;.updream-chain.json</span>。文件包含端口配置、工作流定义与参数映射（比例/时长/分辨率/参考图等）、实际工作流文件、参数处理流水线、超分/插帧与回传契约，一个文件对应一条工作流，可直接分享或换机导入。</div>
+      <div class="small muted" style="margin-top:6px">导入链路：拖入文件后先预览工作流/端口/流水线状态，确认后一次写入工作流文件与注册表、创建链专属流水线 <span class="mono">chain_&lt;workflow_id&gt;_v1</span> 并绑定端口。端口冲突默认自动分配新端口（跳过 8099），也可改为覆盖；共享流水线不受影响。导入后到 UPdream 侧同步或选择该端口即可使用。</div>
     </div>
     <div class="section-title">当前端口 <span class="line"></span></div>
     <div class="diag-section-desc">来自「端口管理」的实时配置。增删改、拖动排序都在那里；视频 / 图片端口会自动分类。</div>

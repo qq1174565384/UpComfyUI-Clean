@@ -52,7 +52,12 @@ desktop.ini
 # ===== 开发/发布残留（不入库）=====
 PROGRESS.md
 ScreenShot_*.png
+_tmp_*.png
 _shots/
 backups/
 rules_history/
 workflows.json.lock
+
+# ===== P2P 登记中心部署缓存与本地二进制 =====
+p2p_registry/.wrangler/
+tools/cloudflared.exe

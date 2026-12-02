@@ -133,7 +133,9 @@ def main():
         time.sleep(1.2)
         try:
             settings = store.read().get("settings") or {}
-            if settings.get("auto_scan_on_start") is False:
+            # 默认不自动扫描；只允许在设置里显式开启，或用户在
+            # 「工作流库 → 探测新增工作流」手动触发，避免启动时自动建端口。
+            if settings.get("auto_scan_on_start") is not True:
                 return
             from updream_core import workflow_sync
             result = workflow_sync.scan(source="startup")
