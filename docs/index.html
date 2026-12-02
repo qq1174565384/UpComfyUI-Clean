@@ -325,6 +325,54 @@
   .download-side .link:hover{color:var(--cyan)}
   .sha{font-family:Consolas,monospace;font-size:9px;color:#4f6a80;text-align:center;line-height:1.6;word-break:break-all}
 
+  /* download sources */
+  .sources{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  .source-card{
+    padding:18px;border-radius:14px;border:1px solid var(--line);
+    background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,.012));
+    display:flex;flex-direction:column;gap:9px;
+    transition:transform .2s,border-color .2s;
+  }
+  .source-card:hover{transform:translateY(-3px);border-color:rgba(79,209,255,.2)}
+  .source-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .source-name{font-size:13px;font-weight:650}
+  .source-card p{margin:0;color:var(--muted);font-size:11.5px;line-height:1.7;flex:1}
+  .source-link{
+    display:inline-flex;align-items:center;gap:5px;color:var(--cyan);
+    font-size:11px;font-weight:600;margin-top:2px;
+  }
+  .source-link svg{width:12px;height:12px;transition:transform .2s}
+  .source-link:hover svg{transform:translate(2px,-2px)}
+  .history{
+    border:1px solid var(--line);border-radius:16px;overflow:hidden;
+    background:rgba(255,255,255,.018);
+  }
+  .history-row{
+    display:grid;grid-template-columns:116px 1fr 96px 116px;gap:16px;align-items:center;
+    padding:15px 18px;border-bottom:1px solid rgba(255,255,255,.055);
+  }
+  .history-row:last-child{border-bottom:0}
+  .history-row.current{background:rgba(79,209,255,.035)}
+  .history-ver{display:flex;align-items:center;gap:8px}
+  .history-ver strong{font-size:14px;letter-spacing:-.01em}
+  .history-notes{color:var(--muted);font-size:11.5px;line-height:1.65}
+  .history-date{font-family:Consolas,monospace;font-size:9.5px;color:var(--dim)}
+  .history-link{font-size:11px;font-weight:600;color:var(--cyan);text-align:right}
+  .history-link.muted{color:var(--dim);font-weight:500}
+  .install-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  .install-card{
+    padding:22px;border-radius:16px;border:1px solid var(--line);
+    background:linear-gradient(180deg,rgba(255,255,255,.026),rgba(255,255,255,.01));
+  }
+  .install-card h3{margin:0 0 12px;font-size:14px}
+  .install-card ol{margin:0;padding-left:18px;color:var(--muted);font-size:12px;line-height:1.9}
+  .install-card li{padding-left:2px}
+  .install-card code{
+    padding:2px 5px;border-radius:5px;font-family:Consolas,monospace;
+    font-size:10.5px;color:#a9e9ff;background:rgba(79,209,255,.06);
+    border:1px solid rgba(79,209,255,.1);
+  }
+
   /* faq */
   .faq-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
   details{
@@ -354,6 +402,9 @@
     .console{transform:none}
     .features{grid-template-columns:repeat(2,1fr)}
     .download-card{grid-template-columns:1fr}
+    .sources{grid-template-columns:repeat(2,1fr)}
+    .history-row{grid-template-columns:110px 1fr 90px}
+    .history-row .history-link{display:none}
   }
   @media (max-width:680px){
     .wrap,.nav-inner{width:calc(100% - 32px)}
@@ -362,6 +413,9 @@
     h1{font-size:40px}
     .actions .btn{width:100%}
     .features,.steps,.faq-grid{grid-template-columns:1fr}
+    .sources,.install-grid{grid-template-columns:1fr}
+    .history-row{grid-template-columns:1fr;gap:6px;padding:14px}
+    .history-date{order:3}
     .console-body{grid-template-columns:1fr}
     .console-side{display:none}
     .download-card{padding:24px}
@@ -389,6 +443,7 @@
       <a href="#features">功能</a>
       <a href="#start">快速开始</a>
       <a href="#download">下载</a>
+      <a href="#mirrors">镜像</a>
       <a class="nav-github" href="https://github.com/qq1174565384/UpComfyUI-Clean" target="_blank" rel="noopener">
         GitHub
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg>
@@ -573,14 +628,94 @@
           下载 ZIP
         </a>
         <a class="link" href="https://github.com/qq1174565384/UpComfyUI-Clean/releases">查看所有版本与更新说明</a>
+        <a class="link" href="#mirrors">国内镜像与加速</a>
         <div class="sha">SHA256 与更新日志见 Release 说明</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="mirrors" class="wrap">
+    <div class="section-head">
+      <span class="index">03 / DOWNLOAD SOURCES</span>
+      <h2>官方源与国内镜像</h2>
+      <p>安装包托管在 GitHub Releases。国内访问慢时，优先使用镜像页，或给 ZIP 直链加加速前缀。</p>
+    </div>
+    <div class="sources">
+      <article class="source-card">
+        <div class="source-top"><span class="source-name">GitHub Releases</span><span class="chip chip-green">官方</span></div>
+        <p>最新版本、完整更新日志与历史版本，优先推荐。</p>
+        <a class="source-link" href="https://github.com/qq1174565384/UpComfyUI-Clean/releases/latest" target="_blank" rel="noopener">打开官方下载页 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+      </article>
+      <article class="source-card">
+        <div class="source-top"><span class="source-name">KKGitHub 镜像</span><span class="chip chip-blue">国内</span></div>
+        <p>Releases 的国内网页镜像，可直接浏览版本并下载。</p>
+        <a class="source-link" href="https://kkgithub.com/qq1174565384/UpComfyUI-Clean/releases" target="_blank" rel="noopener">打开镜像站 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+      </article>
+      <article class="source-card">
+        <div class="source-top"><span class="source-name">ghfast.top</span><span class="chip chip-amber">文件加速</span></div>
+        <p>给具体 ZIP 直链加前缀，适合官方源下载很慢时。</p>
+        <a class="source-link" data-ghfast href="https://kkgithub.com/qq1174565384/UpComfyUI-Clean/releases" target="_blank" rel="noopener">加速下载最新 ZIP <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+      </article>
+      <article class="source-card">
+        <div class="source-top"><span class="source-name">ghproxy.net</span><span class="chip chip-amber">备用</span></div>
+        <p>另一条加速前缀，和 ghfast 二选一即可。</p>
+        <a class="source-link" data-ghproxy href="https://kkgithub.com/qq1174565384/UpComfyUI-Clean/releases" target="_blank" rel="noopener">加速下载最新 ZIP <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+      </article>
+    </div>
+    <div class="callout">
+      第三方镜像与加速服务可用性以实际为准；优先使用 GitHub 官方源，下载后请核对 Release 中的 SHA256。
+    </div>
+  </section>
+
+  <section id="history" class="wrap">
+    <div class="section-head">
+      <span class="index">04 / VERSION HISTORY</span>
+      <h2>版本历史</h2>
+    </div>
+    <div class="history">
+      <div class="history-row current">
+        <div class="history-ver"><strong>v0.1.9</strong><span class="chip chip-green">当前</span></div>
+        <div class="history-notes">共享算力多机重试与自动中转；参考图上限提升；模拟节点隔离；下载页与国内镜像。</div>
+        <div class="history-date">2026-12-02</div>
+        <a class="history-link" href="https://github.com/qq1174565384/UpComfyUI-Clean/releases/tag/v0.1.9" target="_blank" rel="noopener">下载</a>
+      </div>
+      <div class="history-row">
+        <div class="history-ver"><strong>v0.1.8</strong><span class="chip chip-blue">历史</span></div>
+        <div class="history-notes">固定 RTX 超分插帧、共享算力参考图完整获取、托盘共享开关。</div>
+        <div class="history-date">2026-12-02</div>
+        <span class="history-link muted">已被 v0.1.9 替代</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="install" class="wrap">
+    <div class="section-head">
+      <span class="index">05 / INSTALL &amp; UPGRADE</span>
+      <h2>安装与升级</h2>
+    </div>
+    <div class="install-grid">
+      <div class="install-card">
+        <h3>全新安装</h3>
+        <ol>
+          <li>下载 ZIP，解压到容量充足的目录。</li>
+          <li>双击 <code>UpComfyUI.exe</code>，等待托盘图标出现。</li>
+          <li>浏览器打开 <code>http://127.0.0.1:8010</code>，按向导配置 ComfyUI 与模型。</li>
+        </ol>
+      </div>
+      <div class="install-card">
+        <h3>从旧版升级</h3>
+        <ol>
+          <li>先在旧版「备份迁移」导出配置。</li>
+          <li>把新版解压到新目录，不要覆盖正在运行的旧目录。</li>
+          <li>启动新版后导入备份，确认端口与工作流正常。</li>
+        </ol>
       </div>
     </div>
   </section>
 
   <section class="wrap">
     <div class="section-head">
-      <span class="index">03 / FAQ</span>
+      <span class="index">06 / FAQ</span>
       <h2>开始前，可能会问</h2>
     </div>
     <div class="faq-grid">
@@ -639,6 +774,12 @@
       if (asset) {
         document.querySelectorAll("[data-download]").forEach(function (el) {
           el.href = asset.browser_download_url;
+        });
+        document.querySelectorAll("[data-ghfast]").forEach(function (el) {
+          el.href = "https://ghfast.top/" + asset.browser_download_url;
+        });
+        document.querySelectorAll("[data-ghproxy]").forEach(function (el) {
+          el.href = "https://ghproxy.net/" + asset.browser_download_url;
         });
         if (asset.size) {
           setText("[data-size]", "约 " + Math.max(1, Math.round(asset.size / 1024 / 1024)) + " MB");
