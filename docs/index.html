@@ -1,794 +1,489 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UpComfyUI · 创作控制台</title>
-<meta name="description" content="UpComfyUI 是面向 ComfyUI 的多端口创作控制台：工作流编排、参数链路、P2P 算力共享、备份迁移与托盘控制，解压即用。">
-<meta name="theme-color" content="#070b10">
-<meta property="og:title" content="UpComfyUI · 创作控制台">
-<meta property="og:description" content="多端口管理、参数链路、P2P 算力共享，一套控制台搞定。">
-<meta property="og:type" content="website">
-<style>
-  :root{
-    --bg:#070b10;
-    --panel:#0c131b;
-    --panel-2:#0f1822;
-    --line:rgba(255,255,255,.08);
-    --line-strong:rgba(255,255,255,.14);
-    --text:#e9f0f8;
-    --muted:#8fa2b7;
-    --dim:#63758a;
-    --cyan:#4fd1ff;
-    --violet:#8b5cf6;
-    --green:#3ddc97;
-    --amber:#ffc857;
-    --radius:18px;
-    --shadow:0 24px 70px rgba(0,0,0,.45);
-  }
-  *{box-sizing:border-box}
-  html{scroll-behavior:smooth}
-  body{
-    margin:0;
-    color:var(--text);
-    font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-    background:
-      radial-gradient(900px 620px at 82% -8%, rgba(79,209,255,.16), transparent 62%),
-      radial-gradient(760px 560px at 4% 18%, rgba(139,92,246,.14), transparent 62%),
-      var(--bg);
-    -webkit-font-smoothing:antialiased;
-    overflow-x:hidden;
-  }
-  body::before{
-    content:"";
-    position:fixed;
-    inset:0;
-    pointer-events:none;
-    z-index:-1;
-    background-image:
-      linear-gradient(rgba(255,255,255,.032) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255,255,255,.032) 1px, transparent 1px);
-    background-size:56px 56px;
-    mask-image:radial-gradient(ellipse 80% 70% at 50% 0%, #000 35%, transparent 78%);
-  }
-  a{color:inherit;text-decoration:none}
-  ::selection{background:rgba(79,209,255,.28)}
-  .wrap{width:min(1180px, calc(100% - 48px));margin:0 auto}
-
-  /* nav */
-  .nav{
-    position:sticky;top:0;z-index:20;
-    backdrop-filter:blur(18px);
-    background:rgba(7,11,16,.72);
-    border-bottom:1px solid rgba(255,255,255,.06);
-  }
-  .nav-inner{
-    height:68px;display:flex;align-items:center;justify-content:space-between;
-    width:min(1180px, calc(100% - 48px));margin:0 auto;
-  }
-  .brand{display:flex;align-items:center;gap:11px;font-weight:700;letter-spacing:-.01em}
-  .logo{
-    width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
-    background:linear-gradient(145deg, rgba(79,209,255,.22), rgba(139,92,246,.26));
-    border:1px solid rgba(79,209,255,.35);
-    box-shadow:0 0 24px rgba(79,209,255,.18);
-  }
-  .logo svg{width:21px;height:21px}
-  .brand-text{font-size:15px;line-height:1.1}
-  .brand-text small{display:block;font-size:10px;color:var(--dim);font-weight:500;letter-spacing:.14em;margin-top:3px}
-  .nav-links{display:flex;align-items:center;gap:26px;font-size:13px;color:var(--muted)}
-  .nav-links a{transition:color .2s}
-  .nav-links a:hover{color:var(--text)}
-  .nav-github{
-    display:inline-flex;align-items:center;gap:6px;
-    padding:8px 13px;border:1px solid var(--line-strong);border-radius:999px;
-    color:var(--text)!important;background:rgba(255,255,255,.03);
-  }
-  .nav-github svg{width:14px;height:14px}
-
-  /* hero */
-  .hero{
-    display:grid;grid-template-columns:1.04fr .96fr;gap:56px;align-items:center;
-    padding:86px 0 76px;
-  }
-  .eyebrow{
-    display:inline-flex;align-items:center;gap:8px;
-    font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--cyan);
-    border:1px solid rgba(79,209,255,.22);background:rgba(79,209,255,.06);
-    padding:7px 12px;border-radius:999px;margin-bottom:22px;
-  }
-  .pulse{
-    width:6px;height:6px;border-radius:50%;background:var(--green);
-    box-shadow:0 0 0 0 rgba(61,220,151,.6);animation:pulse 2.4s infinite;
-  }
-  @keyframes pulse{
-    0%{box-shadow:0 0 0 0 rgba(61,220,151,.55)}
-    70%{box-shadow:0 0 0 7px rgba(61,220,151,0)}
-    100%{box-shadow:0 0 0 0 rgba(61,220,151,0)}
-  }
-  h1{
-    margin:0 0 22px;font-size:clamp(40px,5.7vw,70px);line-height:1.03;
-    letter-spacing:-.04em;font-weight:750;
-  }
-  .gradient{
-    background:linear-gradient(100deg,var(--cyan) 5%,#9b8cff 55%,#e879f9 100%);
-    -webkit-background-clip:text;background-clip:text;color:transparent;
-    filter:drop-shadow(0 0 34px rgba(79,209,255,.18));
-  }
-  .lede{
-    margin:0 0 30px;max-width:520px;color:var(--muted);
-    font-size:16px;line-height:1.85;
-  }
-  .actions{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:24px}
-  .btn{
-    display:inline-flex;align-items:center;justify-content:center;gap:9px;
-    height:48px;padding:0 20px;border-radius:12px;font-size:14px;font-weight:600;
-    border:1px solid transparent;transition:transform .2s, box-shadow .2s, background .2s;
-    white-space:nowrap;
-  }
-  .btn:active{transform:translateY(1px)}
-  .btn.primary{
-    color:#04121a;
-    background:linear-gradient(100deg,#7ee7ff,#4fd1ff 45%,#8b9dff);
-    box-shadow:0 14px 38px rgba(79,209,255,.22), inset 0 1px 0 rgba(255,255,255,.45);
-  }
-  .btn.primary:hover{transform:translateY(-2px);box-shadow:0 18px 46px rgba(79,209,255,.32), inset 0 1px 0 rgba(255,255,255,.5)}
-  .btn.ghost{
-    color:var(--text);border-color:var(--line-strong);
-    background:rgba(255,255,255,.025);
-  }
-  .btn.ghost:hover{background:rgba(255,255,255,.06);transform:translateY(-2px)}
-  .btn svg{width:17px;height:17px}
-  .ver{
-    font-size:11px;font-weight:600;padding:3px 7px;border-radius:6px;
-    background:rgba(4,18,26,.14);color:#06212c;
-  }
-  .btn.ghost .ver{background:rgba(255,255,255,.08);color:var(--muted)}
-  .facts{
-    display:flex;flex-wrap:wrap;gap:8px 18px;margin:0;padding:0;list-style:none;
-    color:var(--dim);font-size:12px;
-  }
-  .facts li{display:flex;align-items:center;gap:7px}
-  .facts li::before{content:"";width:4px;height:4px;border-radius:50%;background:rgba(79,209,255,.55)}
-
-  /* console mock */
-  .console-wrap{position:relative;perspective:1400px}
-  .console{
-    position:relative;border-radius:16px;overflow:hidden;
-    border:1px solid rgba(255,255,255,.12);
-    background:linear-gradient(180deg,#0d1621,#080e15);
-    box-shadow:var(--shadow), 0 0 0 1px rgba(79,209,255,.05) inset;
-    transform:rotateY(-7deg) rotateX(3deg);
-    transition:transform .5s ease;
-  }
-  .console-wrap:hover .console{transform:rotateY(-2deg) rotateX(1deg) translateY(-4px)}
-  .console-glow{
-    position:absolute;inset:-30px -20px -40px;z-index:-1;filter:blur(40px);
-    background:radial-gradient(50% 55% at 55% 45%, rgba(79,209,255,.22), rgba(139,92,246,.12) 45%, transparent 75%);
-  }
-  .console-bar{
-    height:38px;display:flex;align-items:center;gap:10px;padding:0 13px;
-    border-bottom:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.025);
-  }
-  .dots{display:flex;gap:5px}
-  .dots i{width:7px;height:7px;border-radius:50%;background:#2a3a4b}
-  .dots i:first-child{background:#ff6b6b55}
-  .dots i:nth-child(2){background:#ffc85755}
-  .dots i:nth-child(3){background:#3ddc9755}
-  .console-title{font-size:10px;color:var(--dim);letter-spacing:.05em}
-  .console-url{margin-left:auto;font-family:Consolas,monospace;font-size:9px;color:#54718a}
-  .console-body{display:grid;grid-template-columns:132px 1fr;min-height:318px}
-  .console-side{
-    padding:12px 9px;border-right:1px solid rgba(255,255,255,.06);
-    background:rgba(0,0,0,.16);display:flex;flex-direction:column;gap:3px;
-  }
-  .side-item{
-    display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:7px;
-    color:#70859b;font-size:9px;
-  }
-  .side-item.active{color:#c5f2ff;background:rgba(79,209,255,.09);border:1px solid rgba(79,209,255,.14)}
-  .side-ico{width:7px;height:7px;border-radius:2px;background:currentColor;opacity:.5}
-  .side-item.active .side-ico{opacity:1;background:var(--cyan)}
-  .side-foot{
-    margin-top:auto;display:flex;align-items:center;gap:6px;padding:8px;
-    font-size:8px;color:#5f7a91;border-top:1px solid rgba(255,255,255,.06);
-  }
-  .status-dot{width:5px;height:5px;border-radius:50%;background:var(--green);box-shadow:0 0 8px rgba(61,220,151,.8)}
-  .console-main{padding:15px 16px}
-  .console-head{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:13px}
-  .kicker{font-size:7px;letter-spacing:.18em;color:#4d657b;margin-bottom:3px}
-  .console-h{font-size:14px;font-weight:650;letter-spacing:-.01em}
-  .chip{
-    display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;
-    font-size:7px;letter-spacing:.03em;white-space:nowrap;
-  }
-  .chip-green{color:#8cf0c4;background:rgba(61,220,151,.1);border:1px solid rgba(61,220,151,.2)}
-  .chip-blue{color:#9fe6ff;background:rgba(79,209,255,.09);border:1px solid rgba(79,209,255,.18)}
-  .chip-violet{color:#c9b8ff;background:rgba(139,92,246,.1);border:1px solid rgba(139,92,246,.2)}
-  .chip-amber{color:#ffdc94;background:rgba(255,200,87,.08);border:1px solid rgba(255,200,87,.18)}
-  .port-row{
-    display:grid;grid-template-columns:38px 1fr auto;gap:8px;align-items:center;
-    padding:9px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.055);
-    background:rgba(255,255,255,.018);margin-bottom:6px;
-  }
-  .port-row.hot{border-color:rgba(79,209,255,.22);background:rgba(79,209,255,.05)}
-  .port-id{font-family:Consolas,monospace;font-size:9px;color:#8fe5ff}
-  .port-name{font-size:9px;color:#a9bed1}
-  .port-name small{display:block;font-size:7px;color:#526a80;margin-top:2px}
-  .port-tail{display:flex;align-items:center;gap:5px}
-  .console-stats{
-    display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:11px;
-    padding-top:10px;border-top:1px solid rgba(255,255,255,.06);
-  }
-  .console-stats strong{display:block;font-size:12px;font-weight:650;color:#cfe9f8}
-  .console-stats span{font-size:7px;color:#526a80}
-
-  /* sections */
-  section{padding:76px 0}
-  .section-head{margin-bottom:34px}
-  .section-head .index{
-    display:inline-block;font-family:Consolas,monospace;font-size:10px;letter-spacing:.18em;
-    color:var(--cyan);margin-bottom:10px;
-  }
-  .section-head h2{
-    margin:0;font-size:clamp(28px,3.6vw,42px);letter-spacing:-.03em;line-height:1.15;font-weight:700;
-  }
-  .section-head p{margin:12px 0 0;color:var(--muted);font-size:14px;line-height:1.8;max-width:620px}
-  .features{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-  .card{
-    position:relative;padding:22px;border-radius:var(--radius);
-    border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.032),rgba(255,255,255,.012));
-    transition:transform .25s, border-color .25s, background .25s;
-    overflow:hidden;
-  }
-  .card::after{
-    content:"";position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .25s;
-    background:radial-gradient(360px 180px at 20% 0%, rgba(79,209,255,.1), transparent 70%);
-  }
-  .card:hover{transform:translateY(-4px);border-color:rgba(79,209,255,.22);background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.015))}
-  .card:hover::after{opacity:1}
-  .icon{
-    width:38px;height:38px;border-radius:10px;display:grid;place-items:center;margin-bottom:16px;
-    color:var(--cyan);background:rgba(79,209,255,.08);border:1px solid rgba(79,209,255,.16);
-  }
-  .icon svg{width:19px;height:19px}
-  .card:nth-child(2) .icon{color:#b8a6ff;background:rgba(139,92,246,.09);border-color:rgba(139,92,246,.18)}
-  .card:nth-child(3) .icon{color:#7ff0c2;background:rgba(61,220,151,.08);border-color:rgba(61,220,151,.16)}
-  .card:nth-child(5) .icon{color:#ffd98a;background:rgba(255,200,87,.07);border-color:rgba(255,200,87,.16)}
-  .card h3{margin:0 0 8px;font-size:15px;letter-spacing:-.01em}
-  .card p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.75}
-  .card .tagline{
-    display:inline-block;margin-top:14px;font-family:Consolas,monospace;
-    font-size:9px;color:#628097;letter-spacing:.04em;
-  }
-
-  /* steps */
-  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;counter-reset:step}
-  .step{
-    position:relative;padding:24px 22px 22px;border-radius:var(--radius);
-    border:1px solid var(--line);background:rgba(255,255,255,.02);
-  }
-  .step::before{
-    counter-increment:step;content:"0" counter(step);
-    font-family:Consolas,monospace;font-size:11px;color:var(--cyan);letter-spacing:.12em;
-  }
-  .step h3{margin:14px 0 8px;font-size:15px}
-  .step p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.75}
-  .step code{
-    display:inline-block;margin-top:12px;padding:6px 8px;border-radius:6px;
-    font-family:Consolas,monospace;font-size:10.5px;color:#a9e9ff;
-    background:rgba(79,209,255,.06);border:1px solid rgba(79,209,255,.12);
-    word-break:break-all;
-  }
-  .callout{
-    margin-top:14px;padding:14px 16px;border-radius:12px;
-    border:1px solid rgba(79,209,255,.13);background:rgba(79,209,255,.04);
-    color:#9fb9cb;font-size:12px;line-height:1.7;
-  }
-  .callout strong{color:#cfefff;font-weight:600}
-
-  /* download */
-  .download-card{
-    display:grid;grid-template-columns:1.15fr .85fr;gap:30px;align-items:center;
-    padding:34px;border-radius:24px;border:1px solid transparent;
-    background:
-      linear-gradient(180deg,#0d1722,#080e15) padding-box,
-      linear-gradient(120deg, rgba(79,209,255,.42), rgba(139,92,246,.3) 45%, rgba(255,255,255,.08)) border-box;
-    box-shadow:0 30px 80px rgba(0,0,0,.4);
-    position:relative;overflow:hidden;
-  }
-  .download-card::before{
-    content:"";position:absolute;width:420px;height:420px;right:-140px;top:-200px;
-    border-radius:50%;filter:blur(70px);
-    background:radial-gradient(circle, rgba(79,209,255,.2), transparent 65%);
-    pointer-events:none;
-  }
-  .badge{
-    display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;
-    font-size:10px;letter-spacing:.1em;color:#9fe9ff;
-    border:1px solid rgba(79,209,255,.22);background:rgba(79,209,255,.07);margin-bottom:14px;
-  }
-  .download-card h2{margin:0 0 10px;font-size:30px;letter-spacing:-.03em}
-  .download-card p{margin:0;color:var(--muted);font-size:13px;line-height:1.8;max-width:480px}
-  .checks{display:flex;flex-wrap:wrap;gap:8px 18px;margin:18px 0 0;padding:0;list-style:none;color:#8fa8ba;font-size:11.5px}
-  .checks li{display:flex;align-items:center;gap:6px}
-  .checks li::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--green);box-shadow:0 0 8px rgba(61,220,151,.6)}
-  .download-side{
-    position:relative;padding:22px;border-radius:16px;border:1px solid var(--line);
-    background:rgba(0,0,0,.22);display:flex;flex-direction:column;gap:12px;
-  }
-  .version-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-  .version-line strong{font-size:22px;letter-spacing:-.02em}
-  .version-line span{font-family:Consolas,monospace;font-size:10px;color:var(--dim)}
-  .download-side .btn{width:100%}
-  .download-side .link{text-align:center;font-size:11px;color:var(--muted)}
-  .download-side .link:hover{color:var(--cyan)}
-  .sha{font-family:Consolas,monospace;font-size:9px;color:#4f6a80;text-align:center;line-height:1.6;word-break:break-all}
-
-  /* download sources */
-  .sources{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
-  .source-card{
-    padding:18px;border-radius:14px;border:1px solid var(--line);
-    background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,.012));
-    display:flex;flex-direction:column;gap:9px;
-    transition:transform .2s,border-color .2s;
-  }
-  .source-card:hover{transform:translateY(-3px);border-color:rgba(79,209,255,.2)}
-  .source-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-  .source-name{font-size:13px;font-weight:650}
-  .source-card p{margin:0;color:var(--muted);font-size:11.5px;line-height:1.7;flex:1}
-  .source-link{
-    display:inline-flex;align-items:center;gap:5px;color:var(--cyan);
-    font-size:11px;font-weight:600;margin-top:2px;
-  }
-  .source-link svg{width:12px;height:12px;transition:transform .2s}
-  .source-link:hover svg{transform:translate(2px,-2px)}
-  .history{
-    border:1px solid var(--line);border-radius:16px;overflow:hidden;
-    background:rgba(255,255,255,.018);
-  }
-  .history-row{
-    display:grid;grid-template-columns:116px 1fr 96px 116px;gap:16px;align-items:center;
-    padding:15px 18px;border-bottom:1px solid rgba(255,255,255,.055);
-  }
-  .history-row:last-child{border-bottom:0}
-  .history-row.current{background:rgba(79,209,255,.035)}
-  .history-ver{display:flex;align-items:center;gap:8px}
-  .history-ver strong{font-size:14px;letter-spacing:-.01em}
-  .history-notes{color:var(--muted);font-size:11.5px;line-height:1.65}
-  .history-date{font-family:Consolas,monospace;font-size:9.5px;color:var(--dim)}
-  .history-link{font-size:11px;font-weight:600;color:var(--cyan);text-align:right}
-  .history-link.muted{color:var(--dim);font-weight:500}
-  .install-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
-  .install-card{
-    padding:22px;border-radius:16px;border:1px solid var(--line);
-    background:linear-gradient(180deg,rgba(255,255,255,.026),rgba(255,255,255,.01));
-  }
-  .install-card h3{margin:0 0 12px;font-size:14px}
-  .install-card ol{margin:0;padding-left:18px;color:var(--muted);font-size:12px;line-height:1.9}
-  .install-card li{padding-left:2px}
-  .install-card code{
-    padding:2px 5px;border-radius:5px;font-family:Consolas,monospace;
-    font-size:10.5px;color:#a9e9ff;background:rgba(79,209,255,.06);
-    border:1px solid rgba(79,209,255,.1);
-  }
-
-  /* faq */
-  .faq-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
-  details{
-    border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.018);
-    padding:0 16px;
-  }
-  details[open]{border-color:rgba(79,209,255,.18);background:rgba(79,209,255,.03)}
-  summary{
-    cursor:pointer;list-style:none;padding:15px 0;font-size:13px;font-weight:600;
-    display:flex;align-items:center;justify-content:space-between;gap:12px;
-  }
-  summary::-webkit-details-marker{display:none}
-  summary::after{content:"+";color:var(--dim);font-family:Consolas,monospace;font-size:15px;transition:transform .2s}
-  details[open] summary::after{transform:rotate(45deg);color:var(--cyan)}
-  details p{margin:0 0 15px;color:var(--muted);font-size:12px;line-height:1.8}
-
-  footer{
-    border-top:1px solid rgba(255,255,255,.06);
-    padding:30px 0 40px;color:var(--dim);font-size:11px;
-  }
-  .footer-inner{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
-  .footer-links{display:flex;gap:18px}
-  .footer-links a:hover{color:var(--text)}
-
-  @media (max-width:980px){
-    .hero{grid-template-columns:1fr;gap:46px;padding-top:64px}
-    .console{transform:none}
-    .features{grid-template-columns:repeat(2,1fr)}
-    .download-card{grid-template-columns:1fr}
-    .sources{grid-template-columns:repeat(2,1fr)}
-    .history-row{grid-template-columns:110px 1fr 90px}
-    .history-row .history-link{display:none}
-  }
-  @media (max-width:680px){
-    .wrap,.nav-inner{width:calc(100% - 32px)}
-    .nav-links a:not(.nav-github){display:none}
-    .hero{padding:48px 0 56px}
-    h1{font-size:40px}
-    .actions .btn{width:100%}
-    .features,.steps,.faq-grid{grid-template-columns:1fr}
-    .sources,.install-grid{grid-template-columns:1fr}
-    .history-row{grid-template-columns:1fr;gap:6px;padding:14px}
-    .history-date{order:3}
-    .console-body{grid-template-columns:1fr}
-    .console-side{display:none}
-    .download-card{padding:24px}
-    .download-card h2{font-size:26px}
-    section{padding:58px 0}
-  }
-  @media (prefers-reduced-motion:reduce){
-    *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
-  }
-</style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>UpComfyUI · 让 UPdream 接上本机每一块算力</title>
+<meta name="description" content="UpComfyUI 是 UPdream 的本地 HTTP 中转控制台：把生成请求同时接入本机 ComfyUI、RunningHub 云端与本机 updream CLI，统一端口、参数链路与提示词优化。">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
-<header class="nav">
+<div class="bg-glow"></div>
+<div class="grid-overlay"></div>
+
+<header class="nav" id="nav">
   <div class="nav-inner">
-    <a class="brand" href="#top" aria-label="UpComfyUI 首页">
-      <span class="logo" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="#9fe9ff" stroke-width="2.1" stroke-linecap="round">
-          <path d="M5 6v8a7 7 0 0 0 14 0V6"/>
-          <path d="M9 20h6"/>
-        </svg>
-      </span>
-      <span class="brand-text">UpComfyUI<small>创作控制台</small></span>
+    <a class="brand" href="index.html">
+      <img src="assets/logo.png" alt="UpComfyUI">
+      <span>UpComfyUI<small>UPDRECOMFY RELAY</small></span>
     </a>
-    <nav class="nav-links" aria-label="主导航">
-      <a href="#features">功能</a>
-      <a href="#start">快速开始</a>
-      <a href="#download">下载</a>
-      <a href="#mirrors">镜像</a>
-      <a class="nav-github" href="https://github.com/qq1174565384/UpComfyUI-Clean" target="_blank" rel="noopener">
-        GitHub
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg>
-      </a>
+    <button class="nav-toggle" id="navToggle" aria-label="打开菜单">☰</button>
+    <nav class="nav-links" id="navLinks">
+      <a href="#what">概览</a>
+      <a href="#features">能力</a>
+      <a href="#architecture">架构</a>
+      <a href="#ports">端口</a>
+      <a href="#quickstart">快速开始</a>
+      <a href="docs.html">文档</a>
+      <a class="nav-cta" href="downloads.html">获取软件</a>
     </nav>
   </div>
 </header>
 
-<main id="top">
-  <section class="hero wrap">
-    <div class="hero-copy">
-      <div class="eyebrow"><span class="pulse"></span> ComfyUI · 多端口 · P2P 算力共享</div>
-      <h1>把 ComfyUI 变成<br><span class="gradient">可分享的创作算力</span></h1>
-      <p class="lede">一个控制台管理端口、工作流、参数链路与算力共享。解压即用，自带运行时，不折腾环境。</p>
-      <div class="actions">
-        <a class="btn primary" data-download href="https://github.com/qq1174565384/UpComfyUI-Clean/releases">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-          下载最新版 <span class="ver" data-version>v0.1.9</span>
-        </a>
-        <a class="btn ghost" href="https://github.com/qq1174565384/UpComfyUI-Clean" target="_blank" rel="noopener">查看源码</a>
-      </div>
-      <ul class="facts">
-        <li>Windows 10/11 x64</li>
-        <li>免安装</li>
-        <li>自带 Python 运行时</li>
-        <li><span data-size>约 19 MB</span></li>
-      </ul>
-    </div>
-
-    <div class="console-wrap" aria-hidden="true">
-      <div class="console">
-        <div class="console-bar">
-          <span class="dots"><i></i><i></i><i></i></span>
-          <span class="console-title">UpComfyUI · 创作控制台</span>
-          <span class="console-url">127.0.0.1:8010</span>
+<main>
+  <!-- Hero -->
+  <section class="hero">
+    <div class="wrap hero-inner">
+      <div>
+        <div class="hero-badge"><b>v0.1.9</b> 已发布 · 2026-12-02</div>
+        <h1>让 UPdream<br>接上你本机的<span class="grad-text">每一块算力</span></h1>
+        <p class="lead">UpComfyUI 是 UPdream 客户端的本地 HTTP 中转控制台。一盒端口把请求分发给本机 ComfyUI、RunningHub 云端与本机 updream CLI，免费与计费自由切换，视频与图片协议一次对齐。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="downloads.html">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            查看版本与获取
+          </a>
+          <a class="btn btn-ghost" href="docs.html">查看使用文档</a>
         </div>
-        <div class="console-body">
-          <aside class="console-side">
-            <div class="side-item"><span class="side-ico"></span>总览</div>
-            <div class="side-item"><span class="side-ico"></span>端口管理</div>
-            <div class="side-item"><span class="side-ico"></span>参数处理</div>
-            <div class="side-item"><span class="side-ico"></span>算力共享</div>
-            <div class="side-item active"><span class="side-ico"></span>备份迁移</div>
-            <div class="side-foot"><span class="status-dot"></span> 服务运行中</div>
-          </aside>
-          <div class="console-main">
-            <div class="console-head">
-              <div>
-                <div class="kicker">PORT OVERVIEW</div>
-                <div class="console-h">端口总览</div>
-              </div>
-              <span class="chip chip-green">P2P 在线</span>
-            </div>
+        <div class="hero-meta">
+          <div class="stat"><b>12<em>个</em></b><span>可管理业务端口</span></div>
+          <div class="stat"><b>3<em>种</em></b><span>后端运行位置</span></div>
+          <div class="stat"><b>2<em>套</em></b><span>兼容协议</span></div>
+          <div class="stat"><b>1<em>个</em></b><span>8010 统一控制台</span></div>
+        </div>
+      </div>
+      <div class="hero-visual">
+        <div class="float-chip chip-a"><i class="dot"></i> ComfyUI 8188 已就绪</div>
+        <div class="term">
+          <div class="term-bar"><i></i><i></i><i></i><span>UpComfyUI.exe — 8010 控制台</span></div>
+          <div class="term-body">
+<div><span class="dim">[launcher]</span> <span class="ok">启动 UpComfyUI 控制台 ...</span></div>
+<div><span class="dim">[console ]</span> http://127.0.0.1:<span class="accent">8010</span>/ <span class="dim">已监听</span></div>
+<div><span class="dim">[comfyui ]</span> 127.0.0.1:8188 <span class="ok">connected</span></div>
+<div><span class="dim">[port    ]</span> <span class="pink">8000</span>  MinimaxH3 标准   <span class="dim">RunningHub · 视频</span></div>
+<div><span class="dim">[port    ]</span> <span class="pink">8002</span>  GPT-Image-2     <span class="dim">RunningHub · 图片</span></div>
+<div><span class="dim">[port    ]</span> <span class="pink">8004</span>  p-h3-image      <span class="dim">ComfyUI · 图片</span></div>
+<div><span class="dim">[port    ]</span> <span class="pink">8036</span>  H3 LongForge    <span class="dim">ComfyUI · 长片</span></div>
+<div><span class="dim">[port    ]</span> <span class="pink">8038</span>  H3 UltraFast    <span class="dim">ComfyUI · 视频</span></div>
+<div><span class="dim">[port    ]</span> <span class="pink">8008</span>  Seedance 2.5    <span class="dim">updream CLI</span></div>
+<div><span class="dim">[sync    ]</span> 端口已同步至 UPdream 客户端 <span class="ok">12/12</span></div>
+<div><span class="dim">[ready   ]</span> 生成请求就绪 <span class="term-cursor"></span></div>
+          </div>
+        </div>
+        <div class="float-chip chip-b"><i class="dot"></i> 云端口并发执行中</div>
+      </div>
+    </div>
+  </section>
 
-            <div class="port-row">
-              <span class="port-id">8012</span>
-              <span class="port-name">图片 · 本地<small>image_local_gen_v1</small></span>
-              <span class="port-tail"><span class="chip chip-green">运行中</span></span>
-            </div>
-            <div class="port-row">
-              <span class="port-id">8014</span>
-              <span class="port-name">视频 · 本地<small>video_local_v1</small></span>
-              <span class="port-tail"><span class="chip chip-green">运行中</span></span>
-            </div>
-            <div class="port-row">
-              <span class="port-id">8016</span>
-              <span class="port-name">视频 · 云端<small>video_cloud_v1</small></span>
-              <span class="port-tail"><span class="chip chip-violet">云端</span></span>
-            </div>
-            <div class="port-row hot">
-              <span class="port-id">8099</span>
-              <span class="port-name">共享算力 · P2P<small>Seedance 2.0 · 720p</small></span>
-              <span class="port-tail"><span class="chip chip-blue">共享中</span></span>
-            </div>
+  <!-- 是什么 -->
+  <section id="what" class="tight">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">What it is</div>
+        <h2 class="section-title">一个中转层，三种算力后端</h2>
+        <p class="section-sub">UPdream 客户端只认 HTTP。UpComfyUI 把客户端发来的请求翻译成各后端能听懂的语言：本机 ComfyUI 免费串行、RunningHub 云端计费并发、本机 updream CLI 直接调用。</p>
+      </div>
+      <div class="trio reveal">
+        <div class="card">
+          <span class="num">01 / CLIENT</span>
+          <h3>UPdream 只发 HTTP</h3>
+          <p>客户端把每一次生成提交到指定端口。端口与工作流的绑定关系不写死在代码里，全部由 8010 控制台维护。</p>
+        </div>
+        <div class="card">
+          <span class="num">02 / RELAY</span>
+          <h3>UpComfyUI 做翻译</h3>
+          <p>同一份中转代码跑多个端口，每个端口绑定一条工作流、一种协议：视频走异步轮询，图片走同步返回。</p>
+        </div>
+        <div class="card">
+          <span class="num">03 / BACKEND</span>
+          <h3>后端按需切换</h3>
+          <p>在「本地 / 云端 / CLI」之间行内切换。免费任务留在本机，追求速度或并发的任务交给云端。</p>
+        </div>
+      </div>
+    </div>
+  </section>
 
-            <div class="console-stats">
-              <div><strong>12</strong><span>在线机器</span></div>
-              <div><strong>1 + 2</strong><span>运行 / 排队</span></div>
-              <div><strong>28</strong><span>今日完成</span></div>
-            </div>
+  <!-- 架构 -->
+  <section id="architecture">
+    <div class="wrap">
+      <div class="center reveal">
+        <div class="eyebrow">Architecture</div>
+        <h2 class="section-title">请求是怎么走完全程的</h2>
+        <p class="section-sub">从 UPdream 客户端到最终出图出片，中间经过端口转发、参数处理、提示词优化、超分插帧，再回传结果。</p>
+      </div>
+      <div class="arch reveal">
+        <svg viewBox="0 0 1000 420" role="img" aria-label="UpComfyUI 架构图">
+          <defs>
+            <linearGradient id="gPink" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#ff9ec8"/><stop offset="100%" stop-color="#b79cff"/>
+            </linearGradient>
+            <linearGradient id="gLine" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#ff9ec8" stop-opacity="0.7"/>
+              <stop offset="100%" stop-color="#7fd8ff" stop-opacity="0.7"/>
+            </linearGradient>
+            <filter id="glow"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          </defs>
+
+          <!-- 左：客户端 -->
+          <rect x="20" y="86" width="196" height="150" rx="16" fill="rgba(255,255,255,0.035)" stroke="rgba(255,255,255,0.14)"/>
+          <text x="118" y="122" text-anchor="middle" fill="#f4efff" font-size="15" font-weight="600" font-family="Segoe UI, Microsoft YaHei">UPdream 客户端</text>
+          <text x="118" y="146" text-anchor="middle" fill="#8f86a6" font-size="11.5" font-family="Consolas">HTTP · 端口调用</text>
+          <rect x="52" y="166" width="132" height="42" rx="10" fill="rgba(255,158,200,0.09)" stroke="rgba(255,158,200,0.32)"/>
+          <text x="118" y="192" text-anchor="middle" fill="#ffc4dc" font-size="12" font-family="Consolas">127.0.0.1:8000+</text>
+
+          <!-- 箭头 1 -->
+          <line x1="220" y1="161" x2="318" y2="161" stroke="url(#gLine)" stroke-width="2" stroke-dasharray="7 6" filter="url(#glow)">
+            <animate attributeName="stroke-dashoffset" from="26" to="0" dur="1.1s" repeatCount="indefinite"/>
+          </line>
+          <polygon points="318,155 330,161 318,167" fill="#9fc8ff"/>
+          <text x="274" y="146" text-anchor="middle" fill="#8f86a6" font-size="10.5" font-family="Consolas">request</text>
+
+          <!-- 中：UpComfyUI -->
+          <rect x="334" y="56" width="300" height="272" rx="20" fill="rgba(183,156,255,0.07)" stroke="rgba(183,156,255,0.4)" stroke-width="1.4"/>
+          <text x="484" y="92" text-anchor="middle" fill="#f4efff" font-size="17" font-weight="700" font-family="Segoe UI, Microsoft YaHei">UpComfyUI 中转</text>
+          <text x="484" y="113" text-anchor="middle" fill="#8f86a6" font-size="11" font-family="Consolas">proxy · ports · pipeline</text>
+
+          <g font-family="Consolas" font-size="11">
+            <rect x="356" y="132" width="120" height="34" rx="9" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.14)"/>
+            <text x="416" y="153" text-anchor="middle" fill="#d9d2ea">端口管理</text>
+            <rect x="490" y="132" width="120" height="34" rx="9" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.14)"/>
+            <text x="550" y="153" text-anchor="middle" fill="#d9d2ea">参数链路</text>
+            <rect x="356" y="178" width="120" height="34" rx="9" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.14)"/>
+            <text x="416" y="199" text-anchor="middle" fill="#d9d2ea">提示词优化</text>
+            <rect x="490" y="178" width="120" height="34" rx="9" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.14)"/>
+            <text x="550" y="199" text-anchor="middle" fill="#d9d2ea">超分 / 插帧</text>
+            <rect x="356" y="224" width="254" height="34" rx="9" fill="rgba(127,216,255,0.07)" stroke="rgba(127,216,255,0.28)"/>
+            <text x="483" y="245" text-anchor="middle" fill="#a9e3ff">MCP Server · Agent 直连</text>
+          </g>
+
+          <!-- 8010 控制台 -->
+          <rect x="356" y="272" width="254" height="36" rx="10" fill="rgba(255,158,200,0.08)" stroke="rgba(255,158,200,0.3)"/>
+          <text x="483" y="295" text-anchor="middle" fill="#ffc4dc" font-size="11.5" font-family="Consolas">8010 统一控制台</text>
+
+          <!-- 箭头 2 -->
+          <line x1="634" y1="130" x2="726" y2="96" stroke="url(#gLine)" stroke-width="2" stroke-dasharray="7 6">
+            <animate attributeName="stroke-dashoffset" from="26" to="0" dur="1.2s" repeatCount="indefinite"/>
+          </line>
+          <polygon points="720,88 734,92 724,102" fill="#9fc8ff"/>
+          <line x1="634" y1="192" x2="726" y2="192" stroke="url(#gLine)" stroke-width="2" stroke-dasharray="7 6">
+            <animate attributeName="stroke-dashoffset" from="26" to="0" dur="1.2s" repeatCount="indefinite"/>
+          </line>
+          <polygon points="720,186 734,192 720,198" fill="#9fc8ff"/>
+          <line x1="634" y1="256" x2="726" y2="288" stroke="url(#gLine)" stroke-width="2" stroke-dasharray="7 6">
+            <animate attributeName="stroke-dashoffset" from="26" to="0" dur="1.2s" repeatCount="indefinite"/>
+          </line>
+          <polygon points="724,280 734,292 720,296" fill="#9fc8ff"/>
+
+          <!-- 右：三个后端 -->
+          <g>
+            <rect x="736" y="62" width="244" height="66" rx="14" fill="rgba(127,227,176,0.07)" stroke="rgba(127,227,176,0.3)"/>
+            <text x="858" y="90" text-anchor="middle" fill="#a8f0cd" font-size="14" font-weight="600" font-family="Segoe UI, Microsoft YaHei">本机 ComfyUI</text>
+            <text x="858" y="111" text-anchor="middle" fill="#8f86a6" font-size="11" font-family="Consolas">免费 · 串行 · 8188</text>
+
+            <rect x="736" y="159" width="244" height="66" rx="14" fill="rgba(255,208,138,0.07)" stroke="rgba(255,208,138,0.3)"/>
+            <text x="858" y="187" text-anchor="middle" fill="#ffd8a3" font-size="14" font-weight="600" font-family="Segoe UI, Microsoft YaHei">RunningHub 云端</text>
+            <text x="858" y="208" text-anchor="middle" fill="#8f86a6" font-size="11" font-family="Consolas">计费 · 可并发 · API Key</text>
+
+            <rect x="736" y="256" width="244" height="66" rx="14" fill="rgba(127,216,255,0.07)" stroke="rgba(127,216,255,0.3)"/>
+            <text x="858" y="284" text-anchor="middle" fill="#a9e3ff" font-size="14" font-weight="600" font-family="Segoe UI, Microsoft YaHei">本机 updream CLI</text>
+            <text x="858" y="305" text-anchor="middle" fill="#8f86a6" font-size="11" font-family="Consolas">Wan 3.0 · Seedance 草稿</text>
+          </g>
+
+          <!-- 回传 -->
+          <path d="M736 330 C 660 372, 300 372, 206 244" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="1.6" stroke-dasharray="5 7"/>
+          <polygon points="202,252 204,238 214,248" fill="#8f86a6"/>
+          <text x="470" y="392" text-anchor="middle" fill="#6f6885" font-size="10.5" font-family="Consolas">result URL · 回传客户端</text>
+        </svg>
+        <div class="arch-legend">
+          <span><i class="lg-pink"></i> 客户端 / 控制台</span>
+          <span><i class="lg-violet"></i> 中转核心</span>
+          <span><i class="lg-green"></i> 本地免费算力</span>
+          <span><i class="lg-cyan"></i> CLI 通道</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 能力 -->
+  <section id="features">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Capabilities</div>
+        <h2 class="section-title">不只是转发，是一整套控制台</h2>
+        <p class="section-sub">端口、参数链路、提示词模板、工作流库、超分插帧、长片队列、算力共享、诊断与备份，都收在同一个 8010 页面里。</p>
+      </div>
+      <div class="feature-grid reveal">
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#ff9ec8" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          </div>
+          <h3>端口管理</h3>
+          <p>一行一个端口，行内直接改后端、工作流、名称与启停；拖动排序，状态点实时显示在线情况，一次同步到 UPdream 客户端。</p>
+          <span class="feature-tag">02 端口管理 · 本地 / 云端 / CLI</span>
+        </div>
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#b79cff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h13"/><circle cx="18" cy="12" r="2.2"/><circle cx="19" cy="17" r="2.2"/></svg>
+          </div>
+          <h3>参数链路</h3>
+          <p>每个参数项一张卡：UPdream 参数 → 处理节点 → ComfyUI 字段，三段带连线。比例默认、时长钳制、参考图上限等处理规则按端口保存。</p>
+          <span class="feature-tag">03 参数链路 · 六段运行位置带</span>
+        </div>
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#7fd8ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 15.5l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z"/></svg>
+          </div>
+          <h3>提示词优化</h3>
+          <p>按端口开启 LLM 优化，模板在控制台维护。支持 RunningHub 云端 LLM、LM Studio 与 ComfyUI 本地 LLM，失败自动回退原文，不影响出图。</p>
+          <span class="feature-tag">03 提示词优化 · 多引擎回退</span>
+        </div>
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#7fe3b0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2.5"/><path d="M8 21h8M12 18v3M8 9h8M8 12.5h5"/></svg>
+          </div>
+          <h3>长片工作台</h3>
+          <p>LongForge 场景队列：逐段维护提示词、参考图与音频，统一采样并导出，由 8036 长片端口执行，适合多场景连续叙事。</p>
+          <span class="feature-tag">08 长片工作台 · LongForge v7.9</span>
+        </div>
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#ffd08a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg>
+          </div>
+          <h3>H3 极速设置</h3>
+          <p>UltraFast v11 的模型、步数、Sigma、参考图与 RTX 预览集中管理，保存后由 8038 端口执行，本地出片更快。</p>
+          <span class="feature-tag">09 H3 极速设置 · 4/6/8 步</span>
+        </div>
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#b79cff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-4.6-7-10a7 7 0 0114 0c0 5.4-7 10-7 10z"/><circle cx="12" cy="11" r="2.6"/></svg>
+          </div>
+          <h3>算力共享</h3>
+          <p>公益性 P2P 算力共享：查看节点状态，按贡献设置加入或退出共享网络，把闲置算力接进社区池。</p>
+          <span class="feature-tag">04 算力共享 · P2P</span>
+        </div>
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#7fd8ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-7 4 14 2.5-7H21"/></svg>
+          </div>
+          <h3>诊断与日志</h3>
+          <p>健康总览、配置问题、端口健康表与原始诊断 JSON，配合 AI 诊断助手，日志支持行数控制、自动刷新与一键复制。</p>
+          <span class="feature-tag">05 控制台 · 06 诊断</span>
+        </div>
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#7fe3b0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-3.2-6.9"/><path d="M21 3v6h-6"/></svg>
+          </div>
+          <h3>备份与迁移</h3>
+          <p>一键导出 / 导入生成资源 bundle，工作流、端口与配置随包迁移，换机或多人协作时减少重复配置。</p>
+          <span class="feature-tag">07 备份迁移 · bundle</span>
+        </div>
+        <div class="card wide">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#ff9ec8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 9l3 3-3 3M13 15h4"/></svg>
+          </div>
+          <h3>MCP Server · 让 Agent 直接调用</h3>
+          <p>内置 <code style="font-family:var(--mono);font-size:13px;color:#a9e3ff">mcp_server.py</code>，Agent 通过 MCP 自动启动或复用代理端口，再调用出图、出片工具。项目里附带中文 Agent 操作说明与完整接口文档，接手即用。</p>
+          <span class="feature-tag">MCP · updream_info / updream_status / submit_video</span>
+        </div>
+        <div class="card">
+          <div class="icon-tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#ffd08a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          </div>
+          <h3>一键启动</h3>
+          <p>双击 UpComfyUI.exe 拉起控制台、ComfyUI 与全部已启用端口，自动打开浏览器；托盘菜单可整体重启，改完后端即刻生效。</p>
+          <span class="feature-tag">launcher · start_all.bat</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 端口 -->
+  <section id="ports">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Ports</div>
+        <h2 class="section-title">当前端口矩阵</h2>
+        <p class="section-sub">同一份中转代码通过 <code style="font-family:var(--mono);font-size:13px;color:#a9e3ff">--port</code> 启动多个端口，每个端口绑定一条工作流。下表是 v0.1.9 的配置快照，增删改以 8010「02 端口管理」为准。</p>
+      </div>
+      <div class="table-shell reveal">
+        <div class="table-toolbar">
+          <span class="pill on">12 个端口</span>
+          <span class="pill local">本地 ComfyUI</span>
+          <span class="pill cloud">RunningHub 云端</span>
+          <span class="pill cli">updream CLI</span>
+        </div>
+        <div class="table-scroll">
+          <table class="ports">
+            <thead>
+              <tr><th>端口</th><th>名称</th><th>后端</th><th>类型</th><th>协议</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>8000</code></td><td>MinimaxH3 标准 25 步</td><td><span class="pill cloud">RunningHub</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8002</code></td><td>GPT-Image-2 低价版</td><td><span class="pill cloud">RunningHub</span></td><td>图片</td><td>OpenAI Images · 同步</td></tr>
+              <tr><td><code>8004</code></td><td>p-h3-image 文生图</td><td><span class="pill local">ComfyUI</span></td><td>图片</td><td>OpenAI Images · 同步</td></tr>
+              <tr><td><code>8034</code></td><td>p-h3-image 图片编辑</td><td><span class="pill local">ComfyUI</span></td><td>图片</td><td>OpenAI Images · 同步</td></tr>
+              <tr><td><code>8012</code></td><td>Qwen Image 2.1 Turbo 无审查</td><td><span class="pill local">ComfyUI</span></td><td>图片</td><td>OpenAI Images · 同步</td></tr>
+              <tr><td><code>8014</code></td><td>本地 H3 UltraFast v80</td><td><span class="pill local">ComfyUI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8032</code></td><td>H3 极速 4 步 v11</td><td><span class="pill local">ComfyUI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8036</code></td><td>H3 LongForge v7.9 长片</td><td><span class="pill local">ComfyUI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8038</code></td><td>H3 UltraFast v11 4 步</td><td><span class="pill local">ComfyUI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8030</code></td><td>Wan 3.0</td><td><span class="pill cli">updream CLI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8024</code></td><td>Wan 3.0</td><td><span class="pill cli">updream CLI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+              <tr><td><code>8008</code></td><td>Seedance 2.5 草稿</td><td><span class="pill cli">updream CLI</span></td><td>视频</td><td>Seedance 兼容 · 异步</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="small-note reveal">提示：8004 只做文生图，8034 只做图片编辑（必须带参考图）；图片端口支持一次生成 1–10 张，视频端口按协议固定 1 条。</p>
+    </div>
+  </section>
+
+  <!-- 快速开始 -->
+  <section id="quickstart">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Quick start</div>
+        <h2 class="section-title">四步开始出第一张图</h2>
+        <p class="section-sub">获取发布包后解压即用，不需要单独装 Python 环境。本地出片前请确认 ComfyUI 已在 8188 启动。</p>
+      </div>
+      <div class="steps reveal">
+        <div class="step">
+          <h3>解压到本地</h3>
+          <p>解压发布包到任意非中文路径目录，保留完整目录结构。</p>
+          <div class="cmd-line">UpComfyUI_Clean_v0.1.9/</div>
+        </div>
+        <div class="step">
+          <h3>双击启动器</h3>
+          <p>UpComfyUI.exe 会拉起控制台、ComfyUI 与已启用端口，并自动打开浏览器。</p>
+          <div class="cmd-line">UpComfyUI.exe</div>
+        </div>
+        <div class="step">
+          <h3>完成首次配置</h3>
+          <p>在「01 运行状态」按卡片填写 ComfyUI 地址、LLM 服务与 UPdream 路径，保存并测试连接。</p>
+          <div class="cmd-line">http://127.0.0.1:8010/</div>
+        </div>
+        <div class="step">
+          <h3>同步端口到客户端</h3>
+          <p>在「02 端口管理」确认绑定，点「导入到 UPdream」或「同步到 UPdream」，在生成页选中渠道即可。</p>
+          <div class="cmd-line">导入 / 同步 → UPdream</div>
+        </div>
+      </div>
+
+      <div class="split" style="margin-top:70px">
+        <div class="reveal">
+          <div class="eyebrow">For agents</div>
+          <h2 class="section-title" style="font-size:clamp(24px,2.6vw,32px)">也让 AI Agent 直接接管</h2>
+          <p style="color:var(--muted)">把项目内的 <b style="color:var(--text)">mcp_server.py</b> 配成 MCP 服务，Agent 启动后即可自动管理端口、查询状态并提交生成任务。真实 API Key 只放在环境变量里。</p>
+          <ul class="checklist">
+            <li><b>自动端口管理</b> · 首次调用时自动启动缺失的代理端口</li>
+            <li><b>状态可查</b> · updream_status 一次返回端口与 ComfyUI 健康度</li>
+            <li><b>文档齐全</b> · AGENTS.md + agent使用帮助.md 中文说明</li>
+          </ul>
+          <a class="btn btn-ghost btn-sm" href="docs.html#mcp">查看 MCP 配置</a>
+        </div>
+        <div class="reveal">
+          <div class="codeblock">
+            <div class="codeblock-head"><span>mcp_config.json</span><button class="copy-btn" data-copy="mcp">复制</button></div>
+            <pre id="mcpCode">{
+  "mcpServers": {
+    "updream-comfyui": {
+      "command": "&lt;项目根&gt;\\ComfyUI_windows_portable\\python_embeded\\python.exe",
+      "args": ["&lt;项目根&gt;\\mcp_server.py"],
+      "env": {
+        "RUNNINGHUB_API_KEY": "&lt;你的 Key&gt;"
+      }
+    }
+  }
+}</pre>
           </div>
         </div>
       </div>
-      <div class="console-glow"></div>
     </div>
   </section>
 
-  <section id="features" class="wrap">
-    <div class="section-head">
-      <span class="index">01 / FEATURES</span>
-      <h2>一个控制台，管住所有创作端口</h2>
-      <p>端口、工作流、参数、算力，原本散落在各处的配置，收进同一块面板。</p>
-    </div>
-    <div class="features">
-      <article class="card">
-        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-        <h3>多端口编排</h3>
-        <p>每个端口独立绑定工作流与协议，图片、视频、本地、云端并行运行，互不打扰。</p>
-        <span class="tagline">8010 · 8012 · 8014 · 8016</span>
-      </article>
-      <article class="card">
-        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="17" r="2"/></svg></div>
-        <h3>参数链路</h3>
-        <p>比例、时长、分辨率、参考图统一解析，按工作流导出可分享的链路文件。</p>
-        <span class="tagline">.updream-chain.json</span>
-      </article>
-      <article class="card">
-        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 12h3.5a3 3 0 0 0 3-3V8.5M8.5 12h3.5a3 3 0 0 1 3 3v.5"/></svg></div>
-        <h3>P2P 算力共享</h3>
-        <p>同一房间自动发现，直连优先、失败自动中转；共享与索取保持等价交换。</p>
-        <span class="tagline">LAN + MQTT + Relay</span>
-      </article>
-      <article class="card">
-        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a2 2 0 0 1 2-2h3M20 8V5a2 2 0 0 0-2-2h-3M4 16v3a2 2 0 0 0 2 2h3M20 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 12h8"/></svg></div>
-        <h3>备份迁移</h3>
-        <p>工作流、流水线、端口配置一键打包；换机或分享时按链路粒度导入。</p>
-        <span class="tagline">Export · Import · Bundle</span>
-      </article>
-      <article class="card">
-        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/><path d="M8 11h3l2-3 2 5 1-2h2"/></svg></div>
-        <h3>托盘控制</h3>
-        <p>打开控制台、开关共享算力、清理显存，不用来回找窗口。</p>
-        <span class="tagline">Tray · Quick Actions</span>
-      </article>
-      <article class="card">
-        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4.5 7.8 7.5 4.2 7.5-4.2M12 12v9"/></svg></div>
-        <h3>免安装运行时</h3>
-        <p>自带 Python 运行时，解压即用，不污染系统环境，也不要求预装依赖。</p>
-        <span class="tagline">Portable · Zero Setup</span>
-      </article>
-    </div>
-  </section>
-
-  <section id="start" class="wrap">
-    <div class="section-head">
-      <span class="index">02 / QUICK START</span>
-      <h2>下载、解压、双击，三步开跑</h2>
-      <p>不需要命令行，不需要配置 Python 环境。</p>
-    </div>
-    <div class="steps">
-      <div class="step">
-        <h3>下载并解压</h3>
-        <p>从 Releases 下载最新 ZIP，解压到容量充足的目录，路径尽量不要包含特殊字符。</p>
-        <code>UpComfyUI_Clean_vX.Y.Z.zip</code>
+  <!-- FAQ -->
+  <section id="faq">
+    <div class="wrap">
+      <div class="center reveal">
+        <div class="eyebrow">FAQ</div>
+        <h2 class="section-title">常见问题</h2>
+        <p class="section-sub">第一次上手最容易遇到的几个问题。</p>
       </div>
-      <div class="step">
-        <h3>启动程序</h3>
-        <p>双击 <code style="margin:0;padding:2px 5px">UpComfyUI.exe</code>，托盘出现图标即表示服务已就绪。</p>
-        <p style="margin-top:10px">首次启动会自动准备运行时和端口。</p>
-      </div>
-      <div class="step">
-        <h3>打开控制台</h3>
-        <p>浏览器访问本机控制台，开始配置端口、工作流和算力共享。</p>
-        <code>http://127.0.0.1:8010</code>
-      </div>
-    </div>
-    <div class="callout">
-      <strong>生成任务需要本机 ComfyUI 与 NVIDIA 显卡。</strong> 只测试控制台、端口和 P2P 发现时，没有独显也能启动。
-    </div>
-  </section>
-
-  <section id="download" class="wrap">
-    <div class="download-card">
-      <div>
-        <span class="badge">LATEST BUILD</span>
-        <h2>UpComfyUI Clean</h2>
-        <p>干净发行版：不含个人端口、工作流和密钥，只保留内置模板与运行时。适合新机器首次安装，也适合直接分享给朋友。</p>
-        <ul class="checks">
-          <li>内置 Python 运行时</li>
-          <li>0 端口 / 0 工作流初始配置</li>
-          <li>Windows 10/11 x64</li>
-          <li>解压即用</li>
-        </ul>
-      </div>
-      <div class="download-side">
-        <div class="version-line">
-          <strong data-version>v0.1.9</strong>
-          <span data-size>约 19 MB</span>
+      <div class="faq reveal">
+        <div class="faq-item">
+          <button class="faq-q">UpComfyUI 是独立生成软件吗？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">不是。它是 UPdream 客户端的本地中转服务。软件本体叫 UpComfyUI（启动器 UpComfyUI.exe），对接的桌面客户端仍叫 UPdream。真正的生成能力来自本机 ComfyUI、RunningHub 云端或本机 updream CLI。</div></div>
         </div>
-        <a class="btn primary" data-download href="https://github.com/qq1174565384/UpComfyUI-Clean/releases">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-          下载 ZIP
-        </a>
-        <a class="link" href="https://github.com/qq1174565384/UpComfyUI-Clean/releases">查看所有版本与更新说明</a>
-        <a class="link" href="#mirrors">国内镜像与加速</a>
-        <div class="sha">SHA256 与更新日志见 Release 说明</div>
+        <div class="faq-item">
+          <button class="faq-q">只跑本地，需要 RunningHub Key 吗？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">不需要。只有云端端口需要真实 Key；只做本地测试时，云端渠道可以随便填一个非空值（例如 local）。请不要把真实 Key 写进 <code>workflows.json</code>、脚本或日志。</div></div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-q">端口号是固定的吗？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">不是。端口不写死在代码里，全部由 <code>workflows.json</code> 的 ports 决定，可以在 8010「02 端口管理」增删改、拖动排序、启停。文档里的端口表只是当前配置快照。</div></div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-q">启动后页面打不开怎么办？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">先确认 8010 端口没有被其他程序占用，并耐心等待首次启动（ComfyUI 首次加载约 30–60 秒）。仍无法访问时，查看「05 控制台」日志或 <code>start_updream_console.bat</code> 的报错；也可以用托盘菜单「重新启动」重建全部服务。</div></div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-q">视频和图片接口有什么区别？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">视频端口兼容 Seedance 异步协议：提交拿 id → 轮询 → 成功后取 URL；图片端口兼容 OpenAI Images 同步协议，请求后直接返回 URL。图片端口一次可生成 1–10 张，云端按张计费。</div></div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-q">需要什么系统环境？<span class="plus"></span></button>
+          <div class="faq-a"><div class="faq-a-inner">Windows 桌面环境，建议搭配 NVIDIA 显卡运行本地 ComfyUI。启动器自带便携运行时，无需单独安装 Python；本地出片需要 ComfyUI 的 8188 服务处于运行状态。</div></div>
+        </div>
       </div>
     </div>
   </section>
 
-  <section id="mirrors" class="wrap">
-    <div class="section-head">
-      <span class="index">03 / DOWNLOAD SOURCES</span>
-      <h2>官方源与国内镜像</h2>
-      <p>安装包托管在 GitHub Releases。国内访问慢时，优先使用镜像页，或给 ZIP 直链加加速前缀。</p>
-    </div>
-    <div class="sources">
-      <article class="source-card">
-        <div class="source-top"><span class="source-name">GitHub Releases</span><span class="chip chip-green">官方</span></div>
-        <p>最新版本、完整更新日志与历史版本，优先推荐。</p>
-        <a class="source-link" href="https://github.com/qq1174565384/UpComfyUI-Clean/releases/latest" target="_blank" rel="noopener">打开官方下载页 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
-      </article>
-      <article class="source-card">
-        <div class="source-top"><span class="source-name">KKGitHub 镜像</span><span class="chip chip-blue">国内</span></div>
-        <p>Releases 的国内网页镜像，可直接浏览版本并下载。</p>
-        <a class="source-link" href="https://kkgithub.com/qq1174565384/UpComfyUI-Clean/releases" target="_blank" rel="noopener">打开镜像站 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
-      </article>
-      <article class="source-card">
-        <div class="source-top"><span class="source-name">ghfast.top</span><span class="chip chip-amber">文件加速</span></div>
-        <p>给具体 ZIP 直链加前缀，适合官方源下载很慢时。</p>
-        <a class="source-link" data-ghfast href="https://kkgithub.com/qq1174565384/UpComfyUI-Clean/releases" target="_blank" rel="noopener">加速下载最新 ZIP <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
-      </article>
-      <article class="source-card">
-        <div class="source-top"><span class="source-name">ghproxy.net</span><span class="chip chip-amber">备用</span></div>
-        <p>另一条加速前缀，和 ghfast 二选一即可。</p>
-        <a class="source-link" data-ghproxy href="https://kkgithub.com/qq1174565384/UpComfyUI-Clean/releases" target="_blank" rel="noopener">加速下载最新 ZIP <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
-      </article>
-    </div>
-    <div class="callout">
-      第三方镜像与加速服务可用性以实际为准；优先使用 GitHub 官方源，下载后请核对 Release 中的 SHA256。
-    </div>
-  </section>
-
-  <section id="history" class="wrap">
-    <div class="section-head">
-      <span class="index">04 / VERSION HISTORY</span>
-      <h2>版本历史</h2>
-    </div>
-    <div class="history">
-      <div class="history-row current">
-        <div class="history-ver"><strong>v0.1.9</strong><span class="chip chip-green">当前</span></div>
-        <div class="history-notes">共享算力多机重试与自动中转；参考图上限提升；模拟节点隔离；下载页与国内镜像。</div>
-        <div class="history-date">2026-12-02</div>
-        <a class="history-link" href="https://github.com/qq1174565384/UpComfyUI-Clean/releases/tag/v0.1.9" target="_blank" rel="noopener">下载</a>
+  <!-- CTA -->
+  <section class="tight">
+    <div class="wrap">
+      <div class="cta-band reveal">
+        <h2>把你的算力接进来</h2>
+        <p>下载最新版 UpComfyUI，十分钟内跑通第一条本地与云端并行的生成链路。</p>
+        <a class="btn btn-primary" href="downloads.html">查看版本与获取</a>
       </div>
-      <div class="history-row">
-        <div class="history-ver"><strong>v0.1.8</strong><span class="chip chip-blue">历史</span></div>
-        <div class="history-notes">固定 RTX 超分插帧、共享算力参考图完整获取、托盘共享开关。</div>
-        <div class="history-date">2026-12-02</div>
-        <span class="history-link muted">已被 v0.1.9 替代</span>
-      </div>
-    </div>
-  </section>
-
-  <section id="install" class="wrap">
-    <div class="section-head">
-      <span class="index">05 / INSTALL &amp; UPGRADE</span>
-      <h2>安装与升级</h2>
-    </div>
-    <div class="install-grid">
-      <div class="install-card">
-        <h3>全新安装</h3>
-        <ol>
-          <li>下载 ZIP，解压到容量充足的目录。</li>
-          <li>双击 <code>UpComfyUI.exe</code>，等待托盘图标出现。</li>
-          <li>浏览器打开 <code>http://127.0.0.1:8010</code>，按向导配置 ComfyUI 与模型。</li>
-        </ol>
-      </div>
-      <div class="install-card">
-        <h3>从旧版升级</h3>
-        <ol>
-          <li>先在旧版「备份迁移」导出配置。</li>
-          <li>把新版解压到新目录，不要覆盖正在运行的旧目录。</li>
-          <li>启动新版后导入备份，确认端口与工作流正常。</li>
-        </ol>
-      </div>
-    </div>
-  </section>
-
-  <section class="wrap">
-    <div class="section-head">
-      <span class="index">06 / FAQ</span>
-      <h2>开始前，可能会问</h2>
-    </div>
-    <div class="faq-grid">
-      <details open>
-        <summary>需要自己安装 Python 吗？</summary>
-        <p>不需要。Clean 包自带 Python 运行时，解压后直接运行 UpComfyUI.exe。</p>
-      </details>
-      <details>
-        <summary>没有独立显卡能用吗？</summary>
-        <p>可以启动控制台、管理端口和测试 P2P 发现；真正跑 ComfyUI 生成需要可用的 NVIDIA 显卡与模型。</p>
-      </details>
-      <details>
-        <summary>为什么下载后 Windows 提示未知发布者？</summary>
-        <p>程序没有购买代码签名证书。确认文件来自本仓库 Releases 后，选择“仍要运行”即可。</p>
-      </details>
-      <details>
-        <summary>升级会覆盖我的配置吗？</summary>
-        <p>不会。升级前建议在“备份迁移”里导出一次；新版本解压到新目录后导入即可。</p>
-      </details>
     </div>
   </section>
 </main>
 
 <footer>
-  <div class="wrap footer-inner">
-    <div>UpComfyUI · 本地优先的 ComfyUI 创作控制台</div>
-    <div class="footer-links">
-      <a href="https://github.com/qq1174565384/UpComfyUI-Clean" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/qq1174565384/UpComfyUI-Clean/releases" target="_blank" rel="noopener">Releases</a>
-      <span>© <span id="year">2026</span></span>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div class="foot-brand">
+        <a class="brand" href="index.html"><img src="assets/logo.png" alt="UpComfyUI"><span>UpComfyUI<small>UPDRECOMFY RELAY</small></span></a>
+        <p>UPdream 的本地 HTTP 中转控制台。本地、云端、CLI 三种算力，一套端口与参数链路。</p>
+      </div>
+      <div class="foot-col">
+        <h5>产品</h5>
+        <a href="index.html#features">能力总览</a>
+        <a href="index.html#architecture">架构说明</a>
+        <a href="index.html#ports">端口矩阵</a>
+      </div>
+      <div class="foot-col">
+        <h5>资源</h5>
+        <a href="docs.html">使用文档</a>
+        <a href="docs.html#mcp">MCP 配置</a>
+        <a href="index.html#faq">常见问题</a>
+      </div>
+      <div class="foot-col">
+        <h5>下载</h5>
+        <a href="downloads.html">最新版本 v0.1.9</a>
+        <a href="downloads.html#history">版本历史</a>
+        <a href="downloads.html#install">安装说明</a>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <span>© 2026 UpComfyUI. 保留所有权利。</span>
+      <span>当前最新版本 v0.1.9 · 2026-12-02</span>
     </div>
   </div>
 </footer>
 
-<script>
-  (function () {
-    var repo = "qq1174565384/UpComfyUI-Clean";
-    var fallback = "https://github.com/" + repo + "/releases";
-    document.getElementById("year").textContent = new Date().getFullYear();
-
-    function setText(selector, text) {
-      document.querySelectorAll(selector).forEach(function (el) { el.textContent = text; });
-    }
-
-    fetch("https://api.github.com/repos/" + repo + "/releases/latest", {
-      headers: { "Accept": "application/vnd.github+json" }
-    }).then(function (resp) {
-      if (!resp.ok) throw new Error("no release");
-      return resp.json();
-    }).then(function (data) {
-      var tag = data.tag_name || "";
-      if (tag) setText("[data-version]", tag);
-      var asset = (data.assets || []).find(function (item) {
-        return /\.zip$/i.test(item.name || "");
-      });
-      if (asset) {
-        document.querySelectorAll("[data-download]").forEach(function (el) {
-          el.href = asset.browser_download_url;
-        });
-        document.querySelectorAll("[data-ghfast]").forEach(function (el) {
-          el.href = "https://ghfast.top/" + asset.browser_download_url;
-        });
-        document.querySelectorAll("[data-ghproxy]").forEach(function (el) {
-          el.href = "https://ghproxy.net/" + asset.browser_download_url;
-        });
-        if (asset.size) {
-          setText("[data-size]", "约 " + Math.max(1, Math.round(asset.size / 1024 / 1024)) + " MB");
-        }
-      }
-    }).catch(function () {
-      document.querySelectorAll("[data-download]").forEach(function (el) { el.href = fallback; });
-    });
-  })();
-</script>
+<script src="assets/app.js"></script>
 </body>
 </html>

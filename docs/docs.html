@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>使用文档 · UpComfyUI</title>
+<meta name="description" content="UpComfyUI 使用文档：首次配置、8010 控制台导航、端口协议、参数链路、MCP 配置与排错。">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="bg-glow"></div>
+<div class="grid-overlay"></div>
+
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="index.html">
+      <img src="assets/logo.png" alt="UpComfyUI">
+      <span>UpComfyUI<small>UPDRECOMFY RELAY</small></span>
+    </a>
+    <button class="nav-toggle" id="navToggle" aria-label="打开菜单">☰</button>
+    <nav class="nav-links" id="navLinks">
+      <a href="index.html#what">概览</a>
+      <a href="index.html#features">能力</a>
+      <a href="index.html#architecture">架构</a>
+      <a href="index.html#ports">端口</a>
+      <a href="index.html#quickstart">快速开始</a>
+      <a href="docs.html" class="active">文档</a>
+      <a class="nav-cta" href="downloads.html">获取软件</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap doc-layout">
+    <aside class="doc-nav">
+      <h5>文档目录</h5>
+      <a href="#requirements">系统要求</a>
+      <a href="#first-run">首次配置</a>
+      <a href="#launch">启动与停止</a>
+      <a href="#console">控制台导航</a>
+      <a href="#protocols">端口与协议</a>
+      <a href="#pipeline">参数链路</a>
+      <a href="#mcp">MCP 与 Agent</a>
+      <a href="#troubleshoot">排错指南</a>
+      <a href="#files">项目文件说明</a>
+    </aside>
+
+    <div class="doc-body">
+      <h1>使用文档</h1>
+      <p>面向第一次接触 UpComfyUI 的使用者。更完整的接口与配置键说明随发布包提供：<code>agent使用帮助.md</code>（给 Agent）、<code>Updream使用帮助.txt</code>（简版）、<code>架构图.html</code>（整体架构）。</p>
+
+      <h2 id="requirements">系统要求</h2>
+      <table>
+        <thead><tr><th>项目</th><th>要求</th></tr></thead>
+        <tbody>
+          <tr><td>操作系统</td><td>Windows 10 / 11（64 位）</td></tr>
+          <tr><td>运行环境</td><td>发布包自带便携运行时，无需单独安装 Python</td></tr>
+          <tr><td>本地生成</td><td>本机 ComfyUI 服务运行在 <code>127.0.0.1:8188</code></td></tr>
+          <tr><td>云端生成</td><td>RunningHub API Key（仅云端端口需要）</td></tr>
+          <tr><td>磁盘</td><td>预留模型与工作流的存放空间，模型不包含在发布包内</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="first-run">首次配置</h2>
+      <p>启动后在浏览器打开 <code>http://127.0.0.1:8010/</code>，进入「01 运行状态」，按卡片从上到下操作：</p>
+      <ol>
+        <li><b>ComfyUI 卡</b>：填写地址与安装目录（默认相对路径 <code>ComfyUI_windows_portable</code>），保存后测试连接，需要时可以直接启动/停止 ComfyUI。</li>
+        <li><b>运行环境 LLM 卡</b>：选择或新增 OpenAI 兼容服务与模型并保存，RunningHub Key 也在这里查看和填写。测试连接会发起一次真实对话请求。</li>
+        <li><b>Updream 路径卡</b>：按需填写客户端与 CLI 路径，留空会自动探测；填好后保存。</li>
+        <li><b>工作流库</b>：进入「03 参数链路 → 04 生成」，在 ComfyUI / RunningHub / CLI 三个库中导入或扫描工作流。</li>
+        <li><b>端口管理</b>：新增或编辑端口，勾选后端并绑定工作流，再点「导入到 UPdream」或「同步到 UPdream」。</li>
+        <li><b>参数链路</b>：确认每个参数项的 UPdream 参数、处理节点与后端字段，保存后按提示重启端口。</li>
+      </ol>
+      <div class="callout info">已有工作流、端口和设置不会被重置；重复执行首次配置只会补充缺失项。</div>
+
+      <h2 id="launch">启动与停止</h2>
+      <p>最省事的方式是双击 <code>UpComfyUI.exe</code>：它会拉起 8010 控制台、ComfyUI 和全部已启用端口，然后自动打开浏览器。它只做启动与状态检查，不打包代码，改完后端代码重启端口即可。</p>
+      <div class="codeblock">
+        <div class="codeblock-head"><span>启动方式</span><button class="copy-btn" data-copy="launch">复制</button></div>
+        <pre id="launchCode">UpComfyUI.exe               推荐：一键拉起全部服务
+start_all.bat               启动控制台 + ComfyUI + 全部端口
+start_updream_console.bat   只启动 8010 控制台
+托盘菜单「重新启动」        停止全部服务后重新拉起，改完后端代码时最快</pre>
+      </div>
+      <p>首次启动 ComfyUI 约需 30–60 秒，等运行状态卡变绿再开始生成。</p>
+
+      <h2 id="console">控制台导航</h2>
+      <table>
+        <thead><tr><th>入口</th><th>用途</th></tr></thead>
+        <tbody>
+          <tr><td>01 运行状态</td><td>ComfyUI / LLM / updream 三列状态卡，端口监听表，启动与停止底座</td></tr>
+          <tr><td>02 端口管理</td><td>端口增删改、排序、启停、导入与同步到 UPdream</td></tr>
+          <tr><td>03 参数链路</td><td>参数映射、提示词模板、三个工作流库、超分插帧与后处理</td></tr>
+          <tr><td>04 算力共享</td><td>P2P 算力共享网络：节点状态、加入或退出、贡献设置</td></tr>
+          <tr><td>05 控制台</td><td>ComfyUI 与各业务端口日志，行数控制、自动刷新、复制</td></tr>
+          <tr><td>06 诊断</td><td>健康总览、配置问题、端口健康表、原始诊断 JSON、AI 诊断助手</td></tr>
+          <tr><td>07 备份迁移</td><td>导出 / 导入生成资源 bundle</td></tr>
+          <tr><td>08 长片工作台</td><td>LongForge 场景队列、分段提示词与参考图，保存后由 8036 执行</td></tr>
+          <tr><td>09 H3 极速设置</td><td>UltraFast v11 模型、步数、Sigma 与 RTX 预览，保存后由 8038 执行</td></tr>
+          <tr><td>10 帮助</td><td>页面说明、首次配置流程与错误码</td></tr>
+        </tbody>
+      </table>
+      <p>「模型管理」「提示词管理」「设置」「执行流程」等旧入口已并入「03 参数链路」，旧地址会自动跳转，不需要手工收藏新地址。</p>
+
+      <h2 id="protocols">端口与协议</h2>
+      <p>同一份 <code>proxy_runninghub.py</code> 通过 <code>--port</code> 启动多个端口，每个端口绑定一条工作流。端口不写死在代码里，全部由 <code>workflows.json</code> 的 ports 决定，可在「02 端口管理」维护。</p>
+      <table>
+        <thead><tr><th>类型</th><th>协议</th><th>调用方式</th></tr></thead>
+        <tbody>
+          <tr><td>视频</td><td>Seedance 兼容</td><td>提交任务拿 id → 轮询状态 → 成功后取结果 URL（异步）</td></tr>
+          <tr><td>图片</td><td>OpenAI Images 兼容</td><td>请求后直接返回图片 URL（同步）</td></tr>
+        </tbody>
+      </table>
+      <p>后端分三类：</p>
+      <ul>
+        <li><b>本机 ComfyUI</b>：免费、串行执行，需要 8188 服务在线。</li>
+        <li><b>RunningHub 云端</b>：按次计费、可并发，需要有效 API Key，可选自动超分。</li>
+        <li><b>updream CLI</b>：调用本机客户端能力，例如 Wan 3.0 与 Seedance 草稿。</li>
+      </ul>
+      <div class="callout">端口名称里的「[本地]」等前缀可能是历史显示名，不要只按名称判断是否计费，请以后端列和「端口管理」的实时显示为准。</div>
+
+      <h2 id="pipeline">参数链路</h2>
+      <p>「03 参数链路」是单页配置页：顶部选端口，下面每个参数项一张卡，分为三段并带连线：</p>
+      <pre style="font-family:var(--mono);font-size:12.8px;color:#cfc8e0;background:#0c0816;border:1px solid var(--line-strong);border-radius:12px;padding:18px 20px;overflow-x:auto">① UPdream 参数  →  ② 处理节点  →  ③ ComfyUI 字段 / CLI 参数</pre>
+      <p>顶部「运行位置」六链路带常驻置顶，本身就是导航：</p>
+      <p><code>01 客户端</code> → <code>02 参数处理</code> → <code>03 提示词优化</code> → <code>04 生成</code> → <code>05 超分/插帧</code> → <code>06 回传</code></p>
+      <p>处理节点按顺序执行，可上移、下移、停用、删除；处理失败自动回退原值，不影响出图出片。提示词优化按端口配置开关与模板，引擎可选 RunningHub 云端 LLM、LM Studio 或 ComfyUI 本地 LLM，失败同样回退原文。</p>
+
+      <h2 id="mcp">MCP 与 Agent</h2>
+      <p>发布包内提供 <code>mcp_server.py</code>。把它配成 MCP 服务后，Agent 会在第一次调用工具时自动启动缺失的代理端口，再调用出图、出片能力。</p>
+      <div class="codeblock">
+        <div class="codeblock-head"><span>mcp_config.json</span><button class="copy-btn" data-copy="mcp2">复制</button></div>
+        <pre id="mcpCode2">{
+  "mcpServers": {
+    "updream-comfyui": {
+      "command": "&lt;项目根&gt;\\ComfyUI_windows_portable\\python_embeded\\python.exe",
+      "args": ["&lt;项目根&gt;\\mcp_server.py"],
+      "env": {
+        "RUNNINGHUB_API_KEY": "&lt;你的 Key&gt;"
+      }
+    }
+  }
+}</pre>
+      </div>
+      <p>把 <code>&lt;项目根&gt;</code> 换成实际解压路径后重启 Agent。验证顺序：</p>
+      <ol>
+        <li><code>updream_info</code> —— 确认项目说明；</li>
+        <li><code>updream_status</code> —— 应看到端口与 ComfyUI 都有响应；</li>
+        <li>若 <code>comfyui.available</code> 为 false，双击 <code>start_all.bat</code>；</li>
+        <li>云端小额测试前先确认会计费，再调用 <code>submit_video</code>。</li>
+      </ol>
+      <div class="callout info">真实 API Key 只放在环境变量或 <code>~/.runninghub/keys.json</code>，不要写进 <code>workflows.json</code>、脚本或日志。</div>
+
+      <h2 id="troubleshoot">排错指南</h2>
+      <table>
+        <thead><tr><th>现象</th><th>处理方式</th></tr></thead>
+        <tbody>
+          <tr><td>8010 页面打不开</td><td>确认端口未被占用，查看启动器窗口报错；用托盘菜单「重新启动」重建服务</td></tr>
+          <tr><td>ComfyUI 连接失败</td><td>确认 8188 已启动，地址与安装目录正确，再点测试连接</td></tr>
+          <tr><td>端口列表不显示在线</td><td>在「02 端口管理」重启该端口，并在「05 控制台」看日志</td></tr>
+          <tr><td>图片端口返回 400</td><td>8004 只做文生图；8034 只做图片编辑，必须携带参考图</td></tr>
+          <tr><td>云端任务报 Key 错误</td><td>在运行环境 LLM 卡检查 Key 与余额，本地端口不需要 Key</td></tr>
+          <tr><td>生成长时间无结果</td><td>本地为串行队列，确认前序任务已结束；云端任务在「05 控制台」查看轮询状态</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="files">项目文件说明</h2>
+      <table>
+        <thead><tr><th>文件</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>UpComfyUI.exe</code></td><td>启动器：拉起控制台、ComfyUI 与全部端口</td></tr>
+          <tr><td><code>proxy_runninghub.py</code></td><td>中转核心，多端口共用同一份代码</td></tr>
+          <tr><td><code>mcp_server.py</code></td><td>MCP 服务入口</td></tr>
+          <tr><td><code>workflows.json</code></td><td>端口与工作流绑定配置</td></tr>
+          <tr><td><code>AGENTS.md</code></td><td>交给 Agent 的项目操作说明</td></tr>
+          <tr><td><code>agent使用帮助.md</code></td><td>完整接口、配置键与限制</td></tr>
+          <tr><td><code>架构图.html</code></td><td>整体架构可视化</td></tr>
+        </tbody>
+      </table>
+
+      <div style="margin-top:54px;display:flex;gap:12px;flex-wrap:wrap">
+        <a class="btn btn-primary" href="downloads.html">查看版本与获取</a>
+        <a class="btn btn-ghost" href="index.html#faq">返回常见问题</a>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div class="foot-brand">
+        <a class="brand" href="index.html"><img src="assets/logo.png" alt="UpComfyUI"><span>UpComfyUI<small>UPDRECOMFY RELAY</small></span></a>
+        <p>UPdream 的本地 HTTP 中转控制台。本地、云端、CLI 三种算力，一套端口与参数链路。</p>
+      </div>
+      <div class="foot-col">
+        <h5>产品</h5>
+        <a href="index.html#features">能力总览</a>
+        <a href="index.html#architecture">架构说明</a>
+        <a href="index.html#ports">端口矩阵</a>
+      </div>
+      <div class="foot-col">
+        <h5>资源</h5>
+        <a href="docs.html">使用文档</a>
+        <a href="docs.html#mcp">MCP 配置</a>
+        <a href="index.html#faq">常见问题</a>
+      </div>
+      <div class="foot-col">
+        <h5>下载</h5>
+        <a href="downloads.html">最新版本 v0.1.9</a>
+        <a href="downloads.html#history">版本历史</a>
+        <a href="downloads.html#install">安装说明</a>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <span>© 2026 UpComfyUI. 保留所有权利。</span>
+      <span>当前最新版本 v0.1.9 · 2026-12-02</span>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/app.js"></script>
+</body>
+</html>
