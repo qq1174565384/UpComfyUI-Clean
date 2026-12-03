@@ -1,0 +1,1251 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>使用流程 · 从画布到出片 · UpComfyUI</title>
+<meta name="description" content="UpComfyUI 装好之后怎么用：UPDream 画布点击生成，素材进入 8010 控制台，经过提示词增强与参数归一化，再路由到本地 ComfyUI、RunningHub 云端、本机 CLI 或 P2P 共享算力，结果回传画布。">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  /* ---------- UPDream 界面复刻 ---------- */
+  .flow-demo {
+    display: grid;
+    grid-template-columns: minmax(0, 1.62fr) minmax(310px, .78fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .ud-app {
+    position: relative;
+    background: #09090d;
+    border: 1px solid rgba(255,255,255,.09);
+    border-radius: 22px;
+    box-shadow: 0 40px 100px rgba(0,0,0,.55);
+    overflow: visible;
+  }
+  .ud-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(255,255,255,.06);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .ud-toolbar::-webkit-scrollbar { display: none; }
+  .ud-tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 0 auto;
+    padding: 6px 9px;
+    border-radius: 8px;
+    font-size: 11px;
+    color: #b9b5c5;
+    background: rgba(255,255,255,.025);
+    white-space: nowrap;
+  }
+  .ud-tool i { font-style: normal; color: #8d899c; font-size: 10px; }
+  .ud-toolbar .ud-tool-right { margin-left: auto; display: flex; gap: 6px; }
+  .ud-canvas {
+    position: relative;
+    padding: 28px 44px 30px;
+    background-color: #0b0b10;
+    background-image: radial-gradient(rgba(255,255,255,.13) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  .ud-preview {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,.14);
+    background: linear-gradient(135deg, #2a1d33, #101018 55%, #1a2530);
+  }
+  .ud-preview img {
+    width: 100%; height: 100%;
+    object-fit: cover;
+    opacity: .95;
+  }
+  .ud-play {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 62px; height: 62px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.38);
+    background: rgba(10,10,16,.58);
+    color: #fff;
+    font-size: 18px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    backdrop-filter: blur(4px);
+  }
+  .ud-count {
+    position: absolute;
+    top: 12px; right: 12px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    background: rgba(8,8,12,.62);
+    border: 1px solid rgba(255,255,255,.18);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: #e8e5f0;
+  }
+  .ud-preview-tools {
+    position: absolute;
+    right: 12px; bottom: 10px;
+    display: flex; gap: 6px;
+  }
+  .ud-preview-tools span {
+    width: 24px; height: 24px;
+    display: grid; place-items: center;
+    border-radius: 6px;
+    background: rgba(8,8,12,.58);
+    border: 1px solid rgba(255,255,255,.14);
+    font-size: 10px; color: #d7d3e0;
+  }
+  .ud-plus {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 30px; height: 30px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.28);
+    background: rgba(12,12,18,.7);
+    color: #fff;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    z-index: 2;
+  }
+  .ud-plus.left { left: 6px; }
+  .ud-plus.right { right: 6px; }
+  .ud-prompt {
+    margin: 0 16px 12px;
+    border: 1px solid rgba(255,255,255,.09);
+    border-radius: 13px;
+    background: #121217;
+    overflow: hidden;
+  }
+  .ud-tabs {
+    display: flex;
+    gap: 3px;
+    padding: 8px 9px 0;
+    overflow-x: auto;
+  }
+  .ud-tab {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #8f8b9d;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .ud-tab.active {
+    color: #f1eef7;
+    background: rgba(255,255,255,.075);
+  }
+  .ud-hint {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    font-size: 10.5px;
+    color: #7f7a8d;
+    border-bottom: 1px solid rgba(255,255,255,.05);
+  }
+  .ud-hint button {
+    margin-left: auto;
+    flex: 0 0 auto;
+    padding: 4px 9px;
+    border-radius: 6px;
+    border: 1px solid rgba(255,255,255,.1);
+    background: rgba(255,255,255,.04);
+    color: #b8b4c4;
+    font-size: 10px;
+  }
+  .ud-thumbs {
+    display: flex;
+    gap: 7px;
+    padding: 9px 12px 2px;
+    overflow-x: auto;
+  }
+  .ud-thumb {
+    position: relative;
+    flex: 0 0 auto;
+    width: 56px; height: 56px;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,.1);
+    background: #1c1c24;
+  }
+  .ud-thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .ud-thumb b {
+    position: absolute;
+    left: 3px; top: 3px;
+    min-width: 13px; height: 13px;
+    border-radius: 3px;
+    background: rgba(0,0,0,.62);
+    color: #fff;
+    font-size: 8px;
+    font-weight: 600;
+    display: grid; place-items: center;
+  }
+  .ud-thumb.add {
+    display: grid;
+    place-items: center;
+    color: #7f7a8d;
+    font-size: 18px;
+    background: rgba(255,255,255,.025);
+  }
+  .ud-text {
+    padding: 8px 12px 10px;
+    font-size: 11.5px;
+    line-height: 1.8;
+    color: #cfcbda;
+    max-height: 118px;
+    overflow: auto;
+  }
+  .ud-text span {
+    display: block;
+    text-align: right;
+    font-family: var(--mono);
+    font-size: 9px;
+    color: #706b7f;
+    margin-top: 4px;
+  }
+  .ud-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    border-top: 1px solid rgba(255,255,255,.07);
+    background: #0d0d12;
+    border-radius: 0 0 22px 22px;
+  }
+  .ud-mode {
+    border: 0;
+    background: none;
+    color: #cfcbda;
+    font-size: 12px;
+    padding: 4px 2px;
+  }
+  .ud-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 9px;
+    border-radius: 7px;
+    border: 1px solid rgba(255,255,255,.1);
+    background: rgba(255,255,255,.04);
+    color: #ece9f3;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .ud-select .caret { color: #8e8a9c; font-size: 9px; }
+  .ud-mini-icons {
+    display: flex; gap: 4px; color: #8a8598; font-size: 11px;
+    padding-left: 4px;
+  }
+  .ud-credit {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: #bdb8c9;
+  }
+  .ud-send {
+    width: 30px; height: 30px;
+    border-radius: 50%;
+    border: 0;
+    background: #f4f1fa;
+    color: #0a0a0e;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .ud-menu {
+    position: absolute;
+    left: 102px;
+    bottom: 66px;
+    width: 390px;
+    max-width: calc(100% - 24px);
+    padding: 6px;
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,.13);
+    background: rgba(22,22,28,.985);
+    box-shadow: 0 30px 80px rgba(0,0,0,.75);
+    z-index: 40;
+  }
+  .ud-menu[hidden] { display: none; }
+  .ud-menu-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 9px 6px;
+    font-size: 10.5px;
+    color: #8d889b;
+  }
+  .ud-info {
+    width: 12px; height: 12px;
+    border-radius: 50%;
+    border: 1px solid #6f6a7d;
+    display: inline-grid;
+    place-items: center;
+    font-size: 8px;
+    color: #8d889b;
+  }
+  .ud-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 9px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #c9c5d3;
+    text-align: left;
+    cursor: pointer;
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .ud-option:hover { background: rgba(255,255,255,.065); }
+  .ud-option.selected {
+    color: #f0fff7;
+    background: linear-gradient(90deg, rgba(127,227,176,.16), rgba(127,227,176,.045));
+  }
+  .ud-option .opt-copy { flex: 1; min-width: 0; }
+  .ud-option em {
+    display: block;
+    font-style: normal;
+    font-size: 9.5px;
+    color: #8b8698;
+    margin-top: 1px;
+  }
+  .ud-port {
+    flex: 0 0 auto;
+    font-family: var(--mono);
+    font-size: 9px;
+    color: #7fd8ff;
+    background: rgba(127,216,255,.07);
+    border: 1px solid rgba(127,216,255,.18);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+  .ud-port.p2p {
+    color: #7fe3b0;
+    background: rgba(127,227,176,.08);
+    border-color: rgba(127,227,176,.22);
+  }
+  .ud-check {
+    flex: 0 0 auto;
+    width: 15px;
+    text-align: center;
+    color: #7fe3b0;
+    font-size: 12px;
+  }
+  .ud-rec {
+    flex: 0 0 auto;
+    font-size: 8.5px;
+    letter-spacing: .06em;
+    color: #7fe3b0;
+    border: 1px solid rgba(127,227,176,.25);
+    border-radius: 4px;
+    padding: 1px 4px;
+  }
+
+  /* ---------- 右侧路由面板 ---------- */
+  .flow-side {
+    position: sticky;
+    top: 88px;
+    padding: 22px;
+    border-radius: 20px;
+    border: 1px solid rgba(255,255,255,.1);
+    background:
+      radial-gradient(500px 260px at 100% 0%, rgba(127,216,255,.1), transparent 60%),
+      rgba(255,255,255,.035);
+    box-shadow: 0 26px 70px rgba(0,0,0,.35);
+  }
+  .flow-side-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .flow-side-head h3 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
+  .flow-side-head span {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .12em;
+    color: #7d7790;
+    border: 1px solid rgba(255,255,255,.1);
+    border-radius: 5px;
+    padding: 2px 6px;
+  }
+  .route-now {
+    padding: 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(127,216,255,.16);
+    background: rgba(127,216,255,.045);
+    margin-bottom: 16px;
+  }
+  .route-now-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 7px;
+  }
+  .route-now-top b { font-size: 14px; }
+  .route-now-top .ud-port { font-size: 9.5px; }
+  .route-now p {
+    margin: 0;
+    font-size: 11.8px;
+    line-height: 1.7;
+    color: #a49eb4;
+  }
+  .route-meta {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .route-meta div {
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: rgba(0,0,0,.18);
+    font-size: 10px;
+    color: #8f8a9d;
+  }
+  .route-meta b { display: block; color: #ddd8e8; font-size: 11px; font-weight: 600; margin-top: 1px; }
+  .route-steps { list-style: none; margin: 0 0 16px; padding: 0; }
+  .route-steps li {
+    position: relative;
+    display: flex;
+    gap: 10px;
+    padding: 0 0 13px;
+    font-size: 11.5px;
+    color: #7f798e;
+    transition: color .25s;
+  }
+  .route-steps li:last-child { padding-bottom: 0; }
+  .route-steps li::before {
+    content: attr(data-index);
+    flex: 0 0 auto;
+    width: 19px; height: 19px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.13);
+    display: grid; place-items: center;
+    font-family: var(--mono);
+    font-size: 8px;
+    color: #7f798e;
+    background: #0c0c11;
+    transition: all .25s;
+  }
+  .route-steps li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 9px; top: 21px; bottom: 3px;
+    width: 1px;
+    background: rgba(255,255,255,.08);
+  }
+  .route-steps li.active { color: #f2eef9; }
+  .route-steps li.active::before {
+    border-color: rgba(127,216,255,.55);
+    color: #7fd8ff;
+    box-shadow: 0 0 0 4px rgba(127,216,255,.08);
+  }
+  .route-steps li.done { color: #a9e9c9; }
+  .route-steps li.done::before {
+    content: "✓";
+    border-color: rgba(127,227,176,.45);
+    color: #7fe3b0;
+    background: rgba(127,227,176,.08);
+  }
+  .run-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .run-row .btn { flex: 0 0 auto; }
+  .run-status {
+    font-size: 10.5px;
+    color: #8b859b;
+    font-family: var(--mono);
+  }
+  .run-bar {
+    height: 4px;
+    border-radius: 99px;
+    background: rgba(255,255,255,.07);
+    margin: 13px 0 0;
+    overflow: hidden;
+  }
+  .run-bar i {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #7fd8ff, #7fe3b0);
+    transition: width .45s ease;
+  }
+  .run-result {
+    display: none;
+    margin-top: 15px;
+    padding: 10px;
+    border-radius: 11px;
+    border: 1px solid rgba(127,227,176,.22);
+    background: rgba(127,227,176,.05);
+    gap: 10px;
+    align-items: center;
+  }
+  .run-result.show { display: flex; }
+  .run-result img {
+    width: 54px; height: 54px;
+    border-radius: 8px;
+    object-fit: cover;
+  }
+  .run-result b { display: block; font-size: 11.5px; color: #dff9ea; }
+  .run-result span { display: block; font-size: 9.5px; color: #86a795; margin-top: 2px; }
+  .demo-note {
+    margin-top: 12px;
+    font-size: 10px;
+    color: #6f6a7e;
+    line-height: 1.6;
+  }
+
+  /* ---------- 全链路 ---------- */
+  .journey {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    margin-top: 28px;
+  }
+  .journey-step {
+    position: relative;
+    padding: 18px 16px;
+    border-radius: 14px;
+    border: 1px solid rgba(255,255,255,.08);
+    background: rgba(255,255,255,.03);
+  }
+  .journey-step:not(:last-child)::after {
+    content: "→";
+    position: absolute;
+    right: -11px; top: 50%;
+    transform: translateY(-50%);
+    color: #5f596d;
+    font-size: 13px;
+    z-index: 2;
+  }
+  .journey-step span {
+    display: block;
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .12em;
+    color: var(--cyan);
+    margin-bottom: 7px;
+  }
+  .journey-step h3 { margin: 0 0 5px; font-size: 13.5px; }
+  .journey-step p { margin: 0; font-size: 11px; line-height: 1.6; color: var(--muted); }
+  .journey-step.hot {
+    border-color: rgba(127,227,176,.25);
+    background: linear-gradient(160deg, rgba(127,227,176,.09), rgba(255,255,255,.02));
+  }
+  .backend-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-top: 18px;
+  }
+  .backend-card {
+    position: relative;
+    padding: 18px;
+    border-radius: 16px;
+    border: 1px solid rgba(255,255,255,.08);
+    background: rgba(255,255,255,.028);
+  }
+  .backend-card.hot {
+    border-color: rgba(127,227,176,.28);
+    background: linear-gradient(160deg, rgba(127,227,176,.1), rgba(255,255,255,.02));
+  }
+  .backend-card .tag {
+    position: absolute;
+    top: 13px; right: 13px;
+    font-size: 8px;
+    letter-spacing: .08em;
+    color: #7fe3b0;
+    border: 1px solid rgba(127,227,176,.3);
+    border-radius: 4px;
+    padding: 2px 5px;
+  }
+  .backend-card h3 { margin: 0 0 6px; font-size: 15px; }
+  .backend-card p { margin: 0 0 10px; font-size: 11px; line-height: 1.65; color: var(--muted); min-height: 54px; }
+  .port-line { display: flex; flex-wrap: wrap; gap: 4px; }
+  .port-line code {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(255,255,255,.05);
+    border: 1px solid rgba(255,255,255,.08);
+    color: #c8c3d5;
+  }
+
+  /* ---------- P2P 重点区 ---------- */
+  .p2p-panel {
+    position: relative;
+    border-radius: 24px;
+    border: 1px solid rgba(127,227,176,.2);
+    background:
+      radial-gradient(700px 320px at 90% 0%, rgba(127,227,176,.13), transparent 65%),
+      radial-gradient(500px 300px at 0% 100%, rgba(127,216,255,.07), transparent 60%),
+      rgba(255,255,255,.025);
+    padding: 34px;
+    overflow: hidden;
+  }
+  .p2p-panel::before {
+    content: "P2P";
+    position: absolute;
+    right: 30px; top: -28px;
+    font-family: var(--mono);
+    font-size: 150px;
+    font-weight: 700;
+    letter-spacing: -.06em;
+    color: rgba(127,227,176,.045);
+    pointer-events: none;
+  }
+  .p2p-benefits {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-top: 24px;
+  }
+  .p2p-benefit {
+    padding: 16px;
+    border-radius: 13px;
+    border: 1px solid rgba(255,255,255,.07);
+    background: rgba(0,0,0,.14);
+  }
+  .p2p-benefit b { display: block; font-size: 13px; margin-bottom: 4px; color: #e8fff3; }
+  .p2p-benefit p { margin: 0; font-size: 11px; line-height: 1.65; color: #9eb2a8; }
+  .p2p-how {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-top: 22px;
+  }
+  .p2p-how div {
+    padding: 13px;
+    border-radius: 10px;
+    background: rgba(0,0,0,.18);
+    border: 1px solid rgba(127,227,176,.1);
+    font-size: 10.5px;
+    color: #98ab9f;
+  }
+  .p2p-how span {
+    display: block;
+    font-family: var(--mono);
+    font-size: 9px;
+    color: #7fe3b0;
+    margin-bottom: 5px;
+  }
+  .p2p-how b { display: block; color: #dff9ea; font-size: 11.5px; margin-bottom: 2px; }
+  .p2p-caution {
+    margin-top: 20px;
+    padding: 14px 16px;
+    border-radius: 11px;
+    border: 1px solid rgba(255,208,138,.2);
+    background: rgba(255,208,138,.045);
+    font-size: 11.5px;
+    line-height: 1.7;
+    color: #d8c6a8;
+  }
+
+  /* ---------- 端口映射 ---------- */
+  .port-map-note {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    margin-top: 14px;
+    font-size: 11px;
+    color: #8b859b;
+  }
+  .port-map-note b { color: #c9c4d6; }
+
+  @media (max-width: 1080px) {
+    .flow-demo { grid-template-columns: 1fr; }
+    .flow-side { position: static; }
+    .journey { grid-template-columns: repeat(3, 1fr); }
+    .journey-step::after { display: none; }
+    .backend-grid { grid-template-columns: repeat(2, 1fr); }
+    .p2p-benefits { grid-template-columns: repeat(2, 1fr); }
+    .p2p-how { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 720px) {
+    .ud-canvas { padding: 20px 36px; }
+    .ud-menu { left: 10px; bottom: 62px; width: calc(100% - 20px); max-width: none; }
+    .journey, .backend-grid, .p2p-benefits, .p2p-how { grid-template-columns: 1fr; }
+    .p2p-panel { padding: 22px; }
+    .p2p-panel::before { font-size: 92px; right: 12px; }
+    .route-meta { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="bg-glow"></div>
+<div class="grid-overlay"></div>
+
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="index.html">
+      <img src="assets/logo.png" alt="UpComfyUI">
+      <span>UpComfyUI<small>UPdream COMFY RELAY</small></span>
+    </a>
+    <button class="nav-toggle" id="navToggle" aria-label="打开菜单">☰</button>
+    <nav class="nav-links" id="navLinks">
+      <a href="index.html#what">概览</a>
+      <a href="index.html#features">能力</a>
+      <a href="index.html#architecture">架构</a>
+      <a href="index.html#ports">端口</a>
+      <a href="flow.html" class="active">使用流程</a>
+      <a href="guide.html">安装指南</a>
+      <a href="bundle.html">整合包</a>
+      <a href="docs.html">文档</a>
+      <a class="nav-cta" href="downloads.html">获取软件</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- Hero -->
+  <section class="tight" style="padding-top:150px;padding-bottom:34px">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Post-install flow</div>
+        <h1 class="section-title" style="font-size:clamp(30px,4.4vw,48px);max-width:900px">装好之后，<br>一条请求怎么走</h1>
+        <p class="section-sub" style="max-width:760px">在 UPDream 画布点下生成，素材先到 8010 控制台，由 UpComfyUI 做提示词增强、参考图整理、参数归一化与超分插帧策略，再按你选的端口转发给本地 ComfyUI、RunningHub 云端、本机 CLI 或 P2P 共享算力。点选下面的端口，看看每条路怎么走。</p>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:26px">
+          <a class="btn btn-primary" href="#p2p">看 P2P 共享的好处</a>
+          <a class="btn btn-ghost" href="#picker">打开端口选择</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 模拟界面 + 路由 -->
+  <section class="tight" id="picker" style="padding-top:10px">
+    <div class="wrap">
+      <div class="flow-demo reveal">
+        <div class="ud-app">
+          <div class="ud-toolbar">
+            <span class="ud-tool"><i>◈</i>高级编辑</span>
+            <span class="ud-tool"><i>◈</i>超分</span>
+            <span class="ud-tool"><i>◈</i>去字幕</span>
+            <span class="ud-tool"><i>◈</i>剪辑</span>
+            <span class="ud-tool"><i>◈</i>片段重拍</span>
+            <span class="ud-tool"><i>◈</i>表演迁移</span>
+            <span class="ud-tool"><i>◈</i>视频翻译</span>
+            <span class="ud-tool"><i>◈</i>音频分离</span>
+            <span class="ud-tool-right">
+              <span class="ud-tool"><i>◉</i></span>
+              <span class="ud-tool"><i>⇩</i></span>
+            </span>
+          </div>
+
+          <div class="ud-canvas">
+            <button class="ud-plus left" aria-label="向左添加">＋</button>
+            <div class="ud-preview">
+              <img src="https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=anime%20film%20still%2C%20close-up%20of%20a%20silver-haired%20girl%20with%20deep%20blue%20eyes%2C%20soft%20window%20light%2C%20dark%20cinematic%20background%2C%20highly%20detailed%2C%20emotional&image_size=landscape_16_9" alt="画布中的视频预览">
+              <button class="ud-play" aria-label="播放">▶</button>
+              <span class="ud-count">◉ 4s</span>
+              <div class="ud-preview-tools"><span>◖</span><span>⛶</span></div>
+            </div>
+            <button class="ud-plus right" aria-label="向右添加">＋</button>
+          </div>
+
+          <div class="ud-prompt">
+            <div class="ud-tabs">
+              <button class="ud-tab active">全能参考</button>
+              <button class="ud-tab">图生视频</button>
+              <button class="ud-tab">首尾帧</button>
+              <button class="ud-tab">视频编辑</button>
+              <button class="ud-tab">文生视频</button>
+            </div>
+            <div class="ud-hint">
+              角色素材需通过虚拟角色库审核后方可使用（可以在参考资源上右键上传）
+              <button>上传</button>
+            </div>
+            <div class="ud-thumbs">
+              <div class="ud-thumb"><img src="https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=anime%20film%20still%2C%20close-up%20of%20a%20silver-haired%20girl%20with%20deep%20blue%20eyes%2C%20soft%20window%20light%2C%20dark%20cinematic%20background%2C%20highly%20detailed%2C%20emotional&image_size=landscape_16_9" alt="参考图 1" style="object-position:20% 30%"><b>1</b></div>
+              <div class="ud-thumb"><img src="https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=anime%20film%20still%2C%20close-up%20of%20a%20silver-haired%20girl%20with%20deep%20blue%20eyes%2C%20soft%20window%20light%2C%20dark%20cinematic%20background%2C%20highly%20detailed%2C%20emotional&image_size=landscape_16_9" alt="参考图 2" style="object-position:70% 20%"><b>2</b></div>
+              <div class="ud-thumb"><img src="https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=anime%20film%20still%2C%20close-up%20of%20a%20silver-haired%20girl%20with%20deep%20blue%20eyes%2C%20soft%20window%20light%2C%20dark%20cinematic%20background%2C%20highly%20detailed%2C%20emotional&image_size=landscape_16_9" alt="参考图 3" style="object-position:40% 60%"><b>3</b></div>
+              <div class="ud-thumb"><img src="https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=anime%20film%20still%2C%20close-up%20of%20a%20silver-haired%20girl%20with%20deep%20blue%20eyes%2C%20soft%20window%20light%2C%20dark%20cinematic%20background%2C%20highly%20detailed%2C%20emotional&image_size=landscape_16_9" alt="参考图 4" style="object-position:80% 70%"><b>4</b></div>
+              <div class="ud-thumb add">＋</div>
+            </div>
+            <div class="ud-text">
+              4秒：雨夜街头，霓虹倒映在积水里。中近景，镜头缓慢推近，浅景深，焦点从发梢移到眼睛。她回头看向镜头，呼吸带起一层薄雾。雨声与远处车流，低频铺底。
+              <span>126 / 10000</span>
+            </div>
+          </div>
+
+          <div class="ud-bar">
+            <button class="ud-mode">视频生成</button>
+            <button class="ud-select" id="engineBtn" aria-expanded="false" aria-controls="engineMenu">
+              <span id="engineLabel">P2P 共享算力</span><span class="caret">⌄</span>
+            </button>
+            <button class="ud-select">16:9 / 8S / 480P <span class="caret">⌄</span></button>
+            <span class="ud-mini-icons">◌　◇　A</span>
+            <span class="ud-credit">400</span>
+            <button class="ud-send" id="sendBtn" aria-label="模拟生成">↑</button>
+          </div>
+
+          <div class="ud-menu" id="engineMenu" hidden>
+            <div class="ud-menu-head">本地配置 <span class="ud-info">i</span></div>
+            <button class="ud-option selected" data-engine="p2p">
+              <span class="opt-copy"><b>P2P 共享算力</b><em>自动调度 · 公益共享</em></span>
+              <span class="ud-port p2p">8099</span>
+              <span class="ud-rec">推荐</span>
+              <span class="ud-check">✓</span>
+            </button>
+            <button class="ud-option" data-engine="local_ultra">
+              <span class="opt-copy"><b>[本地] MinimaxH3 UltraFast v80 5步（内置）</b><em>本机 ComfyUI · 快速预览</em></span>
+              <span class="ud-port">8014</span>
+              <span class="ud-check"></span>
+            </button>
+            <button class="ud-option" data-engine="local_std">
+              <span class="opt-copy"><b>[本地] MinimaxH3 标准 25步（内置）</b><em>本机 ComfyUI · 质量优先</em></span>
+              <span class="ud-port">8020</span>
+              <span class="ud-check"></span>
+            </button>
+            <button class="ud-option" data-engine="cloud_ultra">
+              <span class="opt-copy"><b>[云端] MinimaxH3 UltraFast v80 5步（约0.05元/s）</b><em>RunningHub · 免部署</em></span>
+              <span class="ud-port">8000</span>
+              <span class="ud-check"></span>
+            </button>
+            <button class="ud-option" data-engine="cloud_std">
+              <span class="opt-copy"><b>[云端] MinimaxH3 标准 25步（约0.12元/s）</b><em>RunningHub · 质量优先</em></span>
+              <span class="ud-port">8016</span>
+              <span class="ud-check"></span>
+            </button>
+            <button class="ud-option" data-engine="cli_wan">
+              <span class="opt-copy"><b>[CLI] Wan 3.0</b><em>本机 updream CLI · 复用登录</em></span>
+              <span class="ud-port">8030</span>
+              <span class="ud-check"></span>
+            </button>
+            <button class="ud-option" data-engine="cli_seed">
+              <span class="opt-copy"><b>[CLI] Seedance 2.5 草稿</b><em>本机 updream CLI · 快速草稿</em></span>
+              <span class="ud-port">8008</span>
+              <span class="ud-check"></span>
+            </button>
+          </div>
+        </div>
+
+        <aside class="flow-side">
+          <div class="flow-side-head">
+            <h3>路由预览</h3>
+            <span>LIVE MAP</span>
+          </div>
+          <div class="route-now">
+            <div class="route-now-top">
+              <b id="routeName">P2P 共享算力</b>
+              <span class="ud-port p2p" id="routePort">8099</span>
+            </div>
+            <p id="routeNote">任务自动分发给在线且开启共享的节点；共享工作流固定为内置 UltraFast v80，素材与结果点对点回传。</p>
+            <div class="route-meta">
+              <div>成本<b id="routeCost">公益共享 · 0 云端费用</b></div>
+              <div>速度<b id="routeLatency">取决于在线节点</b></div>
+            </div>
+          </div>
+          <ol class="route-steps" id="routeSteps">
+            <li data-index="1" data-step="1">画布打包提示词、参考图与参数</li>
+            <li data-index="2" data-step="2">素材进入 8010，UpComfyUI 做优化</li>
+            <li data-index="3" data-step="3">按当前选择路由到执行端</li>
+            <li data-index="4" data-step="4">生成结果回传画布</li>
+          </ol>
+          <div class="run-row">
+            <button class="btn btn-primary btn-sm" id="runBtn">模拟一次生成</button>
+            <span class="run-status" id="runStatus">待命</span>
+          </div>
+          <div class="run-bar"><i id="runBar"></i></div>
+          <div class="run-result" id="runResult">
+            <img src="https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=anime%20film%20still%2C%20close-up%20of%20a%20silver-haired%20girl%20with%20deep%20blue%20eyes%2C%20soft%20window%20light%2C%20dark%20cinematic%20background%2C%20highly%20detailed%2C%20emotional&image_size=landscape_16_9" alt="生成结果">
+            <div>
+              <b>已完成 · 4.0s</b>
+              <span id="resultMeta">P2P 节点 · 未产生云端费用</span>
+            </div>
+          </div>
+          <p class="demo-note">页面为流程演示，不会提交真实任务。端口号与菜单项来自整合包默认配置。</p>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- 全链路 -->
+  <section class="tight" id="map">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">The path</div>
+        <h2 class="section-title" style="font-size:clamp(24px,3vw,34px)">从点击到出片，五段路</h2>
+        <p class="section-sub">画布不需要知道背后是哪张显卡。它只发一种请求，UpComfyUI 负责把请求翻译成每个执行端听得懂的语言。</p>
+      </div>
+      <div class="journey reveal">
+        <div class="journey-step">
+          <span>01 / CANVAS</span>
+          <h3>画布点击生成</h3>
+          <p>提示词、参考图、时长、画幅、分辨率一起打包，选好端口后发出。</p>
+        </div>
+        <div class="journey-step">
+          <span>02 / INGEST</span>
+          <h3>8010 接收</h3>
+          <p>控制台校验任务、落队列，按所选端口找到对应工作流与执行端。</p>
+        </div>
+        <div class="journey-step">
+          <span>03 / OPTIMIZE</span>
+          <h3>UpComfyUI 优化</h3>
+          <p>提示词增强、参考图整理、参数归一化，超分与插帧策略在这里决定。</p>
+        </div>
+        <div class="journey-step hot">
+          <span>04 / ROUTE</span>
+          <h3>转发执行</h3>
+          <p>本地 ComfyUI、RunningHub 云端、本机 CLI，或 P2P 共享节点。</p>
+        </div>
+        <div class="journey-step">
+          <span>05 / RETURN</span>
+          <h3>结果回传</h3>
+          <p>视频或图片 URL 回到画布，任务状态、耗时与日志可查。</p>
+        </div>
+      </div>
+
+      <div class="backend-grid reveal" style="margin-top:22px">
+        <div class="backend-card">
+          <h3>本地 ComfyUI</h3>
+          <p>自己的显卡与模型，素材不出本机。适合批量、隐私素材和需要自定义工作流的任务。</p>
+          <div class="port-line"><code>8012</code><code>8014</code><code>8020</code><code>8034</code></div>
+        </div>
+        <div class="backend-card">
+          <h3>RunningHub 云端</h3>
+          <p>免部署，按秒计费。本地排队或显存不够时临时扩容，工作流与云端 H3 对齐。</p>
+          <div class="port-line"><code>8000</code><code>8002</code><code>8016</code></div>
+        </div>
+        <div class="backend-card">
+          <h3>本机 CLI</h3>
+          <p>复用 updream CLI 的登录与额度，走 Seedance / Wan 的原生任务，适合草稿与特定模型。</p>
+          <div class="port-line"><code>8008</code><code>8030</code></div>
+        </div>
+        <div class="backend-card hot">
+          <span class="tag">FOCUS</span>
+          <h3>P2P 共享算力</h3>
+          <p>无中心算力网络，把闲置显卡接进来互借。内置 UltraFast v80 自动调度，不花云端费用。</p>
+          <div class="port-line"><code>8099</code></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- P2P 重点 -->
+  <section class="tight" id="p2p">
+    <div class="wrap">
+      <div class="p2p-panel reveal">
+        <div class="eyebrow" style="color:var(--green)">Why P2P</div>
+        <h2 class="section-title" style="font-size:clamp(26px,3.4vw,38px);margin-bottom:10px">把闲置显卡，变成一张共享算力网</h2>
+        <p class="section-sub" style="max-width:800px;margin-bottom:0">P2P 共享是公益性、无中心的算力互借：节点上线后宣布自己可共享，请求从 8099 入口进入，自动分发给在线且空闲的节点。共享工作流固定为内置 UltraFast v80，所以节点之间不需要各自对齐模型。</p>
+
+        <div class="p2p-benefits">
+          <div class="p2p-benefit">
+            <b>不产生云端账单</b>
+            <p>用共享节点出片，不按秒计费。成本只剩贡献方的电费；对使用者来说接近零。</p>
+          </div>
+          <div class="p2p-benefit">
+            <b>闲置显卡不闲着</b>
+            <p>不跑任务时把算力挂到共享网络，朋友、团队或社区都能借用，显卡利用率直接拉满。</p>
+          </div>
+          <div class="p2p-benefit">
+            <b>免去环境对齐</b>
+            <p>共享工作流固定为内置 UltraFast v80，节点只需有对应模型；请求方不用下载一套重复模型。</p>
+          </div>
+          <div class="p2p-benefit">
+            <b>自动挑空闲节点</b>
+            <p>节点会广播在线、忙碌与队列状态；入口按可用性分发，忙的节点不会继续堆任务。</p>
+          </div>
+          <div class="p2p-benefit">
+            <b>素材点对点回传</b>
+            <p>支持直连，也可用注册表、MQTT 与公网隧道发现节点；素材和结果在节点间传输，不经过云端厂商。</p>
+          </div>
+          <div class="p2p-benefit">
+            <b>弹性扩容</b>
+            <p>本地 8014/8020 排队或显存不足时，切到 P2P 入口借用伙伴显卡，画布上的操作不变。</p>
+          </div>
+        </div>
+
+        <div class="p2p-how">
+          <div><span>STEP 01</span><b>节点上线</b>打开 04 算力共享，设置共享算力与端口，节点开始广播。</div>
+          <div><span>STEP 02</span><b>请求进入</b>画布选择 P2P 共享算力，任务发到 8099 入口。</div>
+          <div><span>STEP 03</span><b>自动调度</b>入口挑一个在线、空闲、可共享的节点，转发任务与素材。</div>
+          <div><span>STEP 04</span><b>执行回传</b>节点用本地 UltraFast v80 出片，结果按原路回到画布。</div>
+        </div>
+
+        <div class="table-shell" style="margin-top:26px">
+          <div class="table-scroll">
+            <table class="ports">
+              <thead><tr><th>维度</th><th>P2P 共享</th><th>云端 RunningHub</th><th>本地 ComfyUI</th></tr></thead>
+              <tbody>
+                <tr><td>费用</td><td>公益互借 · 0 云端费用</td><td>按秒计费（0.05 / 0.12 元/s）</td><td>电费</td></tr>
+                <tr><td>速度</td><td>取决于在线节点与网络</td><td>稳定，受云端队列影响</td><td>取决于本机 GPU</td></tr>
+                <tr><td>隐私</td><td>节点间直传或隧道中继</td><td>素材上传云端</td><td>素材不出本机</td></tr>
+                <tr><td>环境要求</td><td>节点有共享工作流与模型</td><td>无需本地环境</td><td>自备 ComfyUI 与模型</td></tr>
+                <tr><td>适合</td><td>内置 UltraFast v80、朋友/团队互借</td><td>临时扩容、免部署</td><td>批量、隐私、自定义工作流</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="p2p-caution"><b>边界说明：</b>P2P 共享工作流目前固定为内置 MinimaxH3 UltraFast v80，不支持任意自定义工作流；需要标准 25 步、图片编辑或特定模型时，走本地或云端端口。只加入可信的共享网络，公网隧道与共享端口按需开启，随时可在「04 算力共享」退出。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 端口映射 -->
+  <section class="tight" id="ports-map">
+    <div class="wrap">
+      <div class="reveal">
+        <div class="eyebrow">Port picker</div>
+        <h2 class="section-title" style="font-size:clamp(24px,3vw,34px)">下拉菜单里的每一项，落在哪个端口</h2>
+        <p class="section-sub">菜单是上下文相关的：视频生成显示视频端口，图片生成显示图片端口。下面是整合包默认配置。</p>
+      </div>
+      <div class="table-shell reveal">
+        <div class="table-scroll">
+          <table class="ports">
+            <thead><tr><th>菜单项</th><th>端口</th><th>执行端</th><th>费用</th><th>适合</th></tr></thead>
+            <tbody>
+              <tr><td><b>P2P 共享算力</b></td><td><code>8099</code></td><td><span class="pill local">P2P 网络</span></td><td>公益共享</td><td>内置 UltraFast v80、互借显卡</td></tr>
+              <tr><td>[本地] MinimaxH3 UltraFast v80 5步</td><td><code>8014</code></td><td><span class="pill local">ComfyUI</span></td><td>电费</td><td>快速预览、批量草稿</td></tr>
+              <tr><td>[本地] MinimaxH3 标准 25步</td><td><code>8020</code></td><td><span class="pill local">ComfyUI</span></td><td>电费</td><td>本地质量优先</td></tr>
+              <tr><td>[云端] MinimaxH3 UltraFast v80 5步</td><td><code>8000</code></td><td><span class="pill cloud">RunningHub</span></td><td>约 0.05 元/s</td><td>免部署快速出片</td></tr>
+              <tr><td>[云端] MinimaxH3 标准 25步</td><td><code>8016</code></td><td><span class="pill cloud">RunningHub</span></td><td>约 0.12 元/s</td><td>云端质量优先</td></tr>
+              <tr><td>[CLI] Wan 3.0</td><td><code>8030</code></td><td><span class="pill cli">updream CLI</span></td><td>CLI 额度</td><td>Wan 原生任务</td></tr>
+              <tr><td>[CLI] Seedance 2.5 草稿</td><td><code>8008</code></td><td><span class="pill cli">updream CLI</span></td><td>CLI 额度</td><td>Seedance 快速草稿</td></tr>
+              <tr><td>[图片] Qwen Image 2.1 Turbo</td><td><code>8012</code></td><td><span class="pill local">ComfyUI</span></td><td>电费</td><td>本地文生图</td></tr>
+              <tr><td>[图片] GPT-Image-2</td><td><code>8002</code></td><td><span class="pill cloud">RunningHub</span></td><td>按次计费</td><td>云端图片</td></tr>
+              <tr><td>[图片] p-h3 图片编辑</td><td><code>8034</code></td><td><span class="pill local">ComfyUI</span></td><td>电费</td><td>带参考图的局部编辑</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="port-map-note reveal">
+        <span>ⓘ</span>
+        <div><b>P2P 入口 8099 不占业务端口：</b>它只负责发现节点与转发任务，实际出片发生在共享节点上。想固定用某一种算力，就在下拉菜单里直接选对应端口。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="tight">
+    <div class="wrap">
+      <div class="cta-band reveal">
+        <h2>装好之后，先跑一条 P2P 任务</h2>
+        <p>登录 updream，导入端口，画布选「P2P 共享算力」，点一次生成就能看到整条链路。</p>
+        <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
+          <a class="btn btn-primary" href="guide.html">回到安装指南</a>
+          <a class="btn btn-ghost" href="docs.html">查看完整文档</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div class="foot-brand">
+        <a class="brand" href="index.html"><img src="assets/logo.png" alt="UpComfyUI"><span>UpComfyUI<small>UPdream COMFY RELAY</small></span></a>
+        <p>UPdream 的本地 HTTP 中转控制台。本地、云端、CLI 三种算力，一套端口与参数链路。</p>
+      </div>
+      <div class="foot-col">
+        <h5>产品</h5>
+        <a href="index.html#features">能力总览</a>
+        <a href="index.html#architecture">架构说明</a>
+        <a href="index.html#ports">端口矩阵</a>
+      </div>
+      <div class="foot-col">
+        <h5>资源</h5>
+        <a href="flow.html">使用流程</a>
+        <a href="guide.html">安装指南</a>
+        <a href="docs.html">使用文档</a>
+      </div>
+      <div class="foot-col">
+        <h5>下载</h5>
+        <a href="downloads.html#download">纯净版 v0.1.9</a>
+        <a href="bundle.html">整合包安装</a>
+        <a href="downloads.html#history">版本历史</a>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <span>© 2026 UpComfyUI. 保留所有权利。</span>
+      <span>当前最新版本 v0.1.9 · 2026-12-02</span>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/app.js"></script>
+<script>
+(function () {
+  var engines = {
+    p2p: {
+      label: "P2P 共享算力", name: "P2P 共享算力", port: "8099", portClass: "p2p",
+      note: "任务自动分发给在线且开启共享的节点；共享工作流固定为内置 UltraFast v80，素材与结果点对点回传。",
+      cost: "公益共享 · 0 云端费用", latency: "取决于在线节点", result: "P2P 节点 · 未产生云端费用"
+    },
+    local_ultra: {
+      label: "[本地] H3 UltraFast 5步", name: "[本地] H3 UltraFast v80 5步", port: "8014",
+      note: "请求转到本机 8014，ComfyUI 用 UltraFast v80 5 步出片；素材不出本机，适合快速预览。",
+      cost: "电费", latency: "本机 GPU", result: "本机 ComfyUI · 8014"
+    },
+    local_std: {
+      label: "[本地] H3 标准 25步", name: "[本地] H3 标准 25步", port: "8020",
+      note: "请求转到本机 8020，走标准 25 步；速度慢于 UltraFast，但细节与稳定性更好。",
+      cost: "电费", latency: "本机 GPU", result: "本机 ComfyUI · 8020"
+    },
+    cloud_ultra: {
+      label: "[云端] H3 UltraFast 5步", name: "[云端] H3 UltraFast v80 5步", port: "8000",
+      note: "请求转到 RunningHub 8000 端口，免部署、按秒计费；本地排队或显存不足时用它扩容。",
+      cost: "约 0.05 元/s", latency: "云端队列", result: "RunningHub · 8000 · 按秒计费"
+    },
+    cloud_std: {
+      label: "[云端] H3 标准 25步", name: "[云端] H3 标准 25步", port: "8016",
+      note: "请求转到 RunningHub 8016 端口，标准 25 步，适合云端质量优先的成片。",
+      cost: "约 0.12 元/s", latency: "云端队列", result: "RunningHub · 8016 · 按秒计费"
+    },
+    cli_wan: {
+      label: "[CLI] Wan 3.0", name: "[CLI] Wan 3.0", port: "8030",
+      note: "请求转到本机 CLI 8030，复用 updream 登录与额度，走 Wan 3.0 原生任务。",
+      cost: "CLI 额度", latency: "取决于 CLI", result: "updream CLI · Wan 3.0"
+    },
+    cli_seed: {
+      label: "[CLI] Seedance 2.5 草稿", name: "[CLI] Seedance 2.5 草稿", port: "8008",
+      note: "请求转到本机 CLI 8008，走 Seedance 2.5 草稿档，适合快速验证构图。",
+      cost: "CLI 额度", latency: "取决于 CLI", result: "updream CLI · Seedance 2.5"
+    }
+  };
+
+  var current = "p2p";
+  var running = false;
+  var engineBtn = document.getElementById("engineBtn");
+  var menu = document.getElementById("engineMenu");
+  var engineLabel = document.getElementById("engineLabel");
+  var routeName = document.getElementById("routeName");
+  var routePort = document.getElementById("routePort");
+  var routeNote = document.getElementById("routeNote");
+  var routeCost = document.getElementById("routeCost");
+  var routeLatency = document.getElementById("routeLatency");
+  var routeSteps = document.querySelectorAll("#routeSteps li");
+  var runBtn = document.getElementById("runBtn");
+  var sendBtn = document.getElementById("sendBtn");
+  var runStatus = document.getElementById("runStatus");
+  var runBar = document.getElementById("runBar");
+  var runResult = document.getElementById("runResult");
+  var resultMeta = document.getElementById("resultMeta");
+
+  function setEngine(key) {
+    if (!engines[key]) return;
+    current = key;
+    var e = engines[key];
+    engineLabel.textContent = e.label;
+    routeName.textContent = e.name;
+    routePort.textContent = e.port;
+    routePort.className = "ud-port" + (e.portClass ? " " + e.portClass : "");
+    routeNote.textContent = e.note;
+    routeCost.textContent = e.cost;
+    routeLatency.textContent = e.latency;
+    resultMeta.textContent = e.result;
+    menu.querySelectorAll(".ud-option").forEach(function (btn) {
+      var on = btn.getAttribute("data-engine") === key;
+      btn.classList.toggle("selected", on);
+      btn.querySelector(".ud-check").textContent = on ? "✓" : "";
+    });
+    resetRun();
+  }
+
+  function resetRun() {
+    if (running) return;
+    routeSteps.forEach(function (li) { li.classList.remove("active", "done"); });
+    runBar.style.width = "0";
+    runResult.classList.remove("show");
+    runStatus.textContent = "待命";
+  }
+
+  function openMenu(open) {
+    menu.hidden = !open;
+    engineBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  engineBtn.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    openMenu(menu.hidden);
+  });
+
+  menu.addEventListener("click", function (ev) {
+    var btn = ev.target.closest(".ud-option");
+    if (!btn) return;
+    setEngine(btn.getAttribute("data-engine"));
+    openMenu(false);
+  });
+
+  document.addEventListener("click", function (ev) {
+    if (!menu.hidden && !menu.contains(ev.target) && ev.target !== engineBtn && !engineBtn.contains(ev.target)) {
+      openMenu(false);
+    }
+  });
+
+  function runSimulation() {
+    if (running) return;
+    running = true;
+    runBtn.disabled = true;
+    sendBtn.disabled = true;
+    runBtn.textContent = "生成中…";
+    runResult.classList.remove("show");
+    routeSteps.forEach(function (li) { li.classList.remove("active", "done"); });
+    runBar.style.width = "4%";
+    runStatus.textContent = "打包素材";
+    routeSteps[0].classList.add("active");
+    var delays = [650, 900, 1200, 700];
+    var marks = [0, 1, 2, 3];
+    var i = 0;
+    function next() {
+      if (i < 3) {
+        routeSteps[i].classList.remove("active");
+        routeSteps[i].classList.add("done");
+        routeSteps[i + 1].classList.add("active");
+        runBar.style.width = (25 * (i + 1) + 8) + "%";
+        runStatus.textContent = ["进入 8010", "优化与路由", "执行端生成"][i];
+        i += 1;
+        setTimeout(next, delays[i]);
+      } else {
+        routeSteps[3].classList.remove("active");
+        routeSteps[3].classList.add("done");
+        runBar.style.width = "100%";
+        runStatus.textContent = "已完成";
+        runResult.classList.add("show");
+        running = false;
+        runBtn.disabled = false;
+        sendBtn.disabled = false;
+        runBtn.textContent = "模拟一次生成";
+      }
+    }
+    setTimeout(next, delays[0]);
+  }
+
+  runBtn.addEventListener("click", runSimulation);
+  sendBtn.addEventListener("click", runSimulation);
+
+  menu.querySelectorAll(".ud-option").forEach(function (btn) {
+    var on = btn.getAttribute("data-engine") === "p2p";
+    btn.querySelector(".ud-check").textContent = on ? "✓" : "";
+  });
+})();
+</script>
+</body>
+</html>
