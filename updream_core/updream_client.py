@@ -359,9 +359,12 @@ def _uses_cloud_key(port):
 
 
 def port_api_key(port, base):
-    """云端端口用 RunningHub LLM Key；本地 / CLI / P2P 端口留空。"""
-    key, _source = secrets.resolve_runninghub_key(base or {})
-    return key if _uses_cloud_key(port or {}) else ""
+    """云端端口用 RunningHub LLM Key；本地/CLI/P2P 用非空占位（Updream 要求）。"""
+    if _uses_cloud_key(port or {}):
+        key, _source = secrets.resolve_runninghub_key(base or {})
+        return key
+    port_id = str((port or {}).get("id") or "").strip()
+    return ("local-%s" % port_id) if port_id else "local"
 
 
 def _short_name(name, port_id, media="video"):
