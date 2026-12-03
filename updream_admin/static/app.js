@@ -524,8 +524,8 @@ async function renderPortsPanel(view, tab = "ports") {
 
 const PORT_COL_STORAGE = "updream.portCols.v1";
 const PORT_COL_PX_STORAGE = "updream.portColsPx.v1";
-const PORT_COL_MIN = [86, 78, 150, 92, 150, 96, 96, 118, 30, 128];
-const PORT_COL_FIXED = [88, 230, 430, 136, 401, 148, 136, 453, 65, 153];
+const PORT_COL_MIN = [120, 78, 150, 92, 150, 96, 96, 118, 30, 128];
+const PORT_COL_FIXED = [156, 230, 430, 136, 401, 148, 136, 453, 65, 153];
 const PORT_FIXED_TOTAL = PORT_COL_FIXED.reduce((sum, value) => sum + value, 0);
 
 function portSavedFractions(count) {
@@ -653,7 +653,7 @@ function initPortColumns(view) {
     grip.title = "拖动调整列宽；双击恢复默认";
     grip.addEventListener("mousedown", (event) => startPortColumnDrag(event, table, index));
     grip.addEventListener("dblclick", () => {
-      try { localStorage.removeItem(PORT_COL_STORAGE); } catch (err) { /* 忽略 */ }
+      try { localStorage.removeItem(PORT_COL_STORAGE); localStorage.removeItem(PORT_COL_PX_STORAGE); } catch (err) { /* 忽略 */ }
       table.querySelectorAll("colgroup col").forEach((col) => col.style.removeProperty("width"));
     });
     cell.appendChild(grip);

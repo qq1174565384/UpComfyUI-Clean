@@ -3640,6 +3640,8 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
 .chain-meta { margin: 0 0 10px; }
 /* 端口单元格：拖动按钮与状态点分开排列 */
 .ports-page .port-table .port-id-row { gap: 6px; }
+.ports-page .port-table .port-id-cell { overflow: hidden; }
+.ports-page .port-table .port-id-row { min-width: 0; }
 .ports-page .port-table .port-drag {
   flex: 0 0 auto; width: 20px; height: 24px;
   font-size: 13px; border-radius: 5px;
