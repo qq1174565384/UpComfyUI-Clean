@@ -6,7 +6,6 @@ Updream 的 LLM 配置在云端，本地只保存账号与 api_configs，因此�
 """
 
 import os
-import re
 import sqlite3
 import subprocess
 import time
@@ -345,7 +344,7 @@ def list_api_configs(db_path="", settings=None):
     return {"ok": True, "configs": rows}
 
 
-NAME_LIMIT = 20
+NAME_LIMIT = 60
 
 
 def _uses_cloud_key(port):
@@ -366,14 +365,9 @@ def port_api_key(port, base):
 
 
 def _short_name(name, port_id, media="video"):
-    """Updream 配置名最多 20 字；超长时退回「[标签] 视频/图片 端口」。"""
+    """保留端口原始长名称，仅做空白归一和 60 字上限保护。"""
     text = " ".join(str(name or "").split()).strip() or ("端口 %s" % port_id)
-    if len(text) <= NAME_LIMIT:
-        return text
-    match = re.match(r"\[([^\]]{1,10})\]", text)
-    prefix = "[%s] " % match.group(1) if match else ""
-    kind = "图片" if media == "image" else "视频"
-    return ("%s%s %s" % (prefix, kind, port_id))[:NAME_LIMIT]
+    return text[:NAME_LIMIT]
 
 
 def _unique_name(display, port_id, used):
