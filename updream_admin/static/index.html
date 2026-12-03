@@ -8,7 +8,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon-portal.png?v=20261128z1805">
   <link rel="icon" type="image/x-icon" href="/static/favicon-portal.ico?v=20261128z1805">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon-portal.png?v=20261128z1805">
-  <link rel="stylesheet" href="/static/style.css?v=20261203p1">
+  <link rel="stylesheet" href="/static/style.css?v=20261203p2">
 </head>
 <body>
   <div class="shell">
@@ -80,6 +80,9 @@
           <p id="page-sub">端口状态、运行状态与配置健康度</p>
         </div>
         <div class="top-actions">
+          <button class="update-pill" id="btn-update" type="button" hidden title="发现 GitHub 新版本">
+            <span class="update-dot"></span><span id="update-text">发现新版本</span>
+          </button>
           <span class="health-pill" id="health-pill">
             <span class="status-dot" id="health-dot"></span>
             <span class="health-text" id="health-text">连接中</span>
@@ -94,6 +97,6 @@
   </div>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root"></div>
-  <script src="/static/app.js?v=20261203p35"></script>
+  <script src="/static/app.js?v=20261203p36"></script>
 </body>
 </html>

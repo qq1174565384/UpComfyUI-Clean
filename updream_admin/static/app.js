@@ -6982,6 +6982,95 @@ async function refreshHealth() {
   }
 }
 
+/* ---------------- GitHub 更新 ---------------- */
+
+let updateInfo = null;
+
+function formatUpdateTime(value) {
+  if (!value) return "-";
+  const date = new Date(value);
+  return isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
+}
+
+function renderUpdatePill(info) {
+  const btn = $("#btn-update");
+  if (!btn) return;
+  const hasUpdate = !!(info && info.update_available);
+  btn.hidden = !hasUpdate;
+  if (!hasUpdate) return;
+  const text = $("#update-text");
+  if (text) text.textContent = info.local ? "更新 " + info.latest : "发现新版本";
+  btn.title = [info.message, info.date].filter(Boolean).join("\n") || "发现 GitHub 新版本";
+}
+
+async function checkUpdate(manual = false) {
+  try {
+    const data = await api("/update/check" + (manual ? "?force=1" : ""));
+    updateInfo = data;
+    renderUpdatePill(data);
+    if (manual) {
+      if (data.update_available) toast("发现新版本 " + data.latest, "ok");
+      else toast("已是最新版本", "ok");
+    }
+    return data;
+  } catch (err) {
+    if (manual) toast(err.message || "检查更新失败", "err");
+    return null;
+  }
+}
+
+function openUpdateDialog() {
+  if (!updateInfo || !updateInfo.update_available) {
+    checkUpdate(true);
+    return;
+  }
+  const info = updateInfo;
+  const modal = openModal({
+    title: "发现新版本",
+    body: `
+      <div class="update-row"><span class="muted">当前版本</span><b class="mono">${esc(info.local || "未记录")}</b></div>
+      <div class="update-row"><span class="muted">最新提交</span><b class="mono">${esc(info.latest)}</b></div>
+      <div class="update-row"><span class="muted">提交时间</span><span>${esc(formatUpdateTime(info.date))}</span></div>
+      ${info.message ? `<div class="update-msg">${esc(info.message)}</div>` : ""}
+      <div class="update-note">更新只覆盖程序代码（updream_admin / updream_core / 脚本 / 文档），不会修改 workflows.json、data、runtime、ComfyUI 和模型；覆盖前会自动备份到 data/updates。</div>`,
+    footer: `<button class="btn ghost" data-close="1" type="button">取消</button>
+      <button class="btn primary" id="btn-update-now" type="button">立即更新</button>`,
+  });
+  const nowBtn = $("#btn-update-now", modal);
+  nowBtn.addEventListener("click", async () => {
+    nowBtn.disabled = true;
+    nowBtn.textContent = "正在更新…";
+    modal.querySelector(".modal-body").innerHTML =
+      `<div class="update-progress"><span class="update-spinner"></span><span>正在下载并覆盖代码，请勿关闭控制台…</span></div>`;
+    try {
+      const res = await api("/update/apply", { method: "POST", body: {} });
+      updateInfo = null;
+      renderUpdatePill(null);
+      modal.querySelector(".modal-body").innerHTML = `
+        <div class="update-done-title">已更新到 ${esc(res.commit || "最新版本")}</div>
+        <div class="small">本次更新 ${res.updated || 0} 个文件，备份在 <span class="mono">${esc(res.backup || "data/updates")}</span></div>
+        <div class="update-note">${res.restart_required
+          ? "Python 代码有变化，请关闭控制台窗口并重新启动 UpComfyUI 控制台后生效。"
+          : "静态资源已更新，页面将自动刷新生效。"}</div>`;
+      modal.querySelector(".modal-foot").innerHTML = res.restart_required
+        ? `<button class="btn primary" data-close="1" type="button">知道了</button>`
+        : `<button class="btn primary" id="btn-update-reload" type="button">刷新页面</button>`;
+      if (res.restart_required) return;
+      $("#btn-update-reload", modal).addEventListener("click", () => location.reload());
+      setTimeout(() => location.reload(), 2500);
+    } catch (err) {
+      modal.querySelector(".modal-body").innerHTML =
+        `<div class="error-box">${esc(err.message || "更新失败，请稍后重试")}</div>`;
+      modal.querySelector(".modal-foot").innerHTML = `<button class="btn ghost" data-close="1" type="button">关闭</button>
+        <button class="btn primary" id="btn-update-retry" type="button">重试</button>`;
+      $("#btn-update-retry", modal).addEventListener("click", () => {
+        closeModal();
+        setTimeout(openUpdateDialog, 50);
+      });
+    }
+  });
+}
+
 async function boot() {
   try {
     const health = await api("/health");
@@ -6989,7 +7078,11 @@ async function boot() {
   } catch (err) {
     setHealth(false, "控制台未响应");
   }
+  const updateBtn = $("#btn-update");
+  if (updateBtn) updateBtn.addEventListener("click", openUpdateDialog);
   await navigate();
+  checkUpdate(false);
+  setInterval(() => checkUpdate(false), 30 * 60 * 1000);
 }
 
 

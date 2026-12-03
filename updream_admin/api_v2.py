@@ -435,6 +435,22 @@ class Console:
             "config_version": self.store.read().get("version", 1),
         }
 
+    def update_check(self, force=False):
+        """检查 GitHub main 是否有新提交。"""
+        from updream_core import updater
+        try:
+            return updater.check(force=bool(force))
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def update_apply(self):
+        """下载 GitHub main 并覆盖程序代码（保留配置、数据与运行时）。"""
+        from updream_core import updater
+        try:
+            return updater.apply_update()
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
     def system_comfyui(self):
         """托盘「打开ComfyUI」：返回配置地址与运行状态。"""
         try:

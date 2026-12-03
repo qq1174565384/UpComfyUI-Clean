@@ -168,6 +168,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if rest == ["health"]:
             self._send_json(200, console.health())
             return
+        if rest == ["update", "check"]:
+            force = (query.get("force") or [""])[0] in ("1", "true", "yes")
+            self._send_json(200, console.update_check(force))
+            return
         if rest == ["system", "comfyui"]:
             self._send_json(200, console.system_comfyui())
             return
@@ -317,6 +321,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
     def _handle_api_post(self, path, body):
         console = self.console
         rest = [unquote(p) for p in path.strip("/").split("/")][2:]
+        if rest == ["update", "apply"]:
+            self._send_json(200, console.update_apply())
+            return
         if rest == ["p2p", "config"]:
             self._send_json(200, console.p2p_save(body))
             return
