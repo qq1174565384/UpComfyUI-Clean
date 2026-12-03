@@ -424,10 +424,18 @@ class Console:
     # ---------------- 基础 ----------------
 
     def health(self):
+        app_version = ""
+        try:
+            with open(os.path.join(paths.BASE_DIR, "upcomfyui_version.json"),
+                      "r", encoding="utf-8") as fh:
+                app_version = str(json.load(fh).get("version") or "")
+        except Exception:
+            pass
         return {
             "ok": True,
             "name": "UpComfyUI 网关控制台",
             "version": "2.0.0-p0",
+            "app_version": app_version,
             "time": schema.now_iso(),
             "uptime_s": int(time.time() - self.started_at),
             "config_path": self.store.path,

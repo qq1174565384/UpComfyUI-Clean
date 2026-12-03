@@ -1866,6 +1866,19 @@ body {
   box-shadow: 0 6px 16px -6px rgba(251, 114, 153, .55);
 }
 .brand-title { font-size: 15px; letter-spacing: .2px; color: var(--text); }
+.brand-version {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--bg-soft);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  vertical-align: 1px;
+}
 .brand-sub {
   font-size: 11px;
   letter-spacing: 1.6px;

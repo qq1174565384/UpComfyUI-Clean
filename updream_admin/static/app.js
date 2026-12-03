@@ -7075,6 +7075,8 @@ async function boot() {
   try {
     const health = await api("/health");
     setHealth(true, "控制台在线");
+    const badge = $("#brand-version");
+    if (badge && health.app_version) badge.textContent = "v" + health.app_version;
   } catch (err) {
     setHealth(false, "控制台未响应");
   }
