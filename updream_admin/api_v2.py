@@ -980,6 +980,9 @@ class Console:
                 client["model_name"] = client.get("model_name") or key
                 client["endpoint_id"] = client.get("endpoint_id") or \
                     str(model.get("endpoint_id") or key)
+                if not client.get("api_key"):
+                    client["api_key"] = updream_client.port_api_key(
+                        port, data.get("base") or {})
                 item["updream_client"] = client
             out.append(item)
         entry_port = str(p2p_share.load_config().get("entry_port") or 8099)

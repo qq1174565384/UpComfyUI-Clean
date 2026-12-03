@@ -6,13 +6,13 @@ Updream 的 LLM 配置在云端，本地只保存账号与 api_configs，因此�
 """
 
 import os
+import re
 import sqlite3
 import subprocess
 import time
-import uuid
 from datetime import datetime
 
-from . import paths
+from . import paths, secrets
 
 _CLIENT_NAMES = ("updream_web.exe", "Updream.exe", "updream.exe")
 
@@ -210,7 +210,8 @@ def _now():
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%f")
 
 
-def upsert_api_config(port_id, name="", media_type="video", db_path="", settings=None):
+def upsert_api_config(port_id, name="", media_type="video", db_path="", settings=None,
+                      api_key=None):
     """把端口写入 Updream 的 api_configs；同地址同类型视为同一条记录。"""
     db = _db_path_for(settings, db_path)
     if not db:
@@ -224,38 +225,31 @@ def upsert_api_config(port_id, name="", media_type="video", db_path="", settings
     generation = "video" if media_type == "video" else "image"
     model = "sed2" if media_type == "video" else "gpt-image-2"
     endpoint_id = "sed2" if media_type == "video" else None
-    display = (str(name or "").strip() or ("端口 %s" % port_id))[:60]
+    display = _short_name(name, port_id, generation)
     try:
         conn = sqlite3.connect(db, timeout=10)
         conn.execute("PRAGMA busy_timeout=8000")
         row = conn.execute(
             "select id, name, api_key from api_configs where base_url=? and generation_type=? "
             "order by id limit 1", (base_url, generation)).fetchone()
-        existing_key = conn.execute(
-            "select api_key from api_configs where provider=? and api_key is not null "
-            "and api_key<>'' order by id limit 1", (provider,)).fetchone()
-        # 本地端口不校验 Key，但客户端要求非空；没有历史 Key 时生成一个占位值
-        api_key = existing_key[0] if existing_key else uuid.uuid4().hex
         stamp = _now()
         if row:
             config_id = row[0]
+            next_key = str(row[2] or "") if api_key is None else str(api_key or "")
             conn.execute(
-                "update api_configs set name=?, provider=?, model=?, endpoint_id=?, "
-                "is_active=1, mtime=? where id=?",
-                (display, provider, model, endpoint_id, stamp, config_id))
+                "update api_configs set name=?, provider=?, api_key=?, model=?, "
+                "endpoint_id=?, is_active=1, mtime=? where id=?",
+                (display, provider, next_key, model, endpoint_id, stamp, config_id))
             action = "updated"
         else:
             used = {item[0] for item in conn.execute("select name from api_configs")}
-            unique = display
-            index = 2
-            while unique in used:
-                unique = "%s (%s)" % (display, port_id if index == 2 else "%s-%d" % (port_id, index))
-                index += 1
+            unique = _unique_name(display, port_id, used)
+            insert_key = "" if api_key is None else str(api_key or "")
             cursor = conn.execute(
                 "insert into api_configs (name, provider, api_key, base_url, model, endpoint_id, "
                 "generation_type, is_active, ctime, mtime, use_proxy) "
                 "values (?,?,?,?,?,?,?,?,?,?,0)",
-                (unique, provider, api_key, base_url, model, endpoint_id, generation, 1,
+                (unique, provider, insert_key, base_url, model, endpoint_id, generation, 1,
                  stamp, stamp))
             config_id = cursor.lastrowid
             display = unique
@@ -351,6 +345,52 @@ def list_api_configs(db_path="", settings=None):
     return {"ok": True, "configs": rows}
 
 
+NAME_LIMIT = 20
+
+
+def _uses_cloud_key(port):
+    """云端工作流，或带云端超分/插帧的端口，需要 RunningHub Key。"""
+    backends = (port or {}).get("backends") or {}
+    if backends.get("cloud"):
+        return True
+    for feature in ("upscale", "interp"):
+        if ((port or {}).get(feature) or {}).get("backend") == "cloud":
+            return True
+    return False
+
+
+def port_api_key(port, base):
+    """云端端口用 RunningHub LLM Key；本地 / CLI / P2P 端口留空。"""
+    key, _source = secrets.resolve_runninghub_key(base or {})
+    return key if _uses_cloud_key(port or {}) else ""
+
+
+def _short_name(name, port_id, media="video"):
+    """Updream 配置名最多 20 字；超长时退回「[标签] 视频/图片 端口」。"""
+    text = " ".join(str(name or "").split()).strip() or ("端口 %s" % port_id)
+    if len(text) <= NAME_LIMIT:
+        return text
+    match = re.match(r"\[([^\]]{1,10})\]", text)
+    prefix = "[%s] " % match.group(1) if match else ""
+    kind = "图片" if media == "image" else "视频"
+    return ("%s%s %s" % (prefix, kind, port_id))[:NAME_LIMIT]
+
+
+def _unique_name(display, port_id, used):
+    if display not in used:
+        return display
+    suffix = " %s" % port_id
+    base = display[:NAME_LIMIT - len(suffix)].rstrip()
+    candidate = base + suffix
+    index = 2
+    while candidate in used:
+        suffix = " %s-%d" % (port_id, index)
+        base = display[:NAME_LIMIT - len(suffix)].rstrip()
+        candidate = base + suffix
+        index += 1
+    return candidate[:NAME_LIMIT]
+
+
 def _port_fields(port):
     """把端口配置映射成 Updream api_configs 的字段。
 
@@ -376,15 +416,10 @@ def _port_fields(port):
     }
 
 
-def _insert_port(conn, fields, used_names, provider_keys, stamp):
-    display = fields["label"][:40]
-    unique = display
-    index = 2
-    while unique in used_names:
-        unique = "%s (%s)" % (display, fields["port"] if index == 2
-                              else "%s-%d" % (fields["port"], index))
-        index += 1
-    api_key = fields["api_key"] or provider_keys.get(fields["provider"]) or uuid.uuid4().hex
+def _insert_port(conn, fields, used_names, stamp):
+    display = _short_name(fields["label"], fields["port"], fields["media"])
+    unique = _unique_name(display, fields["port"], used_names)
+    api_key = fields["api_key"]
     cursor = conn.execute(
         "insert into api_configs (name, provider, api_key, base_url, model, endpoint_id, "
         "generation_type, is_active, ctime, mtime, use_proxy) "
@@ -392,7 +427,6 @@ def _insert_port(conn, fields, used_names, provider_keys, stamp):
         (unique, fields["provider"], api_key, fields["base_url"], fields["model"],
          fields["endpoint_id"], fields["media"], fields["active"], stamp, stamp))
     used_names.add(unique)
-    provider_keys.setdefault(fields["provider"], api_key)
     return {"port": fields["port"], "action": "inserted", "id": cursor.lastrowid,
             "name": unique, "base_url": fields["base_url"],
             "provider": fields["provider"], "model": fields["model"],
@@ -426,7 +460,7 @@ def _reorder_configs(conn, ports):
 
 
 def import_ports(ports, db_path="", settings=None):
-    """只新增端口对应的 API 配置，已存在的（同地址同类型）跳过。"""
+    """同步端口对应的 API 配置：新增缺失项，修复超长名称，并更新 Key/模型。"""
     db = _db_path_for(settings, db_path)
     if not db:
         return {"ok": False, "results": [], "db": "",
@@ -435,33 +469,56 @@ def import_ports(ports, db_path="", settings=None):
         return {"ok": False, "results": [], "db": db,
                 "error": "未找到 Updream 数据文件（%s），请先安装或启动一次 Updream 客户端" % db}
     results = []
-    inserted = skipped = 0
+    inserted = updated = skipped = 0
     try:
         conn = sqlite3.connect(db, timeout=15)
         conn.execute("PRAGMA busy_timeout=12000")
         used_names = {row[0] for row in conn.execute("select name from api_configs") if row[0]}
-        provider_keys = {}
-        for provider, api_key in conn.execute(
-                "select provider, api_key from api_configs "
-                "where api_key is not null and api_key<>'' order by id"):
-            provider_keys.setdefault(provider, api_key)
         stamp = _now()
         for port in ports or []:
             fields = _port_fields(port)
             if not fields["port"]:
                 continue
             row = conn.execute(
-                "select id, name from api_configs where base_url=? and generation_type=? "
+                "select id, name, api_key, provider, model, endpoint_id, is_active "
+                "from api_configs where base_url=? and generation_type=? "
                 "order by id limit 1", (fields["base_url"], fields["media"])).fetchone()
             if row:
-                skipped += 1
-                results.append({"port": fields["port"], "action": "skipped",
-                                "id": row[0], "name": row[1],
+                config_id, current_name = row[0], row[1]
+                others = set(used_names)
+                if current_name:
+                    others.discard(current_name)
+                if not current_name or len(current_name) > NAME_LIMIT:
+                    display = _short_name(fields["label"], fields["port"], fields["media"])
+                    desired_name = _unique_name(display, fields["port"], others)
+                else:
+                    desired_name = current_name
+                current_key = str(row[2] or "")
+                desired_values = (desired_name, fields["provider"], fields["api_key"],
+                                  fields["model"], fields["endpoint_id"], fields["active"])
+                old_values = (current_name, row[3], current_key, row[4], row[5], row[6])
+                if desired_values != old_values:
+                    conn.execute(
+                        "update api_configs set name=?, provider=?, api_key=?, model=?, "
+                        "endpoint_id=?, is_active=?, mtime=? where id=?",
+                        (desired_name, fields["provider"], fields["api_key"],
+                         fields["model"], fields["endpoint_id"], fields["active"],
+                         stamp, config_id))
+                    if current_name:
+                        used_names.discard(current_name)
+                    used_names.add(desired_name)
+                    action = "updated"
+                    updated += 1
+                else:
+                    action = "skipped"
+                    skipped += 1
+                results.append({"port": fields["port"], "action": action,
+                                "id": config_id, "name": desired_name,
                                 "base_url": fields["base_url"],
                                 "provider": fields["provider"],
                                 "model": fields["model"]})
                 continue
-            results.append(_insert_port(conn, fields, used_names, provider_keys, stamp))
+            results.append(_insert_port(conn, fields, used_names, stamp))
             inserted += 1
         _reorder_configs(conn, ports)
         conn.commit()
@@ -470,11 +527,11 @@ def import_ports(ports, db_path="", settings=None):
         return {"ok": False, "results": results, "db": db,
                 "error": "写入 Updream 配置失败：%s（如果客户端正在运行，请先退出再重试）" % exc}
     return {"ok": True, "db": db, "results": results, "inserted": inserted,
-            "skipped": skipped, "total": len(results)}
+            "updated": updated, "skipped": skipped, "total": len(results)}
 
 
 def reset_ports(ports, db_path="", settings=None):
-    """清空 Updream 全部 API 配置，再按当前端口重新写入（Key 尽量沿用旧值）。"""
+    """清空 Updream 全部 API 配置，再按当前端口重新写入（Key 按端口后端策略）。"""
     db = _db_path_for(settings, db_path)
     if not db:
         return {"ok": False, "results": [], "db": "",
@@ -487,11 +544,6 @@ def reset_ports(ports, db_path="", settings=None):
     try:
         conn = sqlite3.connect(db, timeout=15)
         conn.execute("PRAGMA busy_timeout=12000")
-        provider_keys = {}
-        for provider, api_key in conn.execute(
-                "select provider, api_key from api_configs "
-                "where api_key is not null and api_key<>'' order by id"):
-            provider_keys.setdefault(provider, api_key)
         deleted = conn.execute("select count(*) from api_configs").fetchone()[0]
         conn.execute("delete from api_configs")
         used_names = set()
@@ -500,7 +552,7 @@ def reset_ports(ports, db_path="", settings=None):
             fields = _port_fields(port)
             if not fields["port"]:
                 continue
-            results.append(_insert_port(conn, fields, used_names, provider_keys, stamp))
+            results.append(_insert_port(conn, fields, used_names, stamp))
             inserted += 1
         _reorder_configs(conn, ports)
         conn.commit()
