@@ -973,16 +973,17 @@ class Console:
             picked = adapters.select_updream_model(port, models, selected)
             key = str(picked.get("key") or "")
             model = picked.get("model") or {}
+            client = dict(item.get("updream_client") or {})
             if key:
-                client = dict(item.get("updream_client") or {})
                 if model.get("provider"):
                     client["provider"] = str(model["provider"])
                 client["model_name"] = client.get("model_name") or key
                 client["endpoint_id"] = client.get("endpoint_id") or \
                     str(model.get("endpoint_id") or key)
-                if not client.get("api_key"):
-                    client["api_key"] = updream_client.port_api_key(
-                        port, data.get("base") or {})
+            if not client.get("api_key"):
+                client["api_key"] = updream_client.port_api_key(
+                    port, data.get("base") or {})
+            if client:
                 item["updream_client"] = client
             out.append(item)
         entry_port = str(p2p_share.load_config().get("entry_port") or 8099)
@@ -997,6 +998,7 @@ class Console:
                     "provider": "seedance",
                     "model_name": "sed2",
                     "endpoint_id": "sed2",
+                    "api_key": "local-%s" % entry_port,
                     "notes": "P2P 共享算力入口：参数可传，任务自动分发给开启共享的节点",
                 },
             })
