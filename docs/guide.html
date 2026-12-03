@@ -65,10 +65,10 @@
         <div class="dl-main">
           <div class="dl-version">
             <span class="tag">● v0.1.9</span>
-            <span class="date">纯净版 19.40 MB · 整合包约 4 GB + 模型约 92 GB</span>
+            <span class="date">纯净版 19.56 MB · 整合包约 3.89 GB（不含模型）+ 模型约 92 GB</span>
           </div>
           <h1>先选路线<br>再按步骤装好</h1>
-          <p>纯净版只包含控制台，适合已经有 ComfyUI 的用户；整合包把 ComfyUI 运行时、4 个本地工作流所需的 14 个模型与 updream 客户端一起装好，适合新机器或不想配置环境的用户。两条路线使用同一套控制台、端口协议与参数链路。</p>
+          <p>纯净版只包含控制台，适合已经有 ComfyUI 的用户；整合包把 ComfyUI 运行时与 updream 客户端一起装好，不含模型权重，已有模型可直接复用，适合新机器或不想配置环境的用户。两条路线使用同一套控制台、端口协议与参数链路。</p>
           <div class="dl-actions">
             <a class="btn btn-primary" href="#choose">对比两种方式</a>
             <a class="btn btn-ghost" href="#clean">直接看纯净版步骤</a>
@@ -78,8 +78,8 @@
         <aside class="dl-side">
           <h4>At a glance</h4>
           <dl>
-            <div><dt>纯净版</dt><dd>19.40 MB · GitHub Releases</dd></div>
-            <div><dt>整合包程序</dt><dd>约 4 GB · 百度 / 夸克</dd></div>
+            <div><dt>纯净版</dt><dd>19.56 MB · GitHub Releases</dd></div>
+            <div><dt>整合包程序</dt><dd>约 3.89 GB（不含模型）· 百度 / 夸克</dd></div>
             <div><dt>整合包模型</dt><dd>约 91.6 GB · 百度网盘</dd></div>
             <div><dt>共同组件</dt><dd>8010 控制台 + 9 端口协议</dd></div>
             <div><dt>平台</dt><dd>Windows 10 / 11 64 位</dd></div>
@@ -104,7 +104,7 @@
           <h3>纯净版</h3>
           <p>只包含 UpComfyUI 控制台与启动器。适合已经装好 ComfyUI、模型齐全，或者主要使用云端与 CLI 的用户。</p>
           <div class="route-meta">
-            <span><b>下载：</b>GitHub Releases · 19.40 MB</span>
+            <span><b>下载：</b>GitHub Releases · 19.56 MB</span>
             <span><b>需要：</b>已有的 ComfyUI 目录与模型</span>
             <span><b>本地出片：</b>接上自己的 ComfyUI 即可</span>
           </div>
@@ -113,9 +113,9 @@
         <div class="card route-card">
           <span class="route-tag">Route 02 · Bundle</span>
           <h3>整合包</h3>
-          <p>包含控制台、ComfyUI 便携运行时、14 个本地模型、updream 客户端与 CLI。适合新机器、想跳过环境配置的用户。</p>
+          <p>包含控制台、ComfyUI 便携运行时、updream 客户端与 CLI；不含模型权重，已有模型按目录放好即可复用。</p>
           <div class="route-meta">
-            <span><b>下载：</b>百度网盘 / 夸克网盘 · 程序约 4 GB</span>
+            <span><b>下载：</b>百度网盘 / 夸克网盘 · 程序约 3.89 GB</span>
             <span><b>模型：</b>百度网盘 · 约 91.6 GB</span>
             <span><b>本地出片：</b>解压 + 放模型即可</span>
           </div>
@@ -141,14 +141,14 @@
           <table class="ports">
             <thead><tr><th>项目</th><th>纯净版</th><th>整合包</th></tr></thead>
             <tbody>
-              <tr><td>下载体积</td><td>19.40 MB</td><td>程序约 4 GB + 模型约 91.6 GB</td></tr>
+              <tr><td>下载体积</td><td>19.56 MB</td><td>程序约 3.89 GB（不含模型）+ 模型约 91.6 GB</td></tr>
               <tr><td>ComfyUI</td><td>使用你已有的安装</td><td>内置便携运行时</td></tr>
-              <tr><td>模型</td><td>使用你已有的模型</td><td>随包提供 14 个模型（单独下载）</td></tr>
+              <tr><td>模型</td><td>使用你已有的模型</td><td>不含模型权重，已有模型可直接复用（可选模型包）</td></tr>
               <tr><td>updream 客户端</td><td>自行安装或指定路径</td><td>内置 0.3.0 客户端与 CLI</td></tr>
               <tr><td>本地出片</td><td>接上 ComfyUI 即可</td><td>解压 + 放模型即可</td></tr>
               <tr><td>云端 / CLI</td><td>支持</td><td>支持</td></tr>
               <tr><td>安装重点</td><td>填写 ComfyUI 地址与目录</td><td>把 models 放到正确位置</td></tr>
-              <tr><td>升级方式</td><td>替换程序文件</td><td>保留 models / workflows.json / data，替换程序</td></tr>
+              <tr><td>升级方式</td><td>控制台一键更新</td><td>控制台一键更新（保留 models / workflows.json / data）</td></tr>
               <tr><td>适合谁</td><td>已有 ComfyUI 的用户</td><td>新机器、不想配置环境的用户</td></tr>
             </tbody>
           </table>
@@ -220,17 +220,17 @@
       <div class="reveal">
         <div class="eyebrow">Route 02 · Bundle</div>
         <h2 class="section-title">整合包安装</h2>
-        <p class="section-sub">程序包约 4 GB，模型包约 91.6 GB；已有模型的人只下程序包。</p>
+        <p class="section-sub">程序包约 3.89 GB（不含模型），模型包约 91.6 GB；已有模型的人只下程序包。</p>
       </div>
       <div class="steps steps-3 reveal">
         <div class="step">
           <h3>下载程序包</h3>
-          <p>百度网盘或夸克网盘下载 <b>UpComfyUI_Full_v0.1.9.zip</b>；需要本地出片时再下模型包。</p>
-          <div class="cmd-line">约 4 GB</div>
+          <p>百度网盘或夸克网盘下载 <b>UpComfyUI_Full_v0.1.9_NoModels_20261203.zip</b>；需要本地出片时再下模型包。</p>
+          <div class="cmd-line">约 3.89 GB</div>
         </div>
         <div class="step">
           <h3>解压到非系统盘</h3>
-          <p>建议预留 110 GB 以上空间，解压后保持目录结构，不要单独移动运行时文件。</p>
+          <p>程序解压约 7 GB；模型另放，按需预留空间，保持目录结构，不要单独移动运行时文件。</p>
           <div class="cmd-line">UpComfyUI_Full_v0.1.9\</div>
         </div>
         <div class="step">
@@ -321,7 +321,7 @@
     <div class="wrap">
       <div class="cta-band reveal">
         <h2>选好路线，开始下载</h2>
-        <p>纯净版在 GitHub Releases；整合包在百度网盘与夸克网盘，模型单独下载。</p>
+        <p>纯净版在 GitHub Releases；整合包在百度网盘与夸克网盘，不含模型，已有模型可直接复用或单独下载模型包。</p>
         <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
           <a class="btn btn-primary" href="downloads.html#download">下载纯净版</a>
           <a class="btn btn-ghost" href="bundle.html#downloads">下载整合包</a>
@@ -359,7 +359,7 @@
     </div>
     <div class="foot-bottom">
       <span>© 2026 UpComfyUI. 保留所有权利。</span>
-      <span>当前最新版本 v0.1.9 · 2026-12-02</span>
+      <span>当前最新版本 v0.1.9 · 2026-12-03</span>
     </div>
   </div>
 </footer>

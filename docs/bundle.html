@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>整合包安装 · UpComfyUI</title>
-<meta name="description" content="UpComfyUI 整合包 v0.1.9 安装说明：程序包与模型包分开下载，已有模型可跳过 92GB 下载；含模型放置路径、14 个模型清单与一键启动步骤。">
+<meta name="description" content="UpComfyUI 整合包 v0.1.9 安装说明：整合包不含模型权重，已有模型可直接复用；含模型放置路径、14 个模型清单、一键启动与 8010 一键更新。">
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="stylesheet" href="assets/style.css">
 <style>
@@ -56,20 +56,20 @@
         <div class="dl-main">
           <div class="dl-version">
             <span class="tag">● 整合包 v0.1.9</span>
-            <span class="date">程序与模型分开下载 · 2026-12-03</span>
+            <span class="date">不含模型权重 · 2026-12-03</span>
           </div>
-          <h1>一次装好<br>ComfyUI + 模型 + updream</h1>
-          <p>整合包把 UpComfyUI 控制台、ComfyUI 便携运行时、4 个本地工作流所需的 14 个模型、Updream 0.3.0 客户端与 CLI 装在一起。程序包约 4 GB，模型包约 92 GB：已有同款模型的人只下程序包，按路径放好即可复用。</p>
+          <h1>一次装好<br>ComfyUI + updream</h1>
+          <p>整合包把 UpComfyUI 控制台、ComfyUI 便携运行时、Updream 0.3.0 客户端与 CLI 装在一起，<b>不含模型权重</b>。程序包约 3.89 GB；已有同款模型的人按路径放好即可复用，新设备再单独下载约 91.6 GB 的模型包。</p>
           <div class="dl-actions">
             <a class="btn btn-primary" id="dl-program" href="https://pan.baidu.com/s/1z_0qVKk_mh5sTA0KtNwzzg" target="_blank" rel="noopener">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-              下载程序包 · 约 4 GB
+              下载程序包 · 约 3.89 GB
             </a>
             <a class="btn btn-ghost" id="dl-models" href="https://pan.baidu.com/s/1z_0qVKk_mh5sTA0KtNwzzg" target="_blank" rel="noopener">下载模型包 · 约 92 GB</a>
           </div>
           <div class="bundle-pending" id="download-pending">
             <b>百度网盘</b>：<a href="https://pan.baidu.com/s/1z_0qVKk_mh5sTA0KtNwzzg" target="_blank" rel="noopener" style="color:#ffd8a3">程序包 + 模型包 + 模型放置说明</a> · 提取码 <b>v722</b><br>
-            <b>夸克网盘</b>：<a href="https://pan.quark.cn/s/90a61138243f" target="_blank" rel="noopener" style="color:#ffd8a3">程序包 UpComfyUI_Full_v0.1.9.zip</a> · 提取码 <b>GH3L</b>
+            <b>夸克网盘</b>：<a href="https://pan.quark.cn/s/90a61138243f" target="_blank" rel="noopener" style="color:#ffd8a3">程序包 UpComfyUI_Full_v0.1.9_NoModels_20261203.zip</a> · 提取码 <b>GH3L</b>
           </div>
           <div class="hash-row">
             推荐目录：<code>UpComfyUI_Full_v0.1.9\ComfyUI_windows_portable\ComfyUI\models\</code>
@@ -82,8 +82,8 @@
           <h4>Bundle info</h4>
           <dl>
             <div><dt>整合包版本</dt><dd>v0.1.9</dd></div>
-            <div><dt>程序包</dt><dd>约 4.0 GB（zip）</dd></div>
-            <div><dt>解压后</dt><dd>约 6 GB</dd></div>
+            <div><dt>程序包</dt><dd>约 3.89 GB（zip）</dd></div>
+            <div><dt>解压后</dt><dd>约 6.3 GB（不含模型）</dd></div>
             <div><dt>模型包</dt><dd>14 个 · 约 91.6 GB</dd></div>
             <div><dt>平台</dt><dd>Windows 10 / 11 64 位</dd></div>
             <div><dt>本地生成</dt><dd>NVIDIA 显卡 + ComfyUI</dd></div>
@@ -106,7 +106,7 @@
         <div class="card">
           <span class="num">01 / SIZE</span>
           <h3>少下 92 GB</h3>
-          <p>程序包约 4 GB，已经包含控制台、ComfyUI 运行时、updream 客户端与全部工作流；模型只在需要本地出片时下载。</p>
+          <p>程序包约 3.89 GB，已经包含控制台、ComfyUI 运行时、updream 客户端与全部工作流；模型权重不随包，只在需要本地出片时按需下载或复用已有模型。</p>
         </div>
         <div class="card">
           <span class="num">02 / REUSE</span>
@@ -135,8 +135,8 @@
           <div class="icon-tile">
             <svg viewBox="0 0 24 24" fill="none" stroke="#ff9ec8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
           </div>
-          <h3>程序包 · 约 4 GB</h3>
-          <p>UpComfyUI 控制台 + ComfyUI 便携运行时 + updream 0.3.0 + CLI + 4 个本地工作流。解压即用，不含模型。</p>
+          <h3>程序包 · 约 3.89 GB</h3>
+          <p>UpComfyUI 控制台 + ComfyUI 便携运行时 + updream 0.3.0 + CLI + 4 个本地工作流。解压即用，不含模型权重。</p>
           <div style="display:grid;gap:10px;margin-top:18px">
             <a class="btn btn-primary btn-sm" id="dl-program-card" href="https://pan.baidu.com/s/1z_0qVKk_mh5sTA0KtNwzzg" target="_blank" rel="noopener">百度网盘 · 程序包（提取码 v722）</a>
             <a class="btn btn-ghost btn-sm" id="dl-quark-card" href="https://pan.quark.cn/s/90a61138243f" target="_blank" rel="noopener">夸克网盘 · 程序包（提取码 GH3L）</a>
@@ -174,12 +174,12 @@
       <div class="steps steps-3 reveal">
         <div class="step">
           <h3>下载程序包</h3>
-          <p>下载约 4 GB 的程序包；需要本地出片时再下载约 92 GB 的模型包。</p>
-          <div class="cmd-line">UpComfyUI_Full_v0.1.9.zip</div>
+          <p>下载约 3.89 GB 的程序包；需要本地出片时再下载约 91.6 GB 的模型包。</p>
+          <div class="cmd-line">UpComfyUI_Full_v0.1.9_NoModels_20261203.zip</div>
         </div>
         <div class="step">
           <h3>解压到非系统盘</h3>
-          <p>解压到空间充足的目录，建议预留 110 GB 以上；路径可含中文与空格。</p>
+          <p>解压到空间充足的目录，程序解压约 6.3 GB；放入模型后建议预留 100 GB 以上。路径可含中文与空格。</p>
           <div class="cmd-line">UpComfyUI_Full_v0.1.9\</div>
         </div>
         <div class="step">
@@ -310,12 +310,12 @@
           <table class="ports">
             <thead><tr><th>组件</th><th>版本 / 说明</th><th>是否必需</th></tr></thead>
             <tbody>
-              <tr><td>UpComfyUI 控制台</td><td>v0.1.9 · 8010 统一控制台与 9 个业务端口</td><td>是</td></tr>
+              <tr><td>UpComfyUI 控制台</td><td>v0.1.9 · 8010 统一控制台与 9 个业务端口，支持一键更新</td><td>是</td></tr>
               <tr><td>ComfyUI 便携运行时</td><td>python_embeded + custom_nodes，无需另装 Python</td><td>是</td></tr>
               <tr><td>本地工作流</td><td>H3 标准 25 步、H3 UltraFast v80、Qwen Image 2.1、p-h3-image 编辑</td><td>是</td></tr>
               <tr><td>Updream 客户端</td><td>0.3.0 · updream_web.exe + _internal</td><td>是</td></tr>
               <tr><td>Updream CLI</td><td>0.2.0 · tools\updream.exe，用于 8008 / 8030</td><td>可选</td></tr>
-              <tr><td>模型</td><td>14 个，约 91.6 GB，单独下载</td><td>本地出片必需</td></tr>
+              <tr><td>模型</td><td>不随包，14 个约 91.6 GB 按需下载或复用已有模型</td><td>本地出片必需</td></tr>
             </tbody>
           </table>
         </div>
@@ -347,7 +347,7 @@
         </div>
         <div class="faq-item">
           <button class="faq-q">磁盘要留多少空间？<span class="plus"></span></button>
-          <div class="faq-a"><div class="faq-a-inner">程序包解压后约 6 GB，模型约 91.6 GB，建议预留 110 GB 以上；下载 zip 与解压同时存在时还需要额外空间。模型放在同一块盘即可，不要求系统盘。</div></div>
+          <div class="faq-a"><div class="faq-a-inner">程序包解压后约 6.3 GB，不含模型；模型约 91.6 GB，建议合计预留 100 GB 以上；下载 zip 与解压同时存在时还需要额外空间。模型放在同一块盘即可，不要求系统盘。</div></div>
         </div>
         <div class="faq-item">
           <button class="faq-q">启动器被杀毒软件拦截怎么办？<span class="plus"></span></button>
@@ -355,7 +355,7 @@
         </div>
         <div class="faq-item">
           <button class="faq-q">以后升级程序要重新下载模型吗？<span class="plus"></span></button>
-          <div class="faq-a"><div class="faq-a-inner">不用。模型独立放在 <code>models</code> 目录，升级程序时保留该目录与 <code>workflows.json</code>、<code>data</code> 即可；覆盖程序文件不会影响模型。</div></div>
+          <div class="faq-a"><div class="faq-a-inner">不用。模型独立放在 <code>models</code> 目录，升级时优先用控制台右上角的「一键更新」，会增量更新代码并保留 <code>models</code>、<code>workflows.json</code> 与 <code>data</code>；也可以手动覆盖程序文件，模型不受影响。</div></div>
         </div>
       </div>
     </div>
@@ -401,7 +401,7 @@
     </div>
     <div class="foot-bottom">
       <span>© 2026 UpComfyUI. 保留所有权利。</span>
-      <span>当前最新版本 v0.1.9 · 2026-12-02</span>
+      <span>当前最新版本 v0.1.9 · 2026-12-03</span>
     </div>
   </div>
 </footer>
