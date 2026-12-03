@@ -608,9 +608,15 @@ def scan(import_new=True, bind_ports=True, sync_updream=True, start_ports=True,
                     }, name)
                     result["ports"].append({"id": port_id, "workflow_id": published["id"]})
                     if sync_updream:
+                        current = store.read()
+                        port_cfg = next(
+                            (item for item in (current.get("ports") or [])
+                             if str(item.get("id")) == str(port_id)), {})
                         synced = updream_client.upsert_api_config(
                             port_id, name, report.get("media_type") or "video",
-                            settings=settings)
+                            settings=settings,
+                            api_key=updream_client.port_api_key(
+                                port_cfg, current.get("base") or {}))
                         if synced.get("ok"):
                             result.setdefault("updream", []).append(synced)
                     if start_ports:

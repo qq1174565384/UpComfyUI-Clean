@@ -1370,8 +1370,8 @@ async function renderPortsBody(view) {
         toast(res.error || "导入失败", "err");
         return;
       }
-      showUpdreamResult("已导入到 updream", res,
-        `新增 ${res.inserted} 条，跳过已存在 ${res.skipped} 条。`);
+      showUpdreamResult("已同步到 updream", res,
+        `新增 ${res.inserted} 条，更新 ${res.updated || 0} 条，跳过 ${res.skipped} 条。`);
     } catch (err) {
       toast(err.message, "err");
     } finally {
