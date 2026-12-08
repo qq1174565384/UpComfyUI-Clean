@@ -29,6 +29,7 @@ import random
 import re
 import uuid
 import argparse
+import subprocess
 import threading
 from pathlib import Path
 from urllib.parse import urlencode, urlparse, parse_qs
@@ -70,6 +71,7 @@ from updream_core import paths as _udpaths  # noqa: E402  可迁移路径
 from updream_core import runtime_plan  # noqa: E402  8010 端口级运行时决策
 from updream_core import adapters  # noqa: E402  适配器契约（映射/变体/CLI 槽位）
 from updream_core import envelope as _envelope  # noqa: E402  标准输出信封（只增不改）
+from updream_core import workflow_tuning  # noqa: E402  内置工作流质量/速度调节
 from updream_proxy.logs import log_debug, log_info, log_error  # noqa: E402
 from updream_proxy.logs import LOG_PATH as _LOG_PATH  # noqa: E402
 from updream_proxy.media_math import (  # noqa: E402
@@ -387,6 +389,7 @@ def _apply_config_locked(data):
     _global_config["workflows"] = data.get("workflows", [])
     _global_config["ports"] = data.get("ports", []) or []
     _global_config["templates"] = data.get("templates", {}) or {}
+    _global_config["registry"] = data.get("registry", {}) or {}
     active_id = _global_config["settings"].get("active_workflow_id", "")
     _global_config["active_workflow"] = (
         _find_workflow(active_id)
@@ -485,6 +488,17 @@ def _cli_profile():
         profile, _port_cli_mapping_override())
     profile["cli"] = wan3_cfg.get("cli") or ""
     return profile
+
+
+def _workflow_tuning_settings(workflow_id):
+    """读取工作流保存的质量/速度调节（registry.<id>.tuning）。"""
+    if not workflow_id:
+        return {}
+    with _config_lock:
+        _reload_if_changed_locked()
+        entry = (_global_config.get("registry") or {}).get(str(workflow_id)) or {}
+        tuning = entry.get("tuning")
+        return tuning if isinstance(tuning, dict) else {}
 
 
 def get_active_workflow():
@@ -4503,8 +4517,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "Magi-2 至少需要 1 张参考图 / 1 段参考视频 / 1 段参考音频"})
             return
 
-        # 长视频模式：端口配置优先（关键词前缀 / 强制所有任务）
-        if wf_type == "video":
+        # 长视频模式：端口配置优先（关键词前缀 / 强制所有任务）；Tela 单段直出不走拆段
+        if wf_type == "video" and not wf.get("tela"):
             lv_cfg = _port_long_video_cfg()
             if long_video.is_long_video_prompt(prompt, lv_cfg):
                 self._handle_submit_long_video(body, wf, policy, ratio, duration, prompt,
@@ -4513,8 +4527,12 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
         # Updream CLI wan-3.0：单段任务走同一套后台任务，前端轮询方式不变
         if wf.get("backend") == "updream_cli":
-            self._handle_submit_wan3(body, wf, policy, ratio, duration, prompt,
-                                     images, videos, audios, api_key)
+            if wf.get("tela"):
+                self._handle_submit_tela(body, wf, policy, ratio, duration, prompt,
+                                         images, videos, audios, api_key)
+            else:
+                self._handle_submit_wan3(body, wf, policy, ratio, duration, prompt,
+                                         images, videos, audios, api_key)
             return
 
         log_info("[Task] 收到云端视频请求 | %s | %ss | %s | 参考图 %d | 提示词 %d 字"
@@ -4913,6 +4931,84 @@ class ProxyHandler(BaseHTTPRequestHandler):
                  % (task_id, profile.get("label") or profile.get("key") or "wan-3.0",
                     dur, resolution, ratio, len(images), len(prompt)))
 
+    def _handle_submit_tela(self, body, wf, policy, ratio, duration, prompt,
+                            images, videos, audios, api_key):
+        """Tela 本机 H3：立即返回本地 taskId，后台跑 tela render。"""
+        cfg = wf.get("tela") or {}
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        exe = _tela_abs(cfg.get("exe"), base_dir)
+        if not exe or not os.path.isfile(exe):
+            self._send_json(400, {"error": "Tela 未安装或 exe 路径无效：%s"
+                                           % (exe or "(未配置)")})
+            return
+        if videos or audios:
+            log_info("[Tela] 参考视频/音频暂未接入，已忽略 %d 段视频 / %d 段音频"
+                     % (len(videos or []), len(audios or [])))
+        try:
+            max_refs = int(cfg.get("max_refs") or 0)
+        except (TypeError, ValueError):
+            max_refs = 0
+        try:
+            min_refs = max(0, int(cfg.get("min_refs") or 0))
+        except (TypeError, ValueError):
+            min_refs = 0
+        images = list(images or [])
+        if max_refs > 0 and len(images) > max_refs:
+            log_info("[Tela] 参考图 %d 张超过上限 %d，已截断" % (len(images), max_refs))
+            images = images[:max_refs]
+        if len(images) < min_refs:
+            self._send_json(400, {"error": "Tela 至少需要 %d 张参考图，当前 %d 张"
+                                           % (min_refs, len(images))})
+            return
+        resolution = body.get("resolution") or body.get("quality") or ""
+        megapixels = body.get("megapixels")
+        seed = body.get("seed")
+        if seed not in (None, ""):
+            try:
+                seed = int(seed)
+            except (TypeError, ValueError):
+                seed = None
+        else:
+            seed = None
+        if seed is None and cfg.get("seed") not in (None, "", 0, "0"):
+            try:
+                seed = int(cfg.get("seed"))
+            except (TypeError, ValueError):
+                seed = None
+        task_id = "tela" + uuid.uuid4().hex
+        root = LONGVIDEO_ROOT
+        os.makedirs(root, exist_ok=True)
+        work_dir = os.path.join(root, task_id)
+        result_path = os.path.join(root, "results", task_id + ".mp4")
+        job = {
+            "status": "running", "stage": "preparing", "done": 0,
+            "total": _tela_frames(cfg, duration),
+            "started": time.time(), "workflow": wf.get("id") or wf.get("name"),
+            "segments": [], "work_dir": work_dir, "result_path": result_path,
+            "media_files": {}, "downloads": {}, "error": "", "result_url": "",
+            "seed": seed,
+            "params": {"ratio": ratio, "duration": duration,
+                       "resolution": resolution, "megapixels": megapixels,
+                       "refs": len(images)},
+        }
+        with _long_lock:
+            _long_jobs[task_id] = job
+            now = time.time()
+            for key, value in list(_long_jobs.items()):
+                if (value.get("status") != "running"
+                        and now - (value.get("started") or now) > 6 * 3600):
+                    _long_jobs.pop(key, None)
+
+        def _worker():
+            _run_tela_job(task_id, job, wf, ratio, duration, prompt, images,
+                          resolution=resolution, megapixels=megapixels)
+
+        threading.Thread(target=_worker, name="tela-" + task_id, daemon=True).start()
+        self._send_task_json(200, {"id": task_id, "status": "running"}, "video")
+        log_info("[Tela] %s | 已受理 | %ss | %s | 分辨率 %s | 参考图 %d | 提示词 %d 字"
+                 % (task_id, duration, ratio, resolution or "默认",
+                    len(images), len(prompt or "")))
+
     def _handle_long_video_query(self, task_id):
         """长视频任务状态：UPdream 沿用原有 GET 轮询"""
         with _long_lock:
@@ -5163,6 +5259,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
             ratio, duration, megapixels, resolution, seed_override, final_wf,
             label="%s|%s" % (ACTIVE_PORT, wf.get("id")))
         _port_settings = _active_workflow_settings()
+        final_wf = workflow_tuning.apply_tuning(
+            final_wf, wf.get("id"), _workflow_tuning_settings(wf.get("id")))
         final_wf = comfy_apply_workflow_settings(final_wf, wf, _port_settings)
         if str(wf.get("id") or "") == "comfyui_local_h3_longforge":
             final_wf = comfy_apply_longforge_scene(
@@ -5602,6 +5700,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
         final_wf = comfy_build_workflow(template, variant, text, image_names, [],
                                         ratio, None, megapixels, "")
+        final_wf = workflow_tuning.apply_tuning(
+            final_wf, variant.get("id"), _workflow_tuning_settings(variant.get("id")))
         count = image_request_count(body)
         if count > 1:
             log_info("[Task] 生成数量 %d：本地 ComfyUI 串行执行 %d 次" % (count, count))
@@ -5872,7 +5972,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
         log_info("[Done]  RunningHub 图片 %d/%d 张已返回" % (len(urls), count))
 
     def _handle_query(self, task_id):
-        if task_id in _long_jobs or task_id.startswith(("lv", "w3")):
+        if task_id in _long_jobs or task_id.startswith(("lv", "w3", "tela")):
             self._handle_long_video_query(task_id)
             return
         wf = get_active_workflow()
@@ -6346,6 +6446,333 @@ def _magi2_produce_segment(task_id, job, api_key, ratio, images, videos,
     log_info("[LongVideo] %s | Magi-2 任务 %s | 1080p | %ds"
              % (task_id, rh_task, magi2_duration(duration)))
     return _long_video_poll(rh_base, api_key, rh_task, 7200, "Magi-2 生成")
+
+
+# ============================ Tela 本机引擎（MiniMax H3 INT4） ============================
+
+_TELA_LOCK = threading.Lock()
+_TELA_PERCENT_RE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
+
+
+def _tela_abs(value, default_dir=""):
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if os.path.isabs(text):
+        return text
+    return os.path.join(default_dir, text) if default_dir else os.path.abspath(text)
+
+
+# 分辨率档位 -> 目标百万像素；可在 workflows.json 的 tela.resolution_megapixels 覆盖
+_TELA_RESOLUTION_MP = {
+    "480p": 0.4, "480": 0.4, "sd": 0.4,
+    "720p": 0.92, "720": 0.92, "hd": 0.92,
+    "1080p": 2.07, "1080": 2.07, "fhd": 2.07, "fullhd": 2.07,
+    "1k": 0.92, "2k": 2.07,
+}
+
+
+def _tela_parse_mp(value):
+    """'0.92mp' / '0.92' / 0.92 -> float；无法解析返回 None。"""
+    if isinstance(value, (int, float)):
+        return float(value) if float(value) > 0 else None
+    match = re.match(r"^\s*(\d+(?:\.\d+)?)\s*(?:mp)?\s*$", str(value or ""), re.I)
+    if not match:
+        return None
+    number = float(match.group(1))
+    return number if number > 0 else None
+
+
+def _tela_megapixels(cfg, resolution="", megapixels=None):
+    """把请求的 resolution / megapixels 归一成目标百万像素。"""
+    table = dict(_TELA_RESOLUTION_MP)
+    custom = cfg.get("resolution_megapixels")
+    if isinstance(custom, dict):
+        for key, value in custom.items():
+            mp = _tela_parse_mp(value)
+            if mp:
+                table[str(key or "").strip().lower()] = mp
+    key = str(resolution or "").strip().lower()
+    mp = table.get(key) or _tela_parse_mp(key)
+    if mp is None and megapixels not in (None, ""):
+        mp = _tela_parse_mp(megapixels)
+    if mp is None:
+        mp = _tela_parse_mp(cfg.get("megapixels"))
+    if mp is None:
+        size_text = str(cfg.get("size") or "").strip().lower()
+        hit = re.match(r"^(\d+)\s*[x×]\s*(\d+)$", size_text)
+        if hit:
+            mp = (int(hit.group(1)) * int(hit.group(2))) / (1024.0 * 1024.0)
+    if mp is None:
+        mp = 0.92
+    try:
+        cap = float(cfg.get("max_megapixels") or 2.2)
+    except (TypeError, ValueError):
+        cap = 2.2
+    return max(0.1, min(float(mp), max(0.1, cap)))
+
+
+def _tela_size(cfg, ratio, resolution="", megapixels=None):
+    """输出尺寸：auto 按画幅 + 分辨率像素数换算，fixed 用固定尺寸表。"""
+    size_text = str(cfg.get("size") or "736x1024").strip().lower()
+    hit = re.match(r"^(\d+)\s*[x×]\s*(\d+)$", size_text)
+    base_w, base_h = ((int(hit.group(1)), int(hit.group(2)))
+                      if hit else (736, 1024))
+    ratio_text = str(ratio or "").strip()
+    aspect = comfy_aspect(ratio_text)
+    mode = str(cfg.get("size_mode") or "auto").strip().lower()
+    if mode == "fixed":
+        width, height = base_w, base_h
+        if (aspect < 1.0) != (width < height):
+            width, height = height, width
+    else:
+        mp = _tela_megapixels(cfg, resolution, megapixels)
+        total = mp * 1024.0 * 1024.0
+        width = int(round(math.sqrt(total * aspect) / 32.0)) * 32
+        height = int(round(math.sqrt(total / aspect) / 32.0)) * 32
+    width = max(32, int(round(width / 32.0)) * 32)
+    height = max(32, int(round(height / 32.0)) * 32)
+    return width, height
+
+
+def _tela_frames(cfg, duration):
+    fps = float(cfg.get("fps") or 24.0)
+    try:
+        seconds = float(duration)
+    except (TypeError, ValueError):
+        seconds = 5.0
+    frames = int(round(max(1.0, seconds) * fps)) + 1
+    # H3 时间轴按 17n+5 对齐（Tela 内部也会补帧，这里提前对齐保证命令与成片一致）
+    if cfg.get("align_frames", True) is not False:
+        frames += (5 - frames % 17) % 17
+    low = int(cfg.get("min_frames") or 39)
+    high = int(cfg.get("max_frames") or 361)
+    if frames > high:
+        if cfg.get("align_frames", True) is not False:
+            frames = high - ((high - 5) % 17)
+        else:
+            frames = high
+    return max(low, min(high, frames))
+
+
+def _tela_prepare_refs(job, images, work_dir):
+    ref_dir = os.path.join(work_dir, "refs")
+    os.makedirs(ref_dir, exist_ok=True)
+    paths = []
+    for index, url in enumerate(images or [], 1):
+        raw, mime, err = _long_video_download_cached(job, url)
+        if err:
+            return [], "参考图 %d 下载失败: %s" % (index, err)
+        ext = MIME_EXT.get(mime) or (mime.split("/")[-1] if "/" in mime else "png")
+        if not ext or len(ext) > 10:
+            ext = "png"
+        path = os.path.join(ref_dir, "ref_%02d.%s" % (index, ext))
+        try:
+            with open(path, "wb") as fh:
+                fh.write(raw)
+        except OSError as exc:
+            return [], "参考图 %d 写入失败: %s" % (index, exc)
+        paths.append(path)
+    return paths, None
+
+
+def _tela_build_command(wf, job, ratio, duration, prompt, ref_paths, work_dir,
+                        resolution="", megapixels=None):
+    """拼 tela render 命令；返回 (cmd, env, frames, size, err)。"""
+    cfg = wf.get("tela") or {}
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    exe = _tela_abs(cfg.get("exe"), base_dir)
+    if not exe or not os.path.isfile(exe):
+        return None, None, 0, (0, 0), "Tela 可执行文件不存在: %s" % (exe or "(未配置 exe)")
+    models = _tela_abs(cfg.get("models"), base_dir)
+    if not models or not os.path.isdir(models):
+        return None, None, 0, (0, 0), "Tela 模型目录不存在: %s" % (models or "(未配置 models)")
+    checkpoint = str(cfg.get("checkpoint") or "minimax-h3-ref2va-int4.safetensors")
+    if not os.path.isabs(checkpoint):
+        checkpoint = os.path.join(models, "diffusion_models", checkpoint)
+    checkpoint = _tela_abs(checkpoint)
+    if not os.path.isfile(checkpoint):
+        return None, None, 0, (0, 0), "Tela 主模型不存在: %s" % checkpoint
+
+    width, height = _tela_size(cfg, ratio, resolution, megapixels)
+    frames = _tela_frames(cfg, duration)
+    prompt_path = os.path.join(work_dir, "prompt.txt")
+    try:
+        with open(prompt_path, "w", encoding="utf-8") as fh:
+            fh.write(prompt or "")
+    except OSError as exc:
+        return None, None, 0, (0, 0), "提示词写入失败: %s" % exc
+
+    cmd = [exe, "render", "--checkpoint", checkpoint]
+    quant = cfg.get("quant") or {"dit": "w4a8", "vae-video-dec": "int8", "text": "w4a8"}
+    if isinstance(quant, dict):
+        for part, kind in quant.items():
+            if part and kind:
+                cmd += ["--quant", "%s=%s" % (part, kind)]
+    elif isinstance(quant, str):
+        for item in quant.split(","):
+            if item.strip():
+                cmd += ["--quant", item.strip()]
+    lora = str(cfg.get("lora") or "").strip()
+    cmd += ["--lora", "none"]
+    if lora and lora.lower() != "none":
+        cmd += ["--lora", lora]
+    cmd += ["--size", "%dx%d" % (width, height), "--frames", str(frames)]
+    cmd += ["--steps", str(int(cfg.get("steps") or 6))]
+    cmd += ["--audio", str(cfg.get("audio") or "generate")]
+    cmd += ["--vram-budget", str(cfg.get("vram_budget") or "auto")]
+    try:
+        window_frames = int(cfg.get("window_frames", 49) or 0)
+    except (TypeError, ValueError):
+        window_frames = 49
+    if window_frames > 0:
+        try:
+            window_overlap = int(cfg.get("window_overlap", 8) or 0)
+        except (TypeError, ValueError):
+            window_overlap = 8
+        window_overlap = max(0, min(window_overlap, max(0, window_frames - 1)))
+        cmd += ["--window-frames", str(window_frames)]
+        if window_overlap:
+            cmd += ["--window-overlap", str(window_overlap)]
+        rope = str(cfg.get("window_rope") or "global").strip().lower()
+        cmd += ["--window-rope", rope if rope in ("local", "global") else "global"]
+        blend = str(cfg.get("window_blend") or "auto").strip().lower()
+        cmd += ["--window-blend", blend if blend in ("auto", "average", "pin", "warmup")
+                else "auto"]
+    pix_fmt = str(cfg.get("pix_fmt") or "").strip().lower()
+    if pix_fmt in ("yuv420p", "yuv444p"):
+        cmd += ["--pix-fmt", pix_fmt]
+    cmd += ["--preview", "off"]
+    if job.get("seed") not in (None, ""):
+        cmd += ["--seed", str(int(job["seed"]))]
+    ref_size = str(cfg.get("ref_size") or "0.92mp").strip()
+    for path in ref_paths:
+        ref_arg = os.path.relpath(path, work_dir).replace("\\", "/")
+        if ref_size:
+            ref_arg += ":" + ref_size
+        cmd += ["--ref", ref_arg]
+    cmd += ["--prompt", "@prompt.txt", "-o", job["result_path"]]
+    return cmd, _tela_subprocess_env(exe, models), frames, (width, height), None
+
+
+def _tela_subprocess_env(exe, models):
+    env = dict(os.environ)
+    env["TELA_MODELS"] = models
+    env["TELA_PREVIEW"] = "off"
+    env["TELA_OVERWRITE"] = "1"
+    bin_dir = os.path.dirname(exe)
+    if bin_dir:
+        env["PATH"] = bin_dir + os.pathsep + (env.get("PATH") or "")
+    return env
+
+
+def _run_tela_job(task_id, job, wf, ratio, duration, prompt, images,
+                  resolution="", megapixels=None):
+    """后台线程：下载参考图 -> tela render -> 登记本地成片 URL。"""
+    try:
+        cfg = wf.get("tela") or {}
+        work_dir = job.get("work_dir") or LONGVIDEO_ROOT
+        os.makedirs(work_dir, exist_ok=True)
+        os.makedirs(os.path.dirname(job["result_path"]), exist_ok=True)
+
+        with _long_lock:
+            job["stage"] = "preparing"
+        ref_paths, ref_err = _tela_prepare_refs(job, images, work_dir)
+        if ref_err:
+            raise RuntimeError(ref_err)
+        cmd, env, frames, size, build_err = _tela_build_command(
+            wf, job, ratio, duration, prompt, ref_paths, work_dir,
+            resolution, megapixels)
+        if build_err:
+            raise RuntimeError(build_err)
+        with _long_lock:
+            job["stage"] = "queued"
+            job["total"] = frames
+            job["done"] = 0
+            job["size"] = "%dx%d" % size
+        timeout = int(cfg.get("timeout") or 3600)
+        log_info("[Tela] %s | 启动渲染 | %dx%d | %d 帧 | %s | 参考图 %d | 超时 %ss"
+                 % (task_id, size[0], size[1], frames, ratio or "16:9",
+                    len(ref_paths), timeout))
+        log_debug("[Tela] %s | 命令: %s" % (task_id, subprocess.list2cmdline(cmd)))
+
+        with _TELA_LOCK:
+            with _long_lock:
+                job["stage"] = "loading"
+            proc = subprocess.Popen(
+                cmd, cwd=work_dir, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+            def _pump():
+                try:
+                    for line in proc.stdout:
+                        line = (line or "").rstrip()
+                        if not line:
+                            continue
+                        log_debug("[Tela] %s | %s" % (task_id, line))
+                        hit = _TELA_PERCENT_RE.search(line)
+                        if hit:
+                            try:
+                                pct = max(0.0, min(100.0, float(hit.group(1))))
+                            except ValueError:
+                                continue
+                            done = int(round(frames * pct / 100.0))
+                            with _long_lock:
+                                job["done"] = max(job.get("done") or 0, done)
+                        low = line.lower()
+                        win = re.search(r"window=(\d+)/(\d+) step=(\d+)/(\d+)", low)
+                        if win:
+                            win_index, win_count, step_index, step_count = (
+                                int(win.group(1)), int(win.group(2)),
+                                int(win.group(3)), int(win.group(4)))
+                            total_steps = max(1, win_count * step_count)
+                            done_steps = max(0, (win_index - 1) * step_count + step_index)
+                            with _long_lock:
+                                job["done"] = int(round(
+                                    frames * done_steps / float(total_steps)))
+                        stage = ""
+                        if "ready in" in low:
+                            stage = "encoding"
+                        elif "cache prompt=" in low:
+                            stage = "sampling"
+                        elif ("video_vae loaded" in low
+                              or "decode video_vae" in low):
+                            stage = "decoding"
+                        if stage:
+                            with _long_lock:
+                                job["stage"] = stage
+                except Exception:
+                    pass
+
+            reader = threading.Thread(target=_pump, name="tela-log-" + task_id, daemon=True)
+            reader.start()
+            try:
+                code = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raise RuntimeError("Tela 渲染超时（%ss）" % timeout)
+            reader.join(timeout=5)
+
+        if code != 0:
+            raise RuntimeError("Tela 渲染失败，退出码 %d" % code)
+        result_path = job["result_path"]
+        if not os.path.isfile(result_path) or os.path.getsize(result_path) < 1024:
+            raise RuntimeError("Tela 未产出有效视频: %s" % result_path)
+        url = _long_video_result_url(task_id)
+        with _long_lock:
+            job.update({"status": "succeeded", "stage": "done",
+                        "result_url": url, "done": job.get("total") or frames})
+        log_info("[Tela] %s | 完成 -> %s | %.1f MB"
+                 % (task_id, url, os.path.getsize(result_path) / 1048576.0))
+    except Exception as exc:
+        with _long_lock:
+            job.update({"status": "failed", "stage": "failed",
+                        "error": "%s: %s" % (type(exc).__name__, str(exc)[:300])})
+        log_error("[Tela] %s | 异常: %s" % (task_id, job.get("error")))
+    finally:
+        _write_long_job_state(task_id, job)
 
 
 def _wan3_produce_segment(task_id, job, wf, api_key, ratio, resolution,

@@ -49,7 +49,12 @@ def load():
         with open(_PATH, "r", encoding="utf-8") as f:
             doc = json.load(f)
     except (OSError, json.JSONDecodeError):
-        doc = {}
+        # 首次运行使用随包默认参数链路，缺失时退回仅含内置流水线
+        try:
+            with open(paths.DEFAULT_PIPELINES_FILE, "r", encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            doc = {}
     return _normalize(doc)
 
 

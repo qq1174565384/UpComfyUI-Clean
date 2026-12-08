@@ -145,6 +145,7 @@ def summarize(wf, entry=None, base=None):
         "description": wf.get("description", ""),
         "variant_group": wf.get("variant_group", ""),
         "variant": wf.get("variant", ""),
+        "tela": bool(wf.get("tela")),
         "archived": bool(entry.get("archived")),
         "status": entry.get("status", "published"),
         "tags": entry.get("tags") or [],

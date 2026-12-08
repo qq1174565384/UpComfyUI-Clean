@@ -1,4 +1,4 @@
-* { box-sizing: border-box; }
+﻿* { box-sizing: border-box; }
 html, body {
   margin: 0;
   padding: 0;
@@ -900,19 +900,37 @@ pre.json {
 .cli-search-input { width: 170px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-soft); }
 
 /* ---------- 端口列表（行内编辑） ---------- */
-.port-table { min-width: 2179px; width: max-content; table-layout: fixed; }
+.port-table { min-width: 2426px; width: max-content; table-layout: fixed; }
 .port-table thead th { padding-top: 11px; padding-bottom: 11px; font-weight: 600; white-space: nowrap; }
 .port-table .col-drag { width: 28px; }
 .port-table .col-port { width: 129px; }
 .port-table .col-name { width: 480px; }
-.port-table .col-backend { width: 138px; }
+.port-table .col-backend { width: 156px; }
 .port-table .col-workflow { width: 420px; }
+.port-table .col-param { width: 118px; }
 .port-table .col-model { width: 148px; }
 .port-table .col-inmodel { width: 72px; }
 .port-table .col-map { width: 72px; }
 .port-table .col-enhance { width: 234px; }
 .port-table .col-enable { width: 44px; }
 .port-table .col-actions { width: 124px; }
+/* 参数处理徽标：绿色=该端口工作流有启用的处理动作，点击直达参数链路 */
+.port-param-cell { white-space: nowrap; }
+.port-param-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 26px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel-2);
+  color: var(--faint); font-size: 12.5px; font-weight: 600;
+  white-space: nowrap;
+}
+.port-param-badge.muted { border-color: transparent; background: transparent; }
+.port-param-badge.has-ops {
+  color: #178a55; border-color: rgba(34, 181, 115, .32); background: rgba(34, 181, 115, .10);
+  cursor: pointer;
+}
+.port-param-badge.has-ops:hover { background: rgba(34, 181, 115, .18); border-color: rgba(34, 181, 115, .5); }
+[data-theme="dark"] .port-param-badge.has-ops { color: #4ade80; }
+[data-theme="dark"] .port-param-badge.has-ops:hover { color: #86efac; }
 .port-table tbody tr[data-port-row] { transition: background .12s ease; }
 .port-table tbody tr[data-port-row] td { border-bottom: 1px solid var(--line-soft); }
 .port-table td.port-drag-cell, .port-table th.port-drag-cell { text-align: center; padding-left: 4px; padding-right: 0; }
@@ -3509,27 +3527,42 @@ a.chain-stage:hover { background: var(--panel-2); text-decoration: none; }
   .chain-detail { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* 后处理小卡片 + 提示词优化节点 */
-.chain-post {
-  margin-top: 12px; border: 1px solid var(--line-soft); border-radius: var(--radius);
-  background: var(--panel); box-shadow: var(--shadow-xs);
+/* 05 后处理站：端口级后处理项选择 */
+.chain-post-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#chain-post-body > .card + .card { margin-top: 14px; }
+.post-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px; margin-top: 12px;
 }
-.chain-post > summary {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 10px 16px; cursor: pointer; list-style: none; font-size: 13px;
+.post-grid .field { margin-bottom: 0; }
+.post-grid .field > label { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.post-grid select {
+  height: 34px; padding: 0 10px; border: 1px solid var(--line);
+  border-radius: var(--radius-sm); background: var(--panel); color: var(--text);
 }
-.chain-post > summary::-webkit-details-marker { display: none; }
-.chain-post > summary::before {
-  content: ""; flex: 0 0 auto; width: 6px; height: 6px;
-  border-right: 1.5px solid var(--faint); border-bottom: 1.5px solid var(--faint);
-  transform: rotate(-45deg); transition: transform .16s ease;
+.post-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+
+/* 03 生成页：端口工作流 + 全局工作流库 */
+#chain-pane-models .chain-gen-tabs { margin-bottom: 10px; }
+/* 04 后处理页：端口后处理 / 全局参数 */
+#chain-pane-post .chain-post-tabs { margin-bottom: 10px; }
+.gen-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px; margin-top: 10px;
 }
-.chain-post[open] > summary::before { transform: rotate(45deg); }
-.chain-post-title { font-weight: 650; color: var(--text); }
-.chain-post-body {
-  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-  padding: 2px 16px 14px;
+.gen-grid .field { margin-bottom: 0; }
+.gen-grid .field > label { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.gen-grid select {
+  height: 34px; padding: 0 10px; border: 1px solid var(--line);
+  border-radius: var(--radius-sm); background: var(--panel); color: var(--text);
 }
+.gen-value {
+  display: flex; align-items: center; min-height: 34px; padding: 0 10px;
+  border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
+  background: var(--panel-2); color: var(--text); font-size: 13px;
+}
+.gen-backend-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 34px; }
+.gen-backend-row .port-be { height: 28px; padding: 0 12px; font-size: 12.5px; }
 a.pipe-node { text-decoration: none; }
 .pipe-node.llm { border-color: rgba(251, 114, 153, .38); }
 .pipe-node.llm:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
@@ -3550,6 +3583,33 @@ a.pipe-node { text-decoration: none; }
 #chain-head { min-width: 0; }
 .chain-head-bar { margin-bottom: 10px; }
 #chain-head .chain-stages { margin-bottom: 12px; }
+
+/* 端口参数处理概览：每个端口一枚胶囊，绿色=已配置处理动作 */
+.chain-port-chips {
+  display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 10px;
+}
+.chain-port-chip {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 27px; padding: 0 11px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel);
+  color: var(--muted); font-size: 12px; font-weight: 550;
+  cursor: pointer; white-space: nowrap; transition: border-color .12s, background .12s, color .12s;
+}
+.chain-port-chip b { font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; }
+.chain-port-chip span { font-size: 12px; }
+.chain-port-chip:hover { border-color: var(--faint); color: var(--text); }
+.chain-port-chip.has-ops {
+  color: #178a55; border-color: rgba(34, 181, 115, .32); background: rgba(34, 181, 115, .08);
+}
+.chain-port-chip.has-ops:hover { background: rgba(34, 181, 115, .16); color: #0f6b41; }
+.chain-port-chip.active {
+  border-color: var(--accent); color: var(--accent); background: var(--accent-dim);
+  box-shadow: 0 0 0 2px var(--accent-dim);
+}
+[data-theme="dark"] .chain-port-chip.has-ops { color: #4ade80; }
+[data-theme="dark"] .chain-port-chip.has-ops:hover { color: #86efac; }
+[data-theme="dark"] .chain-port-chip.active { color: var(--accent); }
+
 
 /* 三个标签：参数链路 / 提示词模板 / 超分参数 */
 .chain-tabs {
@@ -3602,6 +3662,58 @@ a.pipe-node { text-decoration: none; }
   box-shadow: 0 2px 7px rgba(251,114,153,.28);
 }
 .chain-embed-tab.active:hover { color: #fff; background: var(--accent); }
+/* 参数处理页内选项：参数处理 / 提示词优化 */
+#chain-head .chain-subtabs { margin: 0 0 8px; }
+/* Tela 引擎设置：参数说明卡片 */
+.tela-doc-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
+.tela-doc {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--panel-2);
+}
+.tela-doc b { font-size: 13px; color: var(--text); }
+.tela-doc span { font-size: 12.5px; line-height: 1.55; color: var(--faint); }
+/* Tela 任务队列 */
+.tela-jobs-list { display: flex; flex-direction: column; gap: 8px; }
+.tela-job {
+  padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--panel-2);
+}
+.tela-job.running { border-color: rgba(251,114,153,.45); }
+.tela-job.queued { border-color: rgba(214,168,74,.35); }
+.tela-job.ok { border-color: rgba(35,160,106,.28); }
+.tela-job.fail { border-color: rgba(200,60,60,.32); }
+.tela-job-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tela-job-status {
+  padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  background: var(--panel); color: var(--faint);
+}
+.tela-job-status.running { background: var(--accent); color: #fff; }
+.tela-job-status.queued { background: #f4e7c7; color: #8a5b00; }
+.tela-job-status.ok { background: #d9f7e8; color: #0a7d43; }
+.tela-job-status.fail { background: #fde8e8; color: #b42318; }
+.tela-job-id { font-family: monospace; font-size: 11.5px; color: var(--faint); }
+.tela-job-time { margin-left: auto; font-size: 11.5px; color: var(--faint); }
+.tela-job-stage { margin-top: 4px; font-size: 12.5px; color: var(--text); }
+.tela-progress {
+  height: 6px; margin: 7px 0; border-radius: 999px;
+  background: var(--line); overflow: hidden;
+}
+.tela-progress span {
+  display: block; height: 100%; min-width: 2px;
+  background: linear-gradient(90deg, var(--accent), #ffb07c);
+  transition: width .4s ease;
+}
+.tela-job-meta { font-size: 11.5px; line-height: 1.5; color: var(--faint); }
+.tela-job-link { color: var(--accent); text-decoration: none; }
+.tela-job-link:hover { text-decoration: underline; }
+.tela-job-error {
+  margin-top: 5px; font-size: 11.5px; color: #b42318;
+  word-break: break-all; line-height: 1.5;
+}
 /* ---- 窄屏 ---- */
 @media (max-width: 1240px) {
   .wb-stages { flex-wrap: wrap; }
@@ -3625,17 +3737,18 @@ a.pipe-node { text-decoration: none; }
 .ports-page .ports-head .card-title { font-size: 14.5px; }
 .ports-page .ports-head .card-sub { margin-top: 2px; font-size: 11.5px; }
 .ports-page .ports-head .btn { height: 32px; padding: 0 14px; font-size: 13px; }
-.ports-page .port-table { min-width: 0; width: 100%; table-layout: fixed; }
-.ports-page .port-table .col-port { width: 154px; }
-.ports-page .port-table .col-model { width: 118px; }
-.ports-page .port-table .col-prompt { width: 176px; }
-.ports-page .port-table .col-backend { width: 130px; }
-.ports-page .port-table .col-workflow { width: auto; }
-.ports-page .port-table .col-up,
-.ports-page .port-table .col-interp { width: 124px; }
-.ports-page .port-table .col-name { width: 128px; }
-.ports-page .port-table .col-enable { width: 38px; }
-.ports-page .port-table .col-actions { width: 124px; }
+.ports-page .port-table { min-width: 0; width: max-content; table-layout: fixed; margin-right: auto; }
+.ports-page .port-table .col-port { width: 156px; }
+.ports-page .port-table .col-model { width: 230px; }
+.ports-page .port-table .col-prompt { width: 430px; }
+.ports-page .port-table .col-backend { width: 136px; }
+.ports-page .port-table .col-workflow { width: 401px; }
+.ports-page .port-table .col-param { width: 118px; }
+.ports-page .port-table .col-up { width: 148px; }
+.ports-page .port-table .col-interp { width: 136px; }
+.ports-page .port-table .col-name { width: 453px; }
+.ports-page .port-table .col-enable { width: 65px; }
+.ports-page .port-table .col-actions { width: 153px; }
 .ports-page .port-table thead th {
   padding: 6px 5px; font-size: 11px; font-weight: 600;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -3661,7 +3774,7 @@ a.pipe-node { text-decoration: none; }
 .ports-page .port-table .port-backend { gap: 2px; flex-wrap: nowrap; }
 .ports-page .port-table .port-be { white-space: nowrap; flex: 0 0 auto; }
 .ports-page .port-table .port-sync-btn { height: 24px; padding: 0 7px; font-size: 11px; border-radius: 5px; }
-.ports-page .port-table .port-actions { gap: 4px; justify-content: flex-end; }
+.ports-page .port-table .port-actions { gap: 4px; justify-content: flex-start; }
 .ports-page .port-table .port-wf,
 .ports-page .port-table .port-model-mini,
 .ports-page .port-table .port-name { font-size: 11.5px; }
@@ -3673,7 +3786,7 @@ a.pipe-node { text-decoration: none; }
   .ports-page .port-table .col-port { width: 7.2%; }
   .ports-page .port-table .col-model { width: 6.2%; }
   .ports-page .port-table .col-prompt { width: 20.0%; }
-  .ports-page .port-table .col-backend { width: 6.6%; }
+  .ports-page .port-table .col-backend { width: 7.4%; }
   .ports-page .port-table .col-workflow { width: 14.0%; }
   .ports-page .port-table .col-up,
   .ports-page .port-table .col-interp { width: 6.6%; }
@@ -3729,7 +3842,7 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
   .ports-page .port-table .col-port { width: 96px; }
   .ports-page .port-table .col-model { width: 104px; }
   .ports-page .port-table .col-prompt { width: 176px; }
-  .ports-page .port-table .col-backend { width: 118px; }
+  .ports-page .port-table .col-backend { width: 148px; }
   .ports-page .port-table .col-workflow { width: auto; }
   .ports-page .port-table .col-up,
   .ports-page .port-table .col-interp { width: 92px; }
@@ -3892,3 +4005,79 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
   }
 }
 
+
+/* 工作流质量 / 速度滑条 */
+.tune-slider-box { margin: 4px 0 14px; }
+.tune-slider-box input[type="range"] { width: 100%; accent-color: var(--accent); }
+.tune-scale { display: flex; justify-content: space-between; margin-top: 6px; }
+.tune-scale span { flex: 1; text-align: center; font-size: 12px; color: var(--muted); }
+.tune-scale span.active { color: var(--accent); font-weight: 600; }
+
+/* 任务队列 */
+.tasks-page { display: flex; flex-direction: column; gap: 14px; }
+.tasks-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.tasks-toolbar-actions { display: flex; align-items: center; gap: 10px; }
+.tasks-error-hint { margin-top: 6px; font-size: 12px; color: #b45309; }
+.tasks-filters { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.tasks-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tasks-chip { padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--muted); font-size: 12px;
+  transition: background .15s, color .15s, border-color .15s; }
+.tasks-chip:hover { background: var(--panel-2); color: var(--text); }
+.tasks-chip.active { background: var(--accent-dim); border-color: transparent;
+  color: var(--accent); font-weight: 600; }
+.tasks-chip b { font-weight: 600; opacity: .75; margin-left: 2px; }
+.tasks-list { max-height: 72vh; }
+.tasks-source { flex: 0 0 auto; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  font-weight: 600; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+.tasks-source.comfy { color: #2563eb; border-color: rgba(59, 130, 246, .35); background: rgba(59, 130, 246, .10); }
+.tasks-source.p2p { color: #7c3aed; border-color: rgba(139, 92, 246, .35); background: rgba(139, 92, 246, .10); }
+.tasks-source.tela { color: #0d9488; border-color: rgba(13, 148, 136, .35); background: rgba(13, 148, 136, .10); }
+.tasks-source.longvideo { color: #d97706; border-color: rgba(217, 119, 6, .35); background: rgba(217, 119, 6, .10); }
+.tasks-item .p2p-history-top { gap: 10px; }
+.tasks-item .p2p-history-time { margin-left: auto; }
+.tasks-elapsed { flex: 0 0 auto; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  font-weight: 600; color: #0f766e; border: 1px solid rgba(13, 148, 136, .28);
+  background: rgba(13, 148, 136, .08); }
+.tasks-elapsed.running { color: #b45309; border-color: rgba(217, 119, 6, .30);
+  background: rgba(217, 119, 6, .08); }
+.tasks-params { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
+.tasks-param { padding: 2px 8px; border-radius: 6px; font-size: 11px; color: var(--muted);
+  background: var(--panel); border: 1px solid var(--line); }
+.p2p-job-state.queued { color: #6b7280; border-color: rgba(107, 114, 128, .4); background: rgba(107, 114, 128, .12); }
+.p2p-job-state.canceled { color: #6b7280; border-color: rgba(107, 114, 128, .4); background: rgba(107, 114, 128, .12); }
+@media (max-width: 1080px) {
+  .tasks-filters { flex-direction: column; align-items: flex-start; }
+}
+
+/* 任务队列：左侧任务列表 + 右侧统一输出预览 */
+.tasks-layout { display: grid; grid-template-columns: minmax(0, 1fr) 14px var(--tasks-preview-w, 400px);
+  column-gap: 0; row-gap: 14px; align-items: start; }
+.tasks-splitter { position: relative; align-self: stretch; cursor: col-resize; touch-action: none; }
+.tasks-splitter::after { content: ""; position: absolute; left: 6px; top: 6px; bottom: 6px; width: 2px;
+  border-radius: 2px; background: var(--line); transition: background .15s; }
+.tasks-splitter:hover::after { background: var(--accent); }
+.tasks-preview-card { position: sticky; top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.tasks-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tasks-preview-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+.tasks-preview-body { display: flex; flex-direction: column; gap: 10px; }
+.tasks-preview-media { display: flex; align-items: center; justify-content: center;
+  background: #0b0d12; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; min-height: 180px; }
+.tasks-preview-media video { width: 100%; max-height: 52vh; object-fit: contain; background: #000; display: block; }
+.tasks-preview-media img { width: 100%; max-height: 52vh; object-fit: contain; display: block; }
+.tasks-preview-media .hint { padding: 22px 14px; text-align: center; }
+.tasks-preview-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tasks-preview-thumb { padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--muted); font-size: 12px; cursor: pointer; }
+.tasks-preview-thumb.active { background: var(--accent-dim); border-color: transparent; color: var(--accent); font-weight: 600; }
+.tasks-preview-prompt { font-size: 12.5px; color: var(--text); line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.tasks-preview-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11.5px; color: var(--faint); }
+.tasks-item { cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.tasks-item.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.tasks-output-hint { margin-top: 6px; font-size: 11.5px; color: var(--accent); }
+@media (max-width: 1280px) {
+  .tasks-layout { grid-template-columns: minmax(0, 1fr); }
+  .tasks-splitter { display: none; }
+  .tasks-preview-card { position: static; }
+}

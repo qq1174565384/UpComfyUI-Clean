@@ -69,6 +69,11 @@ class ComfyClient:
         return self._get_json("/history/" + urllib.parse.quote(str(prompt_id)),
                               timeout=timeout)
 
+    def history_list(self, max_items=40, timeout=None):
+        """最近完成的任务列表（新的在前），max_items 由 ComfyUI 侧截断。"""
+        return self._get_json("/history?max_items=%d" % max(1, int(max_items)),
+                              timeout=timeout)
+
     def submit(self, prompt, client_id=None, extra_data=None, timeout=None):
         payload = {
             "prompt": prompt,

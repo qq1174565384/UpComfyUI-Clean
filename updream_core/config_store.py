@@ -70,6 +70,18 @@ def _read_json(path):
                           % (path, exc.lineno, exc.colno))
 
 
+def _default_config():
+    """首次运行默认配置：优先使用随包的 workflows.default.json，缺失时退回空白配置。"""
+    try:
+        with open(paths.DEFAULT_WORKFLOWS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get("version"):
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return schema.build_empty_config()
+
+
 class ConfigStore:
     def __init__(self, path=None, backup_path=None):
         self.path = path or paths.WORKFLOWS_FILE
@@ -159,7 +171,7 @@ class ConfigStore:
         """首次调用时备份 v1 并补齐 v2 结构；重复调用幂等。"""
         with _FileLock(self.lock_path):
             if not os.path.exists(self.path):
-                self._write_locked(schema.build_empty_config(), rolling_backup=False)
+                self._write_locked(_default_config(), rolling_backup=False)
             data = self.read()
             version = int(data.get("version") or 1)
             backup_path = ""

@@ -4,7 +4,8 @@
 #   powershell -ExecutionPolicy Bypass -File .\make_portable.ps1 -Dest D:\UpComfyUI_portable
 #   powershell -ExecutionPolicy Bypass -File .\make_portable.ps1 -Clean -Dest D:\UpComfyUI_v0.1.2
 #
-# -Clean 会生成不含个人配置的干净包：workflows.json 重置为空白配置，
+# -Clean 会生成不含个人配置的干净包：workflows.json 由 workflows.default.json 生成
+# （内置当前端口参数、工作流与参数处理默认值，密钥/个人路径已清空），
 # 并清掉日志、备份、缓存、临时文件、输出与个人密钥/扫描状态。
 
 param(
@@ -115,11 +116,11 @@ if ($Clean) {
     # 提示词规则历史属于个人运行数据
     $rulesHistory = Join-Path $Dest "rules_history"
     if (Test-Path $rulesHistory) { Remove-Item $rulesHistory -Recurse -Force }
-    # 工作流仅保留内置提示词优化工作流；用户库与社区副本都不进发行包
+    # 工作流仅保留内置提示词优化工作流与默认工作流库；用户库与社区副本都不进发行包
     $wfDir = Join-Path $Dest "workflows"
     if (Test-Path $wfDir) {
         Get-ChildItem -LiteralPath $wfDir -Force |
-            Where-Object { $_.Name -ne "workflow_prompt_qwen3vl_api.json" } |
+            Where-Object { $_.Name -ne "workflow_prompt_qwen3vl_api.json" -and $_.Name -ne "library" } |
             Remove-Item -Recurse -Force
     }
     # 作者账号的工作流 ID 不随包分发
@@ -129,16 +130,33 @@ if ($Clean) {
     $cloudflared = Join-Path $Dest "tools\cloudflared.exe"
     if (Test-Path $cloudflared) { Remove-Item $cloudflared -Force }
     $py = Join-Path $Dest "runtime\python\python.exe"
-    $script = "import json, sys; sys.path.insert(0, r'$Dest'); " +
-        "from updream_core import schema; " +
-        "d = schema.build_empty_config({'portable_isolated': True}); " +
-        "d['settings'] = {'portable_isolated': True, 'setup_done': False, " +
-        "'auto_scan_on_start': False, 'prompt_enhancer_cloud': " +
-        "{'api_key_env': '', 'keys_file': '', 'keys_name': ''}}; " +
-        "json.dump(d, open(r'$Dest\workflows.json', 'w', encoding='utf-8'), " +
-        "ensure_ascii=False, indent=2)"
+    # 默认参数：优先用随包 workflows.default.json（已去除密钥与个人路径），缺失时退回空白配置
+    $defaultCfg = Join-Path $Dest "workflows.default.json"
+    if (Test-Path $defaultCfg) {
+        $script = "import json; " +
+            "src = r'$defaultCfg'; " +
+            "d = json.load(open(src, encoding='utf-8')); " +
+            "s = d.setdefault('settings', {}); " +
+            "s.update({'portable_isolated': True, 'setup_done': False, 'auto_scan_on_start': False}); " +
+            "s.setdefault('prompt_enhancer_cloud', {}).update({'api_key_env': '', 'keys_file': '', 'keys_name': ''}); " +
+            "json.dump(d, open(r'$Dest\workflows.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=2)"
+    } else {
+        $script = "import json, sys; sys.path.insert(0, r'$Dest'); " +
+            "from updream_core import schema; " +
+            "d = schema.build_empty_config({'portable_isolated': True}); " +
+            "d['settings'] = {'portable_isolated': True, 'setup_done': False, " +
+            "'auto_scan_on_start': False, 'prompt_enhancer_cloud': " +
+            "{'api_key_env': '', 'keys_file': '', 'keys_name': ''}}; " +
+            "json.dump(d, open(r'$Dest\workflows.json', 'w', encoding='utf-8'), " +
+            "ensure_ascii=False, indent=2)"
+    }
     & $py -c $script
-    if ($LASTEXITCODE -ne 0) { throw "生成空白 workflows.json 失败" }
+    if ($LASTEXITCODE -ne 0) { throw "生成 workflows.json 失败" }
+    # 默认参数链路（端口 → 流水线绑定）随包提供
+    $pipeDefault = Join-Path $Dest "pipelines.default.json"
+    if (Test-Path $pipeDefault) {
+        Copy-Item -LiteralPath $pipeDefault -Destination (Join-Path $dataDir "pipelines.json") -Force
+    }
 }
 
 Write-Host ""

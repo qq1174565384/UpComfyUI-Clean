@@ -1,0 +1,678 @@
+{
+  "version": 1,
+  "pipelines": [
+    {
+      "id": "default_v1",
+      "name": "默认流水线",
+      "description": "与现有执行顺序等价的参考实现；不可修改，请复制后编辑",
+      "builtin": true,
+      "steps": [
+        {
+          "id": "ingest",
+          "name": "入参解析",
+          "type": "ingest.request",
+          "kind": "adapter",
+          "on_error": "abort"
+        },
+        {
+          "id": "model",
+          "name": "模型选择",
+          "type": "route.model",
+          "kind": "adapter",
+          "on_error": "fallback"
+        },
+        {
+          "id": "cloud",
+          "name": "云端参数构建",
+          "type": "emit.cloud_nodes",
+          "kind": "adapter",
+          "when": {
+            "request.backend": "cloud"
+          },
+          "on_error": "abort"
+        },
+        {
+          "id": "comfy",
+          "name": "本地工作流构建",
+          "type": "emit.comfy_workflow",
+          "kind": "adapter",
+          "when": {
+            "request.backend": "local"
+          },
+          "on_error": "abort"
+        }
+      ]
+    },
+    {
+      "id": "video_cli_v1",
+      "name": "参数处理 · CLI",
+      "description": "Updream CLI 视频端口共用：提示词去空白、比例默认、时长钳制",
+      "builtin": false,
+      "steps": [
+        {
+          "id": "ingest",
+          "name": "入参解析",
+          "type": "ingest.request",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        },
+        {
+          "id": "param-rules",
+          "name": "参数处理",
+          "type": "process.param_rules",
+          "kind": "processor",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {
+            "rules": [
+              {
+                "slot": "prompt",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "trim",
+                    "enabled": true,
+                    "params": {}
+                  }
+                ]
+              },
+              {
+                "slot": "ratio",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": "16:9"
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "reference_images",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "limit",
+                    "enabled": true,
+                    "params": {
+                      "max": 9
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "duration",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "clamp",
+                    "enabled": true,
+                    "params": {
+                      "min": 1,
+                      "max": 30
+                    }
+                  },
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": 5
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "resolution",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": "720P"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "model",
+          "name": "选择模型",
+          "type": "route.model",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "video_cloud_v1",
+      "name": "参数处理 · 云端",
+      "description": "云端视频端口共用：提示词去空白、比例默认、时长钳制、参考图上限",
+      "builtin": false,
+      "steps": [
+        {
+          "id": "ingest",
+          "name": "入参解析",
+          "type": "ingest.request",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        },
+        {
+          "id": "param-rules",
+          "name": "参数处理",
+          "type": "process.param_rules",
+          "kind": "processor",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {
+            "rules": [
+              {
+                "slot": "prompt",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "trim",
+                    "enabled": true,
+                    "params": {}
+                  }
+                ]
+              },
+              {
+                "slot": "ratio",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": "16:9"
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "reference_images",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "limit",
+                    "enabled": true,
+                    "params": {
+                      "max": 9
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "duration",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "clamp",
+                    "enabled": true,
+                    "params": {
+                      "min": 1,
+                      "max": 30
+                    }
+                  },
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": 5
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "resolution",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": "720P"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "model",
+          "name": "选择模型",
+          "type": "route.model",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {}
+        },
+        {
+          "id": "cloud",
+          "name": "云端参数构建",
+          "type": "emit.cloud_nodes",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "video_local_v1",
+      "name": "参数处理 · 本地",
+      "description": "本地 ComfyUI 视频端口共用：提示词去空白、比例默认、时长钳制、参考图上限",
+      "builtin": false,
+      "steps": [
+        {
+          "id": "ingest",
+          "name": "入参解析",
+          "type": "ingest.request",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        },
+        {
+          "id": "param-rules",
+          "name": "参数处理",
+          "type": "process.param_rules",
+          "kind": "processor",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {
+            "rules": [
+              {
+                "slot": "prompt",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "trim",
+                    "enabled": true,
+                    "params": {}
+                  }
+                ]
+              },
+              {
+                "slot": "ratio",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": "16:9"
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "reference_images",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "limit",
+                    "enabled": true,
+                    "params": {
+                      "max": 9
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "duration",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "clamp",
+                    "enabled": true,
+                    "params": {
+                      "min": 1,
+                      "max": 30
+                    }
+                  },
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": 5
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "resolution",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": "720P"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "model",
+          "name": "选择模型",
+          "type": "route.model",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {}
+        },
+        {
+          "id": "comfy",
+          "name": "本地工作流构建",
+          "type": "emit.comfy_workflow",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "image_cloud_v1",
+      "name": "图像处理 · 云端",
+      "description": "云端图片端口共用：提示词去空白、参考图上限",
+      "builtin": false,
+      "steps": [
+        {
+          "id": "ingest",
+          "name": "入参解析",
+          "type": "ingest.request",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        },
+        {
+          "id": "param-rules",
+          "name": "参数处理",
+          "type": "process.param_rules",
+          "kind": "processor",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {
+            "rules": [
+              {
+                "slot": "prompt",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "trim",
+                    "enabled": true,
+                    "params": {}
+                  }
+                ]
+              },
+              {
+                "slot": "reference_images",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "limit",
+                    "enabled": true,
+                    "params": {
+                      "max": 10
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "ratio",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": "16:9"
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "resolution",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": "2k"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "model",
+          "name": "选择模型",
+          "type": "route.model",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {}
+        },
+        {
+          "id": "cloud",
+          "name": "云端参数构建",
+          "type": "emit.cloud_nodes",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "image_local_v1",
+      "name": "图像处理 · 本地",
+      "description": "本地 ComfyUI 图片端口共用：提示词去空白、参考图上限",
+      "builtin": false,
+      "steps": [
+        {
+          "id": "ingest",
+          "name": "入参解析",
+          "type": "ingest.request",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        },
+        {
+          "id": "param-rules",
+          "name": "参数处理",
+          "type": "process.param_rules",
+          "kind": "processor",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {
+            "rules": [
+              {
+                "slot": "prompt",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "trim",
+                    "enabled": true,
+                    "params": {}
+                  }
+                ]
+              },
+              {
+                "slot": "reference_images",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "limit",
+                    "enabled": true,
+                    "params": {
+                      "max": 9
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "model",
+          "name": "选择模型",
+          "type": "route.model",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {}
+        },
+        {
+          "id": "comfy",
+          "name": "本地工作流构建",
+          "type": "emit.comfy_workflow",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "image_local_gen_v1",
+      "name": "图片本地生成 v1",
+      "description": "本地 ComfyUI 图片端口共用：提示词去空白、参考图上限",
+      "builtin": false,
+      "steps": [
+        {
+          "id": "ingest",
+          "name": "入参解析",
+          "type": "ingest.request",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        },
+        {
+          "id": "param-rules",
+          "name": "参数处理",
+          "type": "process.param_rules",
+          "kind": "processor",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {
+            "rules": [
+              {
+                "slot": "prompt",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "trim",
+                    "enabled": true,
+                    "params": {}
+                  }
+                ]
+              },
+              {
+                "slot": "ratio",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": "16:9"
+                    }
+                  }
+                ]
+              },
+              {
+                "slot": "resolution",
+                "enabled": true,
+                "ops": [
+                  {
+                    "op": "default",
+                    "enabled": true,
+                    "params": {
+                      "value": "1k"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "model",
+          "name": "选择模型",
+          "type": "route.model",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "fallback",
+          "params": {}
+        },
+        {
+          "id": "comfy",
+          "name": "本地工作流构建",
+          "type": "emit.comfy_workflow",
+          "kind": "adapter",
+          "enabled": true,
+          "when": {},
+          "on_error": "abort",
+          "params": {}
+        }
+      ]
+    }
+  ],
+  "bindings": {
+    "8000": "video_cloud_v1",
+    "8002": "image_cloud_v1",
+    "8034": "image_local_v1",
+    "8012": "image_local_gen_v1",
+    "8030": "video_cli_v1",
+    "8008": "video_cli_v1",
+    "8014": "video_local_v1",
+    "8020": "video_local_v1",
+    "8016": "video_cloud_v1"
+  }
+}

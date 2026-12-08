@@ -197,6 +197,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if rest == ["workflows"]:
             self._send_json(200, console.workflows(query))
             return
+        if rest == ["repair", "status"]:
+            self._send_json(200, console.repair_status((query.get("job") or [""])[0]))
+            return
         if rest == ["workflows", "scan"]:
             self._send_json(200, console.workflow_scan_status())
             return
@@ -208,6 +211,13 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         if rest == ["longvideo", "tasks"]:
             self._send_json(200, console.longvideo_tasks())
+            return
+        if rest == ["tasks"]:
+            self._send_json(200, console.tasks_list(query))
+            return
+        if rest == ["tasks", "asset"]:
+            mime, body = console.tasks_asset(query)
+            self._send(200, body, mime)
             return
         if rest == ["updream", "configs"]:
             self._send_json(200, console.updream_configs())
@@ -250,6 +260,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         if rest == ["settings"]:
             self._send_json(200, console.settings_get())
+            return
+        if rest == ["tela"]:
+            self._send_json(200, console.tela_config(query))
+            return
+        if rest == ["tela", "jobs"]:
+            self._send_json(200, console.tela_jobs(query))
             return
         if rest == ["settings", "llm"]:
             self._send_json(200, console.llm_info())
@@ -390,6 +406,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if rest == ["settings", "updream"]:
             self._send_json(200, console.save_updream_path(body))
             return
+        if rest == ["tela"]:
+            self._send_json(200, console.save_tela_config(body))
+            return
         if rest == ["import", "analyze"]:
             self._send_json(200, console.import_analyze(body))
             return
@@ -512,6 +531,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if len(rest) == 4 and rest[0] == "templates" and rest[3] == "content":
             self._send_json(200, console.save_template_content(rest[1], rest[2], body))
             return
+        if len(rest) == 3 and rest[0] == "workflows" and rest[2] == "repair":
+            self._send_json(200, console.repair_workflow(rest[1]))
+            return
         if len(rest) == 3 and rest[0] == "workflows" and rest[2] == "rename":
             self._send_json(200, console.rename_workflow(rest[1], body))
             return
@@ -523,6 +545,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         if len(rest) == 3 and rest[0] == "workflows" and rest[2] == "capabilities":
             self._send_json(200, console.update_workflow_capabilities(rest[1], body))
+            return
+        if len(rest) == 3 and rest[0] == "workflows" and rest[2] == "tuning":
+            self._send_json(200, console.update_workflow_tuning(rest[1], body))
             return
         if len(rest) == 3 and rest[0] == "workflows" and rest[2] == "backends":
             self._send_json(200, console.update_workflow_backends(rest[1], body))

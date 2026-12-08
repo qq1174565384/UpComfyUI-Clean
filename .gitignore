@@ -19,9 +19,11 @@ workflows.json.bak_*
 workflows.json.lock
 *.log
 
-# ===== 工作流运行时文件（仅保留内置默认工作流）=====
+# ===== 工作流运行时文件（保留内置默认工作流与默认工作流库）=====
 workflows/*
 !workflows/workflow_prompt_qwen3vl_api.json
+!workflows/library/
+!workflows/library/**
 
 # ===== 密钥与个人配置 =====
 .rh_api_key

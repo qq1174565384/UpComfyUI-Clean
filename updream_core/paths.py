@@ -13,6 +13,8 @@ import re
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 WORKFLOWS_FILE = os.environ.get("UPDREAM_CONFIG") or os.path.join(BASE_DIR, "workflows.json")
+DEFAULT_WORKFLOWS_FILE = os.path.join(BASE_DIR, "workflows.default.json")
+DEFAULT_PIPELINES_FILE = os.path.join(BASE_DIR, "pipelines.default.json")
 CONFIG_BACKUP_V1 = os.path.join(BASE_DIR, "workflows.v1.bak.json")
 DATA_DIR = os.path.join(BASE_DIR, "data")
 TEMPLATES_DIR = os.path.join(DATA_DIR, "templates")

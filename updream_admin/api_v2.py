@@ -18,8 +18,9 @@ from urllib.parse import parse_qs, quote, unquote, urlencode
 from updream_core import (adapters, cli_models, cloud_seed, comfy_client, config_store,
                           llm_gateway, longvideo_queue, model_migrate, paths, p2p_share,
                           pipeline, pipeline_store, port_process, rtx_repair, schema,
-                          secrets, setup_wizard, upscale_schema, updream_client,
-                          workflow_import, workflow_repo, workflow_sync)
+                          secrets, setup_wizard, task_feed, thumbs, upscale_schema,
+                          updream_client, workflow_import, workflow_repair,
+                          workflow_repo, workflow_sync, workflow_tuning)
 
 
 class ApiError(Exception):
@@ -730,6 +731,8 @@ class Console:
                       if workflow_id in ((p.get("default_workflow") or {}).get("local"),
                                          (p.get("default_workflow") or {}).get("cloud"))],
             "file_inspect": None,
+            "tuning": workflow_tuning.schema(workflow_id),
+            "tuning_settings": entry.get("tuning") or {},
         }
         wf_file = wf.get("workflow_file")
         if wf_file:
@@ -853,6 +856,13 @@ class Console:
     def repair_rtx(self):
         """检查并部署 RTX 超分/补帧所需的节点、nvvfx 依赖与工作流。"""
         return rtx_repair.repair(self.store.read())
+
+    def repair_workflow(self, workflow_id):
+        """一键修复本地工作流：补齐工作流文件、模型与自定义节点。"""
+        return workflow_repair.start_repair(self.store.read(), workflow_id)
+
+    def repair_status(self, job_id=""):
+        return workflow_repair.job_status(job_id)
 
     # ---------------- 首次初始化 / 工作流探测 ----------------
 
@@ -1078,6 +1088,36 @@ class Console:
         registry = self.store.mutate(mutator)
         return {"ok": True, "registry": registry,
                 "capabilities": registry.get("capabilities") or {}}
+
+    def update_workflow_tuning(self, workflow_id, body):
+        """保存内置工作流的质量/速度调节；只影响采样参数，不动分辨率与比例。"""
+        body = body or {}
+        schema_def = workflow_tuning.schema(workflow_id)
+        if not schema_def:
+            raise ApiError(400, "该工作流没有专属调节项")
+        data = self.store.read()
+        if not workflow_repo.find(data, workflow_id):
+            raise ApiError(404, "工作流不存在：%s" % workflow_id)
+        incoming = body.get("values")
+        values = workflow_tuning.sanitize(
+            workflow_id, incoming if isinstance(incoming, dict) else {})
+        try:
+            level = int(body.get("level") or workflow_tuning.DEFAULT_LEVEL)
+        except (TypeError, ValueError):
+            level = workflow_tuning.DEFAULT_LEVEL
+        level = max(1, min(workflow_tuning.LEVEL_COUNT, level))
+
+        def mutator(data):
+            registry = data.setdefault("registry", {}).setdefault(workflow_id, {})
+            tuning = registry.setdefault("tuning", {})
+            tuning["level"] = level
+            tuning["values"] = values
+            tuning["updated_at"] = schema.now_iso()
+            return copy.deepcopy(tuning)
+
+        tuning = self.store.mutate(mutator)
+        return {"ok": True, "workflow": workflow_id, "tuning": tuning,
+                "schema": schema_def}
 
     def update_workflow_mapping(self, workflow_id, body):
         """手动替换基础映射或某个变体的映射槽位。"""
@@ -1614,6 +1654,7 @@ class Console:
                     "workflow_id": wf.get("workflow_id") or "",
                     "workflow_file": wf.get("workflow_file") or "",
                     "source": chosen["kind"],
+                    "tela": bool(wf.get("tela")),
                 }
                 media_type = wf.get("type") or port.get("type") or "video"
                 if chosen["kind"] == "local":
@@ -2960,6 +3001,7 @@ class Console:
                 "id": s["id"], "name": s["name"], "type": s["type"],
                 "generate_type": s["generate_type"],
                 "backend": s["backend"], "archived": s["archived"],
+                "variant": s.get("variant", ""), "tela": bool(s.get("tela")),
             } for s in summaries if not s["archived"]],
             "protocols": [
                 {"id": key, "label": value["label"], "type": value["type"]}
@@ -4417,6 +4459,12 @@ class Console:
             if lower.endswith(suffix):
                 mime = kind
                 break
+        width = thumbs.normalize_width((query.get("w") or [""])[0])
+        if width and mime.startswith("image/"):
+            thumb = thumbs.from_bytes(
+                body, "%s|%s|%s" % (filename, subfolder, folder_type), width)
+            if thumb:
+                return "image/jpeg", thumb
         return mime, body
 
     def p2p_asset(self, query):
@@ -4425,8 +4473,6 @@ class Console:
         absolute = p2p_share.asset_path(job_id, name)
         if not absolute:
             raise ApiError(404, "素材不存在")
-        with open(absolute, "rb") as f:
-            body = f.read()
         mime = "application/octet-stream"
         lower = name.lower()
         for suffix, kind in ((".mp4", "video/mp4"), (".webm", "video/webm"),
@@ -4436,6 +4482,67 @@ class Console:
             if lower.endswith(suffix):
                 mime = kind
                 break
+        width = thumbs.normalize_width((query.get("w") or [""])[0])
+        if width and mime.startswith("image/"):
+            thumb = thumbs.from_file(absolute, width)
+            if thumb:
+                return "image/jpeg", thumb
+        with open(absolute, "rb") as f:
+            body = f.read()
+        return mime, body
+
+    # ---------------- 任务队列（所有入口的输入 / 输出） ----------------
+
+    def _task_port_map(self):
+        """workflow id / 名称 → 端口号，用于给 Tela 成片拼本地播放地址。"""
+        data = self.store.read()
+        port_map = {}
+        for port in data.get("ports") or []:
+            port_id = str(port.get("id") or "")
+            if not port_id:
+                continue
+            wf_id = str(port.get("workflow_id") or "")
+            if wf_id:
+                port_map[wf_id] = port_id
+            for wf in data.get("workflows") or []:
+                if str(wf.get("id")) == wf_id and wf.get("name"):
+                    port_map[str(wf["name"])] = port_id
+        return port_map
+
+    def tasks_list(self, query):
+        data = self.store.read()
+        base = data.get("base") or {}
+        comfy_url = str((base.get("comfyui") or {}).get("url") or "").strip() \
+            or "http://127.0.0.1:8188"
+        limit = (query.get("limit") or ["100"])[0]
+        return task_feed.collect(comfy_url, self._task_port_map(), limit)
+
+    def tasks_asset(self, query):
+        source = str((query.get("source") or [""])[0])
+        task_id = str((query.get("task") or [""])[0])
+        name = os.path.basename(str((query.get("name") or [""])[0]))
+        if source != "tela" or not re.fullmatch(r"tela[0-9a-fA-F]+", task_id) or not name:
+            raise ApiError(400, "素材参数无效")
+        folder = os.path.join(paths.LONG_VIDEO_DIR, task_id, "refs")
+        absolute = os.path.join(folder, name)
+        if os.path.dirname(os.path.abspath(absolute)) != os.path.abspath(folder) \
+                or not os.path.isfile(absolute):
+            raise ApiError(404, "素材不存在")
+        mime = "application/octet-stream"
+        lower = name.lower()
+        for suffix, kind in ((".png", "image/png"), (".jpg", "image/jpeg"),
+                             (".jpeg", "image/jpeg"), (".webp", "image/webp"),
+                             (".gif", "image/gif")):
+            if lower.endswith(suffix):
+                mime = kind
+                break
+        width = thumbs.normalize_width((query.get("w") or [""])[0])
+        if width and mime.startswith("image/"):
+            thumb = thumbs.from_file(absolute, width)
+            if thumb:
+                return "image/jpeg", thumb
+        with open(absolute, "rb") as f:
+            body = f.read()
         return mime, body
 
     # ---------------- 进程管理（诊断页） ----------------
@@ -4557,6 +4664,49 @@ class Console:
         return {"generated_at": schema.now_iso(),
                 "ports": sorted(port_rows, key=lambda r: r["id"])}
 
+    @staticmethod
+    def _is_tela_port(port):
+        """判断端口是否是 Tela 本机引擎端口。"""
+        model = str(((port or {}).get("cli_model") or {}).get("model") or "")
+        return model.startswith("tela_")
+
+    @staticmethod
+    def _tela_proxy_log_text(port_id, limit):
+        """Tela 历史日志：读 port-<id>.tela.log，并补全局代理日志尾部。"""
+        limit = max(1, int(limit))
+        chunks = []
+        hist_path = os.path.join(port_process.LOG_DIR, "port-%s.tela.log" % port_id)
+        if os.path.exists(hist_path):
+            try:
+                chunks.append(port_process.read_log_tail(
+                    hist_path, max(limit * 2, 400)))
+            except Exception:
+                pass
+        try:
+            tail = port_process.read_log_tail(
+                port_process.PROXY_LOG, min(max(limit * 10, 4000), 12000))
+            port_tag = "[Port] %s" % port_id
+            chunks.append("\n".join(
+                line for line in tail.splitlines()
+                if "[Tela]" in line or port_tag in line))
+        except Exception:
+            pass
+        return "\n".join(chunk for chunk in chunks if chunk)
+
+    @staticmethod
+    def _merge_tela_log(port_text, proxy_text, limit):
+        """端口日志与全局 Tela 事件合并去重，保证手动/控制台启动都能看到完整日志。"""
+        seen = set()
+        rows = []
+        for chunk in (port_text or "", proxy_text or ""):
+            for line in chunk.splitlines():
+                key = re.sub(r"^\[\d{2}:\d{2}:\d{2}\]\s*", "", line).strip()
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                rows.append(line)
+        return "\n".join(rows[-int(limit):])
+
     def console_index(self):
         data = self.store.read()
         base = data.get("base") or {}
@@ -4572,6 +4722,7 @@ class Console:
                 "name": (port.get("label") or "").strip() or ("端口 " + pid),
                 "kind": "port", "port": pid,
                 "path": os.path.join(port_process.LOG_DIR, "port-%s.log" % pid),
+                "tela": self._is_tela_port(port),
             })
         rows.append({
             "key": "proxy", "name": "代理调试日志（全部端口混合）", "kind": "proxy",
@@ -4579,6 +4730,14 @@ class Console:
         })
         for row in rows:
             row.update(port_process.log_meta(row["path"]))
+            if row.pop("tela", False) and not row["exists"]:
+                text = self._tela_proxy_log_text(row["port"], 400)
+                if text:
+                    row["exists"] = True
+                    row["size"] = len(text.encode("utf-8"))
+                    row["updated_at"] = port_process.log_meta(
+                        port_process.PROXY_LOG)["updated_at"]
+                    row["fallback"] = True
         return {"targets": rows}
 
     def console_log(self, target, lines=300):
@@ -4599,6 +4758,19 @@ class Console:
             path = os.path.join(port_process.LOG_DIR, "port-%s.log" % target)
             name = (port.get("label") or "").strip() or ("端口 " + target)
         meta = port_process.log_meta(path)
+        if target not in ("comfy", "proxy") and self._is_tela_port(ports.get(target) or {}):
+            port_text = (port_process.read_log_tail(path, max(200, int(lines)))
+                         if meta["exists"] else "")
+            tela_text = self._tela_proxy_log_text(target, lines)
+            text = self._merge_tela_log(tela_text, port_text, lines)
+            if text:
+                proxy_meta = port_process.log_meta(port_process.PROXY_LOG)
+                return {
+                    "ok": True, "target": target, "name": name, "path": path,
+                    "exists": True, "size": len(text.encode("utf-8")),
+                    "updated_at": meta["updated_at"] or proxy_meta["updated_at"],
+                    "text": text, "merged": True,
+                }
         return {
             "ok": True, "target": target, "name": name, "path": path,
             "exists": meta["exists"], "size": meta["size"],
@@ -4792,4 +4964,665 @@ class Console:
             "logs_included": bool(logs["text"]),
             "log_files": logs["files"],
             "generated_at": schema.now_iso(),
+        }
+
+    # ---------------- Tela 本机引擎（参数链路 → 生成） ----------------
+
+    TELA_DEFAULTS = {
+        "enabled": True,
+        "checkpoint": "minimax-h3-ref2va-int4.safetensors",
+        "lora": "none",
+        "quant": {"dit": "w4a8", "vae-video-dec": "int8", "text": "w4a8"},
+        "size_mode": "auto",
+        "size": "736x1024",
+        "megapixels": 0.92,
+        "max_megapixels": 2.2,
+        "resolution_megapixels": {"480p": 0.4, "720p": 0.92, "1080p": 2.07},
+        "fps": 24,
+        "min_frames": 39,
+        "max_frames": 361,
+        "align_frames": True,
+        "min_refs": 0,
+        "max_refs": 0,
+        "ref_size": "0.92mp",
+        "steps": 6,
+        "audio": "generate",
+        "vram_budget": "16gb",
+        "window_frames": 49,
+        "window_overlap": 8,
+        "window_rope": "global",
+        "window_blend": "auto",
+        "pix_fmt": "yuv420p",
+        "seed": 0,
+        "timeout": 3600,
+    }
+
+    TELA_QUANT_CHOICES = {
+        "dit": ["bf16", "int8", "w4a4", "w4a8", "nvfp4", "nvfp4a8"],
+        "vae-video-dec": ["int8", "int8:bf16", "int4"],
+        "text": ["auto", "int8", "int4", "w4a8", "nvfp4", "nvfp4a8"],
+    }
+
+    TELA_PARAM_DOCS = [
+        {"key": "refs", "title": "参考图数量",
+         "desc": "请求 content 里的 image_url 数量。Ref2VA 建议至少 1 张，多张会按顺序传给 --ref；"
+                 "超过「最大参考图数」自动截断，低于「最小参考图数」直接拒绝。"},
+        {"key": "duration", "title": "时长",
+         "desc": "单位秒，按 fps 换算帧数（duration×fps+1）；开启帧数对齐后按 H3 的 17n+5 取整，"
+                 "最短 39 帧≈1.63 秒，再受最小/最大帧数限制。"},
+        {"key": "resolution", "title": "分辨率",
+         "desc": "请求里的 resolution（quality 兜底）→ 分辨率档位；480p/720p/1080p 映射为目标百万像素，"
+                 "再按画幅换算宽高。请求没传时依次用 megapixels、默认像素数。"},
+        {"key": "ratio", "title": "画幅比例",
+         "desc": "16:9 / 9:16 / 1:1 / 4:3 / 3:4 / 3:2 / 2:3 / 21:9 等；"
+                 "宽高按比例与目标像素数计算，并取 32 的倍数。"},
+        {"key": "size_mode", "title": "尺寸模式",
+         "desc": "auto：按画幅 + 分辨率自动算尺寸（推荐）；fixed：使用固定尺寸（按画幅方向自动旋转）。"},
+        {"key": "megapixels", "title": "默认像素数",
+         "desc": "请求没有 resolution/megapixels 时使用；0.92MP 约等于 H3 原生 720p。"},
+        {"key": "steps", "title": "采样步数",
+         "desc": "4 步最快，6 步平衡，8 步人脸更稳；INT4 权重默认 6 步。"},
+        {"key": "lora", "title": "LoRA",
+         "desc": "格式 name:strength:fold（如 pika_h3_flex_ref2va_v1_bf16.safetensors:1.0:branch）；"
+                 "none 表示不启用。"},
+        {"key": "quant", "title": "量化档位",
+         "desc": "dit / vae-video-dec / text 分别指定；INT4 主模型建议 dit=w4a8、text=w4a8、"
+                 "vae-video-dec=int8。"},
+        {"key": "audio", "title": "音频",
+         "desc": "generate 生成音频，none 静音，forced 强制音频；也可填自定义音频路径。"},
+        {"key": "vram_budget", "title": "显存预算",
+         "desc": "auto / 6gb / 8gb / 12gb / 16gb / 24gb；16GB 显卡建议 16gb。"},
+        {"key": "window", "title": "长片分窗渲染",
+         "desc": "窗口帧数 > 0 时把长片拆成多个窗口采样（如 124 帧 → 49+49+49，重叠 8 帧），"
+                 "大幅降低注意力开销与显存峰值，是长时长任务提速的关键；0 表示关闭分窗。"
+                 "窗口融合 auto 自动，rope global 保持跨窗位置连续。"},
+        {"key": "pix_fmt", "title": "像素格式",
+         "desc": "yuv420p 兼容性最好；yuv444p 保留更多色彩细节，但文件更大、部分播放器不支持。"},
+        {"key": "ref_size", "title": "参考图缩放",
+         "desc": "每张参考图送入模型前的像素数，如 0.92mp；留空表示不缩放。"},
+        {"key": "ref_limits", "title": "参考图上下限",
+         "desc": "最小/最大参考图数；0 表示不限制。用于防止上游一次传太多图拖慢渲染。"},
+        {"key": "fps", "title": "帧率",
+         "desc": "时长换算帧数与成片帧率；H3 原生 24fps。"},
+        {"key": "frames", "title": "帧数与对齐",
+         "desc": "最小/最大帧数；开启「17n+5 对齐」后命令帧数与成片一致（1 秒≈39 帧、5 秒≈124 帧）。"
+                 "最大帧数决定单段最长时长。"},
+        {"key": "seed", "title": "随机种子",
+         "desc": "0 表示随机；请求 seed 优先于这里。固定种子便于复现。"},
+        {"key": "timeout", "title": "任务超时",
+         "desc": "单次 Tela 渲染超时秒数，超时后自动终止并标记失败。"},
+    ]
+
+    @staticmethod
+    def _tela_num(value, default, low, high, cast=float):
+        try:
+            number = cast(value)
+        except (TypeError, ValueError):
+            number = cast(default)
+        return max(low, min(high, number))
+
+    @staticmethod
+    def _tela_abs(path_value, base_dir):
+        text = str(path_value or "").strip()
+        if not text:
+            return ""
+        return text if os.path.isabs(text) else os.path.join(base_dir, text)
+
+    def _tela_workflow_for_port(self, data, port):
+        defaults = (port or {}).get("default_workflow") or {}
+        workflow_id = str(defaults.get("cli") or "").strip()
+        wf = workflow_repo.find(data, workflow_id) if workflow_id else None
+        if wf is None:
+            wf = next((item for item in data.get("workflows") or []
+                       if isinstance(item, dict) and isinstance(item.get("tela"), dict)), None)
+        return wf
+
+    def _tela_merged(self, raw):
+        cfg = copy.deepcopy(raw or {})
+        for key, value in self.TELA_DEFAULTS.items():
+            if key == "resolution_megapixels":
+                merged = dict(value)
+                if isinstance(cfg.get(key), dict):
+                    merged.update({str(k): v for k, v in cfg[key].items()})
+                cfg[key] = merged
+            elif key not in cfg or cfg.get(key) in (None, ""):
+                cfg[key] = copy.deepcopy(value)
+        return cfg
+
+    def _tela_meta(self, cfg):
+        base_dir = paths.BASE_DIR
+        models_dir = self._tela_abs(cfg.get("models"), base_dir)
+        exe = self._tela_abs(cfg.get("exe"), base_dir)
+
+        def scan(sub):
+            folder = os.path.join(models_dir, sub)
+            try:
+                names = [name for name in os.listdir(folder)
+                         if os.path.isfile(os.path.join(folder, name))
+                         and name.lower().endswith((".safetensors", ".ckpt", ".pt"))]
+            except OSError:
+                names = []
+            return sorted(names)
+
+        fps = self._tela_num(cfg.get("fps"), 24, 8, 60)
+        max_frames = int(self._tela_num(cfg.get("max_frames"), 361, 5, 721, int))
+        min_frames = int(self._tela_num(cfg.get("min_frames"), 5, 5, max_frames, int))
+        align = cfg.get("align_frames", True) is not False
+        if align:
+            max_frames = max(5, max_frames - ((max_frames - 5) % 17))
+            min_frames = max(min_frames, 39)
+        return {
+            "exe": exe,
+            "exe_exists": bool(exe) and os.path.isfile(exe),
+            "models": models_dir,
+            "models_exists": bool(models_dir) and os.path.isdir(models_dir),
+            "checkpoints": scan("diffusion_models"),
+            "loras": scan("loras"),
+            "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"],
+            "resolutions": [
+                {"value": "480p", "label": "480p（快速）"},
+                {"value": "720p", "label": "720p（原生 0.92MP）"},
+                {"value": "1080p", "label": "1080p（高分辨率）"},
+            ],
+            "quant_choices": self.TELA_QUANT_CHOICES,
+            "audio_choices": ["generate", "none", "forced"],
+            "vram_choices": ["auto", "6gb", "8gb", "12gb", "16gb", "24gb"],
+            "window_rope_choices": ["global", "local"],
+            "window_blend_choices": ["auto", "average", "pin", "warmup"],
+            "pix_fmt_choices": ["yuv420p", "yuv444p"],
+            "max_seconds": round(max(0, max_frames) / fps, 2),
+            "min_seconds": round(max(0, min_frames) / fps, 2),
+            "frame_align": {"enabled": align, "step": 17, "offset": 5},
+            "param_docs": self.TELA_PARAM_DOCS,
+        }
+
+    def tela_config(self, query):
+        port_id = str((query.get("port") or [""])[0] or "").strip()
+        if not port_id:
+            raise ApiError(400, "缺少 port 参数")
+        data = self.store.read()
+        port = next((item for item in data.get("ports") or []
+                     if str(item.get("id")) == port_id), None)
+        if not port:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        wf = self._tela_workflow_for_port(data, port)
+        if not wf:
+            raise ApiError(404, "端口 %s 没有绑定 Tela 工作流" % port_id)
+        cfg = self._tela_merged(wf.get("tela"))
+        return {
+            "ok": True,
+            "port": {"id": str(port.get("id")), "label": port.get("label") or ""},
+            "workflow": {"id": wf.get("id"), "name": wf.get("name") or wf.get("id")},
+            "tela": cfg,
+            "meta": self._tela_meta(cfg),
+        }
+
+    def save_tela_config(self, body):
+        body = body or {}
+        port_id = str(body.get("port") or "").strip()
+        incoming = body.get("tela")
+        if not port_id:
+            raise ApiError(400, "缺少 port 参数")
+        if not isinstance(incoming, dict):
+            raise ApiError(400, "tela 必须是 JSON 对象")
+        data = self.store.read()
+        port = next((item for item in data.get("ports") or []
+                     if str(item.get("id")) == port_id), None)
+        if not port:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        wf = self._tela_workflow_for_port(data, port)
+        if not wf:
+            raise ApiError(404, "端口 %s 没有绑定 Tela 工作流" % port_id)
+        workflow_id = wf.get("id")
+        base_dir = paths.BASE_DIR
+
+        size_mode = str(incoming.get("size_mode") or "auto").strip().lower()
+        if size_mode not in ("auto", "fixed"):
+            size_mode = "auto"
+        size_text = str(incoming.get("size") or "736x1024").strip()
+        if not re.match(r"^(\d+\s*[x×]\s*\d+|\d+(?:\.\d+)?\s*mp)$", size_text, re.I):
+            size_text = "736x1024"
+        ref_size = str(incoming.get("ref_size") if incoming.get("ref_size") is not None
+                       else "0.92mp").strip()
+        if ref_size and not re.match(r"^(\d+\s*[x×]\s*\d+|\d+(?:\.\d+)?\s*mp)$",
+                                     ref_size, re.I):
+            ref_size = "0.92mp"
+        quant = incoming.get("quant") if isinstance(incoming.get("quant"), dict) else {}
+        clean_quant = {}
+        for part, choices in self.TELA_QUANT_CHOICES.items():
+            value = str(quant.get(part) or "").strip()
+            clean_quant[part] = value if value in choices else choices[0]
+        resolution_mp = incoming.get("resolution_megapixels")
+        resolution_mp = resolution_mp if isinstance(resolution_mp, dict) else {}
+        clean_mp = {}
+        for key in ("480p", "720p", "1080p"):
+            clean_mp[key] = round(self._tela_num(
+                resolution_mp.get(key), self.TELA_DEFAULTS["resolution_megapixels"][key],
+                0.1, 4.0), 3)
+        min_refs = int(self._tela_num(incoming.get("min_refs"), 0, 0, 8, int))
+        max_refs = int(self._tela_num(incoming.get("max_refs"), 0, 0, 8, int))
+        if max_refs and min_refs > max_refs:
+            min_refs = max_refs
+        min_frames = int(self._tela_num(incoming.get("min_frames"), 5, 5, 721, int))
+        max_frames = int(self._tela_num(incoming.get("max_frames"), 361, 5, 721, int))
+        if max_frames < min_frames:
+            max_frames = min_frames
+        window_frames = int(self._tela_num(
+            incoming.get("window_frames"), 49, 0, 361, int))
+        window_overlap = int(self._tela_num(
+            incoming.get("window_overlap"), 8, 0, 120, int))
+        if window_frames and window_overlap >= window_frames:
+            window_overlap = max(0, window_frames - 1)
+        window_rope = str(incoming.get("window_rope") or "global").strip().lower()
+        if window_rope not in ("global", "local"):
+            window_rope = "global"
+        window_blend = str(incoming.get("window_blend") or "auto").strip().lower()
+        if window_blend not in ("auto", "average", "pin", "warmup"):
+            window_blend = "auto"
+        pix_fmt = str(incoming.get("pix_fmt") or "yuv420p").strip().lower()
+        if pix_fmt not in ("yuv420p", "yuv444p"):
+            pix_fmt = "yuv420p"
+        clean = {
+            "enabled": bool(incoming.get("enabled", True)),
+            "exe": paths.store(str(incoming.get("exe") or "").strip())
+            or (wf.get("tela") or {}).get("exe", ""),
+            "models": paths.store(str(incoming.get("models") or "").strip())
+            or (wf.get("tela") or {}).get("models", ""),
+            "checkpoint": str(incoming.get("checkpoint") or "").strip()
+            or self.TELA_DEFAULTS["checkpoint"],
+            "lora": str(incoming.get("lora") or "none").strip(),
+            "steps": int(self._tela_num(incoming.get("steps"), 6, 1, 50, int)),
+            "quant": clean_quant,
+            "size_mode": size_mode,
+            "size": size_text,
+            "megapixels": round(self._tela_num(incoming.get("megapixels"), 0.92, 0.1, 4.0), 3),
+            "max_megapixels": round(self._tela_num(
+                incoming.get("max_megapixels"), 2.2, 0.2, 4.0), 3),
+            "resolution_megapixels": clean_mp,
+            "fps": int(self._tela_num(incoming.get("fps"), 24, 8, 60, int)),
+            "min_frames": min_frames,
+            "max_frames": max_frames,
+            "align_frames": bool(incoming.get("align_frames", True)),
+            "min_refs": min_refs,
+            "max_refs": max_refs,
+            "ref_size": ref_size,
+            "audio": str(incoming.get("audio") or "generate").strip() or "generate",
+            "vram_budget": str(incoming.get("vram_budget") or "16gb").strip() or "16gb",
+            "window_frames": window_frames,
+            "window_overlap": window_overlap,
+            "window_rope": window_rope,
+            "window_blend": window_blend,
+            "pix_fmt": pix_fmt,
+            "seed": int(self._tela_num(incoming.get("seed"), 0, 0, 2 ** 50, int)),
+            "timeout": int(self._tela_num(incoming.get("timeout"), 3600, 30, 14400, int)),
+        }
+        # 保留配置里已有的未知字段，避免升级后丢信息
+        for key, value in (wf.get("tela") or {}).items():
+            clean.setdefault(key, value)
+
+        def mutator(current):
+            target = workflow_repo.find(current, workflow_id)
+            if not target:
+                raise ApiError(404, "工作流不存在：%s" % workflow_id)
+            target["tela"] = copy.deepcopy(clean)
+            return copy.deepcopy(clean)
+
+        saved = self.store.mutate(mutator)
+        return {"ok": True, "tela": saved, "meta": self._tela_meta(saved),
+                "workflow": {"id": workflow_id, "name": wf.get("name") or workflow_id}}
+
+    # ---------------- Tela 任务队列（从代理日志解析，不打断正在运行的任务） ----------------
+
+    TELA_LOG_STAGE_LABELS = {
+        "queued": "排队等待 GPU",
+        "preparing": "准备参考图",
+        "loading": "加载模型",
+        "encoding": "编码提示词/参考图",
+        "sampling": "采样生成",
+        "rendering": "采样生成",
+        "decoding": "解码视频/音频",
+        "finalizing": "封装成片",
+        "done": "已完成",
+        "failed": "失败",
+    }
+
+    @staticmethod
+    def _tela_log_timestamp(hour, minute, second):
+        moment = datetime.now().replace(
+            hour=int(hour), minute=int(minute), second=int(second), microsecond=0)
+        stamp = moment.timestamp()
+        if stamp > time.time() + 3600:
+            stamp -= 86400
+        return stamp
+
+    def _tela_proxy_status(self, port_id, task_id):
+        """读取代理内存中的 Tela 任务状态；代理未启动或任务过期时返回 None。"""
+        port_id = str(port_id or "").strip()
+        if not port_id.isdigit():
+            return None
+        url = "http://127.0.0.1:%s/contents/generations/tasks/%s" % (
+            port_id, quote(task_id, safe=""))
+        try:
+            payload = _http_json(url, 1.2)
+        except Exception:
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def tela_jobs(self, query):
+        port_id = str((query.get("port") or [""])[0] or "").strip()
+        if not port_id:
+            raise ApiError(400, "缺少 port 参数")
+        data = self.store.read()
+        port = next((item for item in data.get("ports") or []
+                     if str(item.get("id")) == port_id), None)
+        if not port:
+            raise ApiError(404, "端口不存在：%s" % port_id)
+        wf = self._tela_workflow_for_port(data, port)
+        if not wf or not isinstance(wf.get("tela"), dict):
+            raise ApiError(404, "端口 %s 不是 Tela 端口" % port_id)
+        log_path = os.path.join(paths.LOG_DIR, "runninghub_proxy.log")
+        try:
+            with open(log_path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - 4 * 1024 * 1024))
+                text = fh.read().decode("utf-8", "replace")
+        except OSError as exc:
+            raise ApiError(500, "读取 Tela 日志失败：%s" % exc)
+
+        jobs = {}
+        poll_first = {}
+        last_seen = {}
+        line_re = re.compile(
+            r"^\[(\d{2}):(\d{2}):(\d{2})\]\s+\[Tela\]\s+"
+            r"(tela[0-9a-fA-F]+)\s*\|\s*(.*)$")
+        for line in text.splitlines():
+            if "/contents/generations/tasks/" in line:
+                hit = re.search(r"/contents/generations/tasks/(tela[0-9a-fA-F]+)", line)
+                if hit:
+                    prefix = re.match(r"^\[(\d{2}):(\d{2}):(\d{2})\]", line)
+                    stamp = (self._tela_log_timestamp(*prefix.groups())
+                             if prefix else time.time())
+                    task_id = hit.group(1)
+                    poll_first.setdefault(task_id, stamp)
+                    last_seen[task_id] = max(last_seen.get(task_id, 0), stamp)
+                continue
+            if "[Tela]" not in line:
+                continue
+            match = line_re.match(line)
+            if not match:
+                continue
+            stamp = self._tela_log_timestamp(*match.group(1, 2, 3))
+            task_id = match.group(4)
+            last_seen[task_id] = max(last_seen.get(task_id, 0), stamp)
+            rest = match.group(5).strip()
+            job = jobs.get(task_id)
+            if rest.startswith("已受理"):
+                if job and job.get("status") == "running":
+                    continue
+                parts = [part.strip() for part in rest.split("|")]
+                duration = 0.0
+                if len(parts) > 1:
+                    try:
+                        duration = float(parts[1].rstrip("s"))
+                    except ValueError:
+                        duration = 0.0
+                ratio = parts[2] if len(parts) > 2 else ""
+                resolution = (parts[3].replace("分辨率", "").strip()
+                              if len(parts) > 3 else "")
+                refs = 0
+                if len(parts) > 4:
+                    hit = re.search(r"(\d+)", parts[4])
+                    refs = int(hit.group(1)) if hit else 0
+                jobs[task_id] = {
+                    "id": task_id, "status": "running", "stage": "queued",
+                    "progress": 0, "accepted_ts": stamp, "started_ts": 0,
+                    "finished_ts": 0, "duration": duration, "ratio": ratio,
+                    "resolution": resolution, "refs": refs, "size": "",
+                    "frames": 0, "result_url": "", "error": "",
+                }
+                continue
+            if job is None:
+                job = {
+                    "id": task_id, "status": "running",
+                    "stage": "loading" if rest.startswith("启动渲染") else "queued",
+                    "progress": 10 if rest.startswith("启动渲染") else 0,
+                    "accepted_ts": poll_first.get(task_id) or stamp,
+                    "started_ts": 0, "finished_ts": 0,
+                    "duration": 0, "ratio": "", "resolution": "", "refs": 0,
+                    "size": "", "frames": 0, "result_url": "", "error": "",
+                    "has_output": False,
+                }
+                jobs[task_id] = job
+            if rest.startswith("启动渲染"):
+                parts = [part.strip() for part in rest.split("|")]
+                if len(parts) > 1:
+                    hit = re.match(r"(\d+)\s*x\s*(\d+)", parts[1])
+                    if hit:
+                        job["size"] = "%sx%s" % (hit.group(1), hit.group(2))
+                if len(parts) > 2:
+                    hit = re.search(r"(\d+)", parts[2])
+                    if hit:
+                        job["frames"] = int(hit.group(1))
+                job["started_ts"] = stamp
+                job["stage"] = "loading"
+                job["progress"] = 25
+                continue
+            if rest.startswith("命令:"):
+                cmd = rest.split(":", 1)[1]
+                hit = re.search(r"--size\s+(\d+x\d+)", cmd)
+                if hit:
+                    job["size"] = hit.group(1)
+                hit = re.search(r"--frames\s+(\d+)", cmd)
+                if hit:
+                    job["frames"] = int(hit.group(1))
+                refs = len(re.findall(r"--ref\s+\S+", cmd))
+                if refs:
+                    job["refs"] = refs
+                continue
+            if rest.startswith("完成"):
+                job["status"] = "succeeded"
+                job["stage"] = "done"
+                job["progress"] = 100
+                job["finished_ts"] = stamp
+                hit = re.search(r"完成\s*->\s*(\S+)", rest)
+                if hit:
+                    job["result_url"] = hit.group(1)
+                continue
+            if rest.startswith("异常"):
+                job["status"] = "failed"
+                job["stage"] = "failed"
+                job["progress"] = 100
+                job["finished_ts"] = stamp
+                job["error"] = rest.split("异常:", 1)[-1].strip()[:300]
+                continue
+            if job.get("status") != "running":
+                continue
+            job["has_output"] = True
+            if not job.get("started_ts"):
+                job["started_ts"] = stamp
+            low = rest.lower()
+            stage = ""
+            progress = 0
+            hit = re.search(r"window=(\d+)/(\d+)\s+step=(\d+)/(\d+)", low)
+            if hit:
+                win_index, win_count, step_index, step_count = (
+                    int(hit.group(1)), int(hit.group(2)),
+                    int(hit.group(3)), int(hit.group(4)))
+                total_steps = max(1, win_count * step_count)
+                done_steps = max(0, (win_index - 1) * step_count + step_index)
+                job["stage"] = "sampling"
+                job["progress"] = max(int(job.get("progress") or 0),
+                                      55 + int(30.0 * done_steps / total_steps))
+                continue
+            if low.startswith("model ") or ("w4a4 self-contained" in low
+                                            or "dit_load" in low or "lora_branch" in low):
+                stage, progress = "loading", 18
+            elif "ready in" in low:
+                stage, progress = "encoding", 30
+            elif "cache prompt=" in low:
+                stage, progress = "sampling", 55
+            elif "codecs evicted" in low or "dit_stream" in low:
+                stage, progress = "sampling", 60
+            elif "video_vae loaded" in low or "decode video_vae" in low:
+                stage, progress = "decoding", 88
+            elif low.startswith("stages ") or "render · render" in low:
+                stage, progress = "finalizing", 95
+            elif "clip i=" in low:
+                stage, progress = "finalizing", 98
+            elif "text_encoder" in low or "prefix=" in low:
+                stage, progress = "encoding", 34
+            if stage:
+                job["stage"] = stage
+                job["progress"] = max(int(job.get("progress") or 0), progress)
+
+        now = time.time()
+        # 日志里没有"已受理"行（log_info 只写控制台），首次轮询时间最接近真实提交时间
+        for task_id, job in jobs.items():
+            seen = poll_first.get(task_id)
+            if seen and (not job["accepted_ts"] or seen < job["accepted_ts"]):
+                job["accepted_ts"] = seen
+
+        # 候选任务：日志中最近出现的任务，最多 12 个，避免向代理发太多请求
+        candidates = [task_id for task_id, _ in
+                      sorted(last_seen.items(), key=lambda item: item[1], reverse=True)][:12]
+        candidates = [task_id for task_id in candidates if task_id in jobs]
+        # 代理内存中的任务状态是权威来源：可准确区分运行、排队、完成与失败
+        statuses = {}
+        if candidates and str(port_id).isdigit():
+            with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(6, len(candidates))) as pool:
+                futures = {pool.submit(self._tela_proxy_status, port_id, task_id): task_id
+                           for task_id in candidates}
+                try:
+                    for future in concurrent.futures.as_completed(futures, timeout=5):
+                        task_id = futures[future]
+                        try:
+                            statuses[task_id] = future.result()
+                        except Exception:
+                            statuses[task_id] = None
+                except concurrent.futures.TimeoutError:
+                    pass
+        proxy_ok = any(bool(item) for item in statuses.values())
+        known_ids = set()
+        result_dir = os.path.join(paths.LONG_VIDEO_DIR, "results")
+        for task_id, job in jobs.items():
+            remote = statuses.get(task_id)
+            if not isinstance(remote, dict):
+                continue
+            status = str(remote.get("status") or "").strip().lower()
+            progress = remote.get("progress")
+            progress = progress if isinstance(progress, dict) else {}
+            try:
+                total = int(progress.get("total") or 0)
+            except (TypeError, ValueError):
+                total = 0
+            if total > 0:
+                job["frames"] = total
+            if status == "succeeded":
+                known_ids.add(task_id)
+                job["status"] = "succeeded"
+                job["stage"] = "done"
+                job["progress"] = 100
+                content = remote.get("content")
+                content = content if isinstance(content, dict) else {}
+                job["result_url"] = (
+                    str(content.get("video_url") or "")
+                    or "http://127.0.0.1:%s/files/longvideo/%s.mp4" % (port_id, task_id))
+                if not job["finished_ts"]:
+                    try:
+                        job["finished_ts"] = os.path.getmtime(
+                            os.path.join(result_dir, task_id + ".mp4"))
+                    except OSError:
+                        job["finished_ts"] = now
+            elif status == "failed":
+                error = remote.get("error")
+                message = str(error.get("message") or "") if isinstance(error, dict) else ""
+                if "不存在或已过期" in message:
+                    continue
+                known_ids.add(task_id)
+                job["status"] = "failed"
+                job["stage"] = "failed"
+                job["progress"] = 100
+                job["error"] = (message or job.get("error") or "Tela 渲染失败")[:300]
+                if not job["finished_ts"]:
+                    job["finished_ts"] = now
+            elif status in ("running", "queued"):
+                known_ids.add(task_id)
+
+        # 过滤历史残留：只保留代理仍跟踪的运行任务，以及最近 30 分钟完成的记录
+        kept = {}
+        for task_id, job in jobs.items():
+            if job["status"] == "running":
+                if proxy_ok and task_id not in known_ids:
+                    continue
+                if not proxy_ok and now - (job["accepted_ts"] or now) > 3600:
+                    continue
+                kept[task_id] = job
+            else:
+                end = job["finished_ts"] or job["accepted_ts"] or 0
+                if now - end <= 30 * 60:
+                    kept[task_id] = job
+        jobs = kept
+
+        # 有 Tela CLI 输出的任务才真正占用 GPU，其余运行任务都是排队
+        running = [job for job in jobs.values() if job["status"] == "running"]
+        processing = [job for job in running if job.get("has_output")]
+        active = None
+        if processing:
+            active = max(processing, key=lambda job: (job["progress"] or 0,
+                                                      -(job["accepted_ts"] or 0)))
+        elif running:
+            active = min(running, key=lambda job: job["accepted_ts"] or 0)
+        queued = [job for job in running if job is not active]
+        queued.sort(key=lambda job: job["accepted_ts"] or 0)
+        for index, job in enumerate(queued, 1):
+            job["queue_pos"] = index
+            job["stage"] = "queued"
+            job["progress"] = 0
+            job["started_ts"] = 0
+        if active:
+            active["queue_pos"] = 0
+            if active["stage"] == "queued":
+                active["stage"] = "preparing"
+            active["progress"] = max(int(active.get("progress") or 0), 8)
+
+        fps = 24
+        try:
+            fps = int((wf.get("tela") or {}).get("fps") or 24) or 24
+        except (TypeError, ValueError):
+            fps = 24
+        for job in jobs.values():
+            if job["frames"] and not job["duration"]:
+                job["duration"] = round(job["frames"] / float(fps), 1)
+            if (job["status"] == "running" and job["accepted_ts"]
+                    and now - job["accepted_ts"] > 6 * 3600):
+                job["status"] = "failed"
+                job["stage"] = "failed"
+                job["progress"] = 100
+                job["error"] = "任务超过 6 小时未完成，可能已中断"
+                job["finished_ts"] = now
+                job["queue_pos"] = 0
+            if job["status"] == "running":
+                base = ((job["started_ts"] or job["accepted_ts"])
+                        if job is active else job["accepted_ts"])
+                job["elapsed_s"] = round(max(0.0, now - base), 1) if base else 0
+            else:
+                base = job["started_ts"] or job["accepted_ts"]
+                end = job["finished_ts"] or now
+                job["elapsed_s"] = round(max(0.0, end - base), 1) if base else 0
+            job["wait_s"] = 0
+        finished = [job for job in jobs.values() if job["status"] != "running"]
+        finished.sort(key=lambda job: job["finished_ts"] or job["accepted_ts"] or 0,
+                      reverse=True)
+        active_ok = active if active and active["status"] == "running" else None
+        ordered = ([active_ok] if active_ok else []) + queued + finished[:8]
+        return {
+            "ok": True, "source": "proxy" if proxy_ok else "log", "port": port_id,
+            "updated_at": now,
+            "active": active_ok["id"] if active_ok else "",
+            "running_count": len([job for job in jobs.values()
+                                  if job["status"] == "running"]),
+            "queue_count": len(queued),
+            "jobs": ordered,
         }

@@ -1,0 +1,1834 @@
+{
+  "version": 2,
+  "settings": {
+    "output_policy": {
+      "video_mode": "ultrafast4v80",
+      "user_megapixels": 0.5,
+      "ignore_resolution": true,
+      "upscale": "rtx",
+      "upscale_params": {
+        "rtx": {
+          "interp": true,
+          "sr": true,
+          "generation_type": "frame rate multiplier",
+          "multiplier": 2,
+          "timestep": 0.5,
+          "interp_mode": "MEDIUM",
+          "automatic_shot_change_detection": true,
+          "shot_change": false,
+          "interp_encoding": "8-bit RGB",
+          "resize_type": "scale by multiplier",
+          "scale": 1.5,
+          "width": 1920,
+          "height": 1080,
+          "quality": "ULTRA",
+          "strength": 1.0,
+          "sr_encoding": "8-bit RGB"
+        },
+        "seedvr2": {
+          "model": "7b",
+          "scale": 2.0,
+          "color_correction": "lab",
+          "temporal_overlap": 6,
+          "chunking_mode": "auto",
+          "frames_per_chunk": 49
+        },
+        "relayvsr": {
+          "variant": "2x",
+          "detail": 1.0
+        }
+      },
+      "default_duration": 5,
+      "default_ratio": "16:9"
+    },
+    "cloud_upscale": {
+      "instance_type": "default",
+      "endpoint_type": "workflow",
+      "workflow_ids": {
+        "rtx_sr": "2125809405848543233",
+        "rtx_interp": "2125807912625983490",
+        "rtx_sr_interp": "2125808450830684161",
+        "seedvr2": "2125811076163002369",
+        "relayvsr": "2125807146414731265"
+      }
+    },
+    "comfyui_url": "http://127.0.0.1:8188",
+    "comfyui_wait": 900,
+    "runninghub_url": "https://www.runninghub.cn",
+    "active_workflow_id": "runninghub_gptimage2_lowcost",
+    "port_workflows": {
+      "8000": "runninghub_h3_ultrafast4v80",
+      "8002": "runninghub_gptimage2_lowcost",
+      "8012": "comfyui_local_qwen_image21",
+      "8030": "comfyui_local_h3_ultrafast4v80",
+      "8034": "comfyui_local_ph3_image_edit",
+      "8014": "comfyui_local_h3_ultrafast4v80",
+      "8016": "runninghub_speed_h3_v2",
+      "8020": "comfyui_local_h3_v2",
+      "8052": "comfyui_local_h3_fasth3_omniref"
+    },
+    "updream_wan3": {
+      "ignore_resolution": true,
+      "model": "wan-3.0"
+    },
+    "prompt_enhancer_cloud": {
+      "enabled": true,
+      "base_url": "https://llm.runninghub.cn/v1",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "api_key_env": "",
+      "keys_file": "",
+      "keys_name": "",
+      "rules_file": "prompt_rules_video.md",
+      "rules_lang": "zh",
+      "timeout": 180,
+      "max_images": 6,
+      "max_image_side": 1024,
+      "temperature": 0.7,
+      "max_tokens": 16000
+    },
+    "prompt_enhancer_local": {
+      "enabled": true,
+      "backend": "comfyui",
+      "comfyui_url": "http://127.0.0.1:8188",
+      "comfyui_workflow": "workflows/workflow_prompt_qwen3vl_api.json",
+      "comfyui_node": "2",
+      "comfyui_max_length": 2048,
+      "comfyui_timeout": 1800,
+      "rules_file": "prompt_rules_video.md",
+      "rules_lang": "zh",
+      "timeout": 900,
+      "max_image_side": 1024,
+      "temperature": 0.7,
+      "qwen3vl_model": "Qwen3-VL-4B-Instruct",
+      "qwen3vl_quantization": "None (FP16)",
+      "qwen3vl_keep_loaded": false,
+      "llm": "lmstudio"
+    },
+    "comfyui_host": "127.0.0.1",
+    "comfyui_port": 8188,
+    "comfyui_dir": "",
+    "local_h3_variant": "ultrafast4v80",
+    "local_user_megapixels": 0.5,
+    "local_ignore_resolution": true,
+    "local_image_mode": "qwen",
+    "cloud_h3_variant": "ultrafast4v80",
+    "prompt_enhancer_engine": "lmstudio",
+    "local_upscale": "rtx",
+    "local_upscale_params": {
+      "rtx": {
+        "interp": true,
+        "sr": true,
+        "generation_type": "frame rate multiplier",
+        "multiplier": 2,
+        "timestep": 0.5,
+        "interp_mode": "MEDIUM",
+        "automatic_shot_change_detection": true,
+        "shot_change": false,
+        "interp_encoding": "8-bit RGB",
+        "resize_type": "scale by multiplier",
+        "scale": 1.5,
+        "width": 1920,
+        "height": 1080,
+        "quality": "ULTRA",
+        "strength": 1.0,
+        "sr_encoding": "8-bit RGB"
+      },
+      "seedvr2": {
+        "model": "7b",
+        "scale": 2.0,
+        "color_correction": "lab",
+        "temporal_overlap": 6,
+        "chunking_mode": "auto",
+        "frames_per_chunk": 49
+      },
+      "relayvsr": {
+        "variant": "2x",
+        "detail": 1.0
+      }
+    },
+    "long_video": {
+      "enabled": false,
+      "force_all": false,
+      "max_total_seconds": 90,
+      "max_segments": 50,
+      "concurrency": 10,
+      "upscale_timing": "per_segment",
+      "segment_min": 4,
+      "segment_max": 8,
+      "segment_default": 5,
+      "retries": 2,
+      "keep_hours": 24,
+      "rules_file": "prompt_rules_longvideo.md"
+    },
+    "prompt_enhancer_lmstudio": {
+      "base_url": "http://127.0.0.1:1234/v1",
+      "model": "dongfangshuo-qwen3.8-27b-nsfw-v4",
+      "api_key": "lm-studio",
+      "temperature": null,
+      "max_tokens": null,
+      "timeout": 300,
+      "unload_after": true,
+      "load_before": true,
+      "ttl": 120,
+      "context": 8192,
+      "endpoint_id": "lmstudio"
+    },
+    "prompt_enhancer_image": {
+      "enabled": true
+    },
+    "llm_endpoints": [
+      {
+        "id": "deepseek",
+        "name": "Deepseek",
+        "kind": "openai",
+        "base_url": "https://api.deepseek.com",
+        "api_key": "",
+        "api_key_env": ""
+      },
+      {
+        "id": "runninghub",
+        "name": "RunningHub 云端 LLM",
+        "kind": "openai",
+        "base_url": "https://llm.runninghub.cn/v1",
+        "api_key": "",
+        "api_key_env": ""
+      }
+    ],
+    "setup_done": false,
+    "auto_scan_on_start": false,
+    "cloud_builtins_version": 1,
+    "pipeline_gray": {
+      "enabled": true,
+      "mode": "active",
+      "backends": [
+        "cloud",
+        "local"
+      ],
+      "ports": [],
+      "max_logs": 20
+    },
+    "portable_isolated": true
+  },
+  "workflows": [
+    {
+      "id": "comfyui_local_h3_v2",
+      "name": "MinimaxH3 标准 25步（内置）",
+      "backend": "comfyui",
+      "type": "video",
+      "variant_group": "local_h3",
+      "variant": "standard",
+      "description": "本机 ComfyUI 运行与云端同一套 MiniMax H3 多参工作流（最多 9 图 + 3 音频）",
+      "workflow_file": "workflows/library/comfyui/h3_standard_v2.json",
+      "ui_file": "cloud_export/ui_delivery/video_standard_h3_ui.json",
+      "mapping": {
+        "prompt_node": "230",
+        "prompt_field": "prompt",
+        "resolution_node": "115",
+        "resolution_field": "aspect_ratio",
+        "megapixels_field": "megapixels",
+        "duration_node": "230",
+        "duration_field": "length",
+        "seed_node": "129",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "231",
+          "232",
+          "233",
+          "234",
+          "235",
+          "236",
+          "237",
+          "238",
+          "239"
+        ],
+        "ref_audio_nodes": [
+          "247",
+          "248",
+          "249"
+        ],
+        "postprocess": {
+          "post_source_node": "122",
+          "final_resize_node": "901"
+        },
+        "resolution_ratio_field": "aspect_ratio"
+      }
+    },
+    {
+      "id": "comfyui_local_qwen_image21",
+      "name": "Qwen Image 2.1 Turbo 无审查（内置）",
+      "backend": "comfyui",
+      "type": "image",
+      "variant_group": "local_image_qwen",
+      "variant": "qwen_image21_turbo",
+      "description": "ChatR Labs Qwen-Image-2.1 Uncensored INT8 + Turbo 8 步 LoRA；有参考图自动走图片编辑，最多 9 图，1~4MP。",
+      "workflow_file": "workflows/library/comfyui/qwen_image21_turbo.json",
+      "prompt_wrap": false,
+      "max_megapixels": 4.0,
+      "default_megapixels": 1.0,
+      "mapping": {
+        "prompt_node": "6",
+        "prompt_field": "prompt",
+        "resolution_node": "15",
+        "resolution_field": "aspect_ratio",
+        "megapixels_field": "megapixels",
+        "seed_node": "8",
+        "seed_field": "noise_seed",
+        "resolution_ratio_field": "aspect_ratio"
+      },
+      "variants": {
+        "edit": {
+          "workflow_file": "workflows/library/comfyui/qwen_image21_turbo_edit.json",
+          "prompt_wrap": false,
+          "max_megapixels": 4.0,
+          "default_megapixels": 1.0,
+          "mapping": {
+            "prompt_node": "6",
+            "prompt_field": "prompt",
+            "ref_image_nodes": [
+              "20",
+              "21",
+              "22",
+              "23",
+              "24",
+              "25",
+              "26",
+              "27",
+              "28"
+            ],
+            "save_node": "14",
+            "seed_node": "8",
+            "seed_field": "noise_seed"
+          }
+        }
+      }
+    },
+    {
+      "id": "runninghub_speed_h3_v2",
+      "name": "MinimaxH3 标准 25步（约0.12元/s)",
+      "backend": "runninghub",
+      "type": "video",
+      "variant_group": "cloud_h3",
+      "variant": "standard",
+      "description": "RunningHub 工作流 2125816369013936129：MiniMax H3 标准 25 步（9 图 + 3 音频，空槽自动跳过）。",
+      "workflow_id": "2125816369013936129",
+      "endpoint_type": "workflow",
+      "instance_type": "default",
+      "auto_instance": true,
+      "instance_map": {
+        "480p": "default",
+        "1080p": "ultra"
+      },
+      "mapping": {
+        "prompt_node": "230",
+        "prompt_field": "prompt",
+        "resolution_node": "115",
+        "resolution_ratio_field": "aspect_ratio",
+        "ratio_labels": "comfy",
+        "resolution_mp_field": "megapixels",
+        "default_megapixels": 1.0,
+        "resolution_mp_map": {
+          "480p": 0.4,
+          "480": 0.4,
+          "720p": 0.88,
+          "720": 0.88
+        },
+        "duration_node": "230",
+        "duration_field": "length",
+        "seed_node": "129",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "231",
+          "232",
+          "233",
+          "234",
+          "235",
+          "236",
+          "237",
+          "238",
+          "239"
+        ],
+        "ref_video_nodes": [],
+        "ref_audio_nodes": [
+          "247",
+          "248",
+          "249"
+        ]
+      },
+      "workflow_file": ""
+    },
+    {
+      "id": "runninghub_gptimage2_lowcost",
+      "name": "GPT-Image-2 低价版 (0.1元/每张)",
+      "backend": "runninghub",
+      "type": "image",
+      "description": "RunningHub GPT-Image-2 低价渠道版图生图",
+      "workflow_id": "2105871601991512065",
+      "endpoint_type": "ai-app",
+      "instance_type": "default",
+      "mapping": {
+        "prompt_node": "11",
+        "prompt_field": "prompt",
+        "resolution_node": "11",
+        "resolution_ratio_field": "aspectRatio",
+        "resolution_field": "resolution",
+        "default_resolution": "2k",
+        "ref_image_nodes": [
+          "24",
+          "25",
+          "26",
+          "27",
+          "28",
+          "29",
+          "30",
+          "31",
+          "32",
+          "33"
+        ],
+        "ref_video_nodes": [],
+        "ref_audio_nodes": []
+      },
+      "workflow_file": ""
+    },
+    {
+      "id": "runninghub_h3_ultrafast4v80",
+      "name": "MinimaxH3 UltraFast v80 5步（约0.05元/s)",
+      "backend": "runninghub",
+      "type": "video",
+      "variant_group": "cloud_h3",
+      "variant": "ultrafast4v80",
+      "description": "RunningHub 工作流 2125816920111927297：社区 UltraFastest True4 v80（Spectrum + 4步 LoRA + 0.2MP + RTX 2x 超分），9 图 + 3 音频，空槽自动跳过。",
+      "workflow_id": "2125816920111927297",
+      "endpoint_type": "workflow",
+      "instance_type": "default",
+      "skip_upscale": true,
+      "mapping": {
+        "prompt_node": "5708",
+        "prompt_field": "value",
+        "resolution_node": "5707",
+        "resolution_ratio_field": "aspect_ratio",
+        "ratio_labels": "comfy",
+        "resolution_mp_field": "megapixels",
+        "default_megapixels": 0.98,
+        "duration_node": "5709",
+        "duration_field": "value",
+        "duration_unit": "seconds",
+        "ref_image_nodes": [
+          "5483",
+          "5484",
+          "5630",
+          "5652",
+          "5653",
+          "5654",
+          "5486",
+          "5488",
+          "5489"
+        ],
+        "ref_video_nodes": [],
+        "ref_audio_nodes": [
+          "247",
+          "248",
+          "249"
+        ],
+        "resolution_mp_map": {
+          "480p": 0.4,
+          "480": 0.4,
+          "720p": 0.88,
+          "720": 0.88
+        }
+      },
+      "workflow_file": ""
+    },
+    {
+      "id": "comfyui_local_upscale_rtx",
+      "name": "RTX 超分 + 补帧（组合）",
+      "backend": "comfyui",
+      "type": "other",
+      "variant_group": "local_upscale",
+      "variant": "rtx_sr_interp",
+      "description": "RTX Video Super Resolution + Frame Generation：先超分后补帧，默认 ULTRA / 2x 帧率。",
+      "workflow_file": "workflows/library/postprocess/rtx_upscale_interp.json",
+      "mapping": {
+        "save_node": "91"
+      }
+    },
+    {
+      "id": "comfyui_local_upscale_rtx_interp",
+      "name": "RTX 2x 插帧（仅插帧）",
+      "backend": "comfyui",
+      "type": "other",
+      "variant_group": "local_upscale",
+      "variant": "rtx_interp",
+      "description": "RTX Video Frame Generation 2x 插帧（MEDIUM，自动识别镜头切换）。",
+      "workflow_file": "workflows/library/postprocess/rtx_interp.json",
+      "mapping": {
+        "save_node": "91"
+      }
+    },
+    {
+      "id": "comfyui_local_ph3_image_edit",
+      "name": "p-h3-image 图片编辑（内置）",
+      "backend": "comfyui",
+      "type": "image",
+      "expand_switch_node": "26",
+      "description": "能力：参考图编辑（最多 8 张），提示词优化可读参考图。限制：必须携带参考图；输出尺寸跟随参考图（约 2K），不支持 size 精确控尺寸。",
+      "workflow_file": "workflows/library/comfyui/p_h3_image_edit.json",
+      "max_images": 8,
+      "require_images": true,
+      "mapping": {
+        "prompt_node": "24",
+        "prompt_field": "value",
+        "seed_node": "12",
+        "seed_field": "noise_seed",
+        "save_node": "16",
+        "ref_image_nodes": [
+          "901",
+          "902",
+          "903",
+          "904",
+          "905",
+          "906",
+          "907",
+          "908"
+        ]
+      }
+    },
+    {
+      "id": "comfyui_local_h3_ultrafast4v80",
+      "name": "MinimaxH3  UltraFast v80 5步（内置）",
+      "backend": "comfyui",
+      "type": "video",
+      "variant_group": "local_h3",
+      "variant": "ultrafast4v80",
+      "description": "社区 UltraFastest True4 v80 工作流（0.2MP 起点 + RTX 2x 超分）；本地依赖 DasiwaMinimaxH3 4turbo 模型、fp16 视频 VAE、taeh3 及 Spectrum/RTX 自定义节点（BBWBounce LoRA 未公开，已跳过）",
+      "workflow_file": "workflows/library/comfyui/comfyui_local_h3_ultrafast4v80.json.json",
+      "ui_file": "cloud_export/ui_delivery/video_ultrafast4v80_ui.json",
+      "mapping": {
+        "prompt_node": "5708",
+        "prompt_field": "value",
+        "resolution_node": "5707",
+        "resolution_field": "aspect_ratio",
+        "megapixels_field": "megapixels",
+        "default_megapixels": 0.2,
+        "duration_node": "5709",
+        "duration_field": "value",
+        "duration_unit": "seconds",
+        "seed_node": "5474",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "5483",
+          "5484",
+          "5630",
+          "5652",
+          "5653",
+          "5654",
+          "5486",
+          "5488",
+          "5489"
+        ],
+        "ref_audio_nodes": [
+          "247",
+          "248",
+          "249"
+        ],
+        "postprocess": {
+          "post_source_node": "5465",
+          "final_resize_node": "901"
+        },
+        "resolution_ratio_field": "aspect_ratio"
+      }
+    },
+    {
+      "id": "comfyui_local_h3_fasth3_omniref",
+      "name": "FastH3 OmniRef 参考图生视频（内置 8步）",
+      "type": "video",
+      "backend": "comfyui",
+      "description": "FastVideo FastH3 OmniRef 8步蒸馏模型：最多9张参考图（<Picture 1..9> 标签），euler 8步，视频 sigma shift 12 / 音频 3，原生同步音频；模型 fasth3_omniref_8step_pruned_int8_convrot + H3 共用文本编码器/VAE",
+      "workflow_file": "workflows/library/comfyui/comfyui_local_h3_fasth3_omniref.json",
+      "mapping": {
+        "prompt_node": "138",
+        "prompt_field": "value",
+        "resolution_node": "115",
+        "resolution_field": "aspect_ratio",
+        "megapixels_field": "megapixels",
+        "default_megapixels": 1.0,
+        "duration_node": "132",
+        "duration_field": "value",
+        "duration_unit": "seconds",
+        "seed_node": "129",
+        "seed_field": "noise_seed",
+        "ref_image_nodes": [
+          "231",
+          "232",
+          "233",
+          "234",
+          "235",
+          "236",
+          "237",
+          "238",
+          "239"
+        ],
+        "resolution_ratio_field": "aspect_ratio"
+      },
+      "tags": [
+        "local",
+        "h3",
+        "fasth3",
+        "reference"
+      ],
+      "imported_at": "2026-12-08T04:21:49+08:00",
+      "max_megapixels": 2.0
+    }
+  ],
+  "base": {
+    "comfyui": {
+      "url": "http://127.0.0.1:8188",
+      "dir": "",
+      "wait": 900,
+      "host": "127.0.0.1",
+      "port": 8188
+    },
+    "llm": {
+      "base_url": "https://llm.runninghub.cn/v1",
+      "api_key": "",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "temperature": null,
+      "max_tokens": null,
+      "timeout": 300,
+      "search": {
+        "enabled": false,
+        "provider": "",
+        "api_key": ""
+      },
+      "engine": "lmstudio",
+      "endpoint_id": "runninghub"
+    },
+    "runninghub": {
+      "base_url": "https://www.runninghub.cn",
+      "api_key": "",
+      "api_key_env": "",
+      "keys_file": "",
+      "keys_name": ""
+    }
+  },
+  "ports": [
+    {
+      "id": "8014",
+      "label": "[本地] MinimaxH3  UltraFast v80 5步（内置）",
+      "enabled": true,
+      "type": "video",
+      "protocol": "seedance_async",
+      "backends": {
+        "local": true,
+        "cloud": false,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "comfyui_local_h3_ultrafast4v80",
+        "cloud": "",
+        "cli": ""
+      },
+      "updream_model": "sed2",
+      "enhancer": {
+        "enabled": false,
+        "template": "video_seedance_1126"
+      },
+      "upscale": {
+        "template": "rtx",
+        "backend": "local"
+      },
+      "interp": {
+        "template": "rtx_2x",
+        "backend": "local"
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "cli_model": {
+        "type": "video",
+        "model": ""
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8014",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      },
+      "created_at": "2026-12-02T03:43:44+08:00",
+      "updated_at": "2026-12-08T14:07:28+08:00"
+    },
+    {
+      "id": "8020",
+      "label": "[本地] MinimaxH3 标准 25步（内置）",
+      "enabled": true,
+      "type": "video",
+      "protocol": "seedance_async",
+      "backends": {
+        "local": true,
+        "cloud": false,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "comfyui_local_h3_v2",
+        "cloud": "",
+        "cli": ""
+      },
+      "updream_model": "sed2",
+      "enhancer": {
+        "enabled": false,
+        "template": "video_seedance_1126"
+      },
+      "upscale": {
+        "template": "rtx",
+        "backend": "local"
+      },
+      "interp": {
+        "template": "rtx_2x",
+        "backend": "local"
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "cli_model": {
+        "type": "video",
+        "model": ""
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8020",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      },
+      "created_at": "2026-12-02T20:11:49+08:00",
+      "updated_at": "2026-12-04T00:28:20+08:00"
+    },
+    {
+      "id": "8000",
+      "label": "[云端] MinimaxH3 UltraFast v80 5步（约0.05元/s)",
+      "enabled": true,
+      "type": "video",
+      "protocol": "seedance_async",
+      "backends": {
+        "local": false,
+        "cloud": true,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "",
+        "cloud": "runninghub_h3_ultrafast4v80",
+        "cli": ""
+      },
+      "cli_model": {
+        "type": "video",
+        "model": ""
+      },
+      "enhancer": {
+        "enabled": false,
+        "template": "video_seedance_1126"
+      },
+      "upscale": {
+        "template": "rtx",
+        "backend": "cloud"
+      },
+      "interp": {
+        "template": "rtx_2x",
+        "backend": "cloud"
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8000",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      },
+      "created_at": "2026-11-27T15:06:45+08:00",
+      "updated_at": "2026-12-08T13:41:19+08:00",
+      "cli_mapping": {
+        "reference_images": "ref_images",
+        "ratio": "aspect_ratio",
+        "resolution": "resolution",
+        "duration": "duration",
+        "generate_type": "generate_type"
+      },
+      "mapping": {},
+      "updream_model": "sed2"
+    },
+    {
+      "id": "8002",
+      "label": "[云端] GPT-Image-2 低价版 (0.1元/每张)",
+      "enabled": true,
+      "type": "image",
+      "protocol": "openai_images",
+      "backends": {
+        "local": false,
+        "cloud": true,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "",
+        "cloud": "runninghub_gptimage2_lowcost",
+        "cli": ""
+      },
+      "cli_model": {
+        "type": "image",
+        "model": ""
+      },
+      "enhancer": {
+        "enabled": false,
+        "template": "image_default"
+      },
+      "upscale": {
+        "template": "off",
+        "backend": ""
+      },
+      "interp": {
+        "template": "off",
+        "backend": ""
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8002",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      },
+      "created_at": "2026-11-27T15:06:45+08:00",
+      "updated_at": "2026-12-02T19:53:40+08:00",
+      "updream_model": "gpt-image-2"
+    },
+    {
+      "id": "8034",
+      "label": "[本地] p-h3-image 图片编辑（内置）",
+      "enabled": true,
+      "type": "image",
+      "protocol": "openai_images",
+      "backends": {
+        "local": true,
+        "cloud": false,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "comfyui_local_ph3_image_edit",
+        "cloud": "",
+        "cli": ""
+      },
+      "cli_model": {
+        "type": "image",
+        "model": ""
+      },
+      "enhancer": {
+        "enabled": false,
+        "template": "image_default"
+      },
+      "upscale": {
+        "template": "off",
+        "backend": ""
+      },
+      "interp": {
+        "template": "off",
+        "backend": ""
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8034",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      },
+      "created_at": "2026-11-30T05:11:51+08:00",
+      "updated_at": "2026-12-04T00:28:26+08:00",
+      "mapping": {
+        "prompt_node": "24",
+        "prompt_field": "value",
+        "seed_node": "12",
+        "seed_field": "noise_seed",
+        "save_node": "16",
+        "ref_image_nodes": [
+          "901",
+          "902",
+          "903",
+          "904",
+          "905",
+          "906",
+          "907",
+          "908"
+        ]
+      },
+      "updream_model": "gpt-image-2"
+    },
+    {
+      "id": "8012",
+      "label": "[本地] Qwen Image 2.1 Turbo 无审查（内置）",
+      "enabled": true,
+      "type": "image",
+      "protocol": "openai_images",
+      "backends": {
+        "local": true,
+        "cloud": false,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "comfyui_local_qwen_image21",
+        "cloud": "",
+        "cli": ""
+      },
+      "enhancer": {
+        "enabled": false,
+        "template": "image_nsfw_prompt"
+      },
+      "upscale": {
+        "template": "off",
+        "backend": ""
+      },
+      "interp": {
+        "template": "off",
+        "backend": ""
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "cli_model": {
+        "type": "image",
+        "model": ""
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8012",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      },
+      "created_at": "2026-11-28T02:12:45+08:00",
+      "updated_at": "2026-12-04T00:28:27+08:00",
+      "updream_model": "gpt-image-2"
+    },
+    {
+      "id": "8016",
+      "label": "[云端] MinimaxH3 标准 25步（约0.12元/s)",
+      "enabled": true,
+      "type": "video",
+      "protocol": "seedance_async",
+      "backends": {
+        "local": false,
+        "cloud": true,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "",
+        "cloud": "runninghub_speed_h3_v2",
+        "cli": ""
+      },
+      "updream_model": "sed2",
+      "enhancer": {
+        "enabled": false,
+        "template": "video_seedance_1126"
+      },
+      "upscale": {
+        "template": "rtx",
+        "backend": "local"
+      },
+      "interp": {
+        "template": "rtx_2x",
+        "backend": "local"
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "cli_model": {
+        "type": "video",
+        "model": ""
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8016",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      },
+      "created_at": "2026-12-02T16:55:09+08:00",
+      "updated_at": "2026-12-04T00:28:21+08:00"
+    },
+    {
+      "id": "8030",
+      "label": "[CLI] Wan 3.0",
+      "enabled": true,
+      "type": "video",
+      "protocol": "seedance_async",
+      "backends": {
+        "local": false,
+        "cloud": false,
+        "cli": true,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "",
+        "cloud": "",
+        "cli": ""
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8030",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      },
+      "cli_model": {
+        "type": "video",
+        "model": "wan-3.0"
+      },
+      "enhancer": {
+        "enabled": false,
+        "template": "video_seedance_1126"
+      },
+      "upscale": {
+        "template": "rtx",
+        "backend": "cloud"
+      },
+      "interp": {
+        "template": "rtx_2x",
+        "backend": "cloud"
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "created_at": "2026-11-28T09:17:06+08:00",
+      "updated_at": "2026-12-02T20:18:49+08:00",
+      "cli_mapping": {
+        "reference_images": "ref_images",
+        "ratio": "aspect_ratio",
+        "resolution": "resolution",
+        "duration": "duration",
+        "generate_type": "generate_type"
+      },
+      "updream_model": "sed2-5"
+    },
+    {
+      "id": "8008",
+      "label": "[CLI] Seedance 2.5 草稿",
+      "enabled": true,
+      "type": "video",
+      "protocol": "seedance_async",
+      "backends": {
+        "local": false,
+        "cloud": false,
+        "cli": true,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "",
+        "cloud": "",
+        "cli": ""
+      },
+      "enhancer": {
+        "enabled": false,
+        "template": "video_default_zh"
+      },
+      "upscale": {
+        "template": "rtx",
+        "backend": "cloud"
+      },
+      "interp": {
+        "template": "rtx_2x",
+        "backend": "cloud"
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "cli_model": {
+        "type": "video",
+        "model": "sed2-5-draft"
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8008",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      },
+      "created_at": "2026-11-29T23:55:58+08:00",
+      "updated_at": "2026-12-02T13:08:38+08:00",
+      "cli_mapping": {
+        "reference_images": "ref_images",
+        "ratio": "aspect_ratio",
+        "resolution": "resolution",
+        "duration": "duration",
+        "generate_type": "generate_type"
+      },
+      "updream_model": "sed2-5"
+    },
+    {
+      "id": "8052",
+      "label": "[本地] FastH3 OmniRef 参考图生视频 8步（内置）",
+      "enabled": true,
+      "type": "video",
+      "protocol": "seedance_async",
+      "backends": {
+        "local": true,
+        "cloud": false,
+        "cli": false,
+        "local_concurrency": 1
+      },
+      "default_workflow": {
+        "local": "comfyui_local_h3_fasth3_omniref",
+        "cloud": "",
+        "cli": ""
+      },
+      "updream_model": "sed2",
+      "enhancer": {
+        "enabled": false,
+        "template": "video_seedance_1126"
+      },
+      "upscale": {
+        "template": "off",
+        "backend": "local"
+      },
+      "interp": {
+        "template": "off",
+        "backend": "local"
+      },
+      "long_video": {
+        "enabled": false,
+        "mode": "keyword",
+        "keyword": "长视频：",
+        "template": "long_video_default",
+        "max_total_seconds": 90
+      },
+      "cli_model": {
+        "type": "video",
+        "model": ""
+      },
+      "updream_client": {
+        "api_base": "http://127.0.0.1:8052",
+        "model_name": "",
+        "api_key": "",
+        "endpoint_id": "",
+        "notes": ""
+      },
+      "created_at": "2026-12-08T04:44:32+08:00",
+      "updated_at": "2026-12-08T04:44:32+08:00"
+    }
+  ],
+  "templates": {
+    "prompt": [
+      {
+        "id": "image_default",
+        "name": "图片提示词 · 默认",
+        "media": "image",
+        "file": "prompt_rules_image.md",
+        "builtin": true,
+        "updated_at": "2026-11-29T02:47:39+08:00",
+        "llm_endpoint": ""
+      },
+      {
+        "id": "video_default_zh",
+        "kind": "prompt",
+        "name": "中文提示词 · 默认",
+        "media": "video",
+        "builtin": true,
+        "file": "data/templates/prompt/video_default_zh.md",
+        "updated_at": "2026-11-29T02:57:29+08:00",
+        "llm_endpoint": "",
+        "llm_max_tokens": null,
+        "llm_model": "",
+        "llm_timeout": null,
+        "llm_temperature": null,
+        "llm_unload_after": false
+      },
+      {
+        "id": "video_default_en",
+        "kind": "prompt",
+        "name": "英文提示词 · 默认",
+        "media": "video",
+        "builtin": true,
+        "file": "data/templates/prompt/video_default_en.md",
+        "updated_at": "2026-11-27T18:58:47+08:00"
+      },
+      {
+        "id": "video_seedance_shots",
+        "kind": "prompt",
+        "name": "Seedance 2.5 提示词转换要求（含镜头与表演）",
+        "media": "video",
+        "builtin": false,
+        "file": "data/templates/prompt/video_seedance_shots.md",
+        "updated_at": "2026-11-27T18:58:47+08:00"
+      },
+      {
+        "id": "video_seedance_timeline",
+        "kind": "prompt",
+        "name": "Seedance 2.5 视频提示词转换要求（时序版）",
+        "media": "video",
+        "builtin": false,
+        "file": "data/templates/prompt/video_seedance_timeline.md",
+        "updated_at": "2026-11-27T18:58:47+08:00"
+      },
+      {
+        "id": "video_seedance_1126",
+        "kind": "prompt",
+        "name": "Seedance 2.5 视频提示词转换要求(1126版)",
+        "media": "video",
+        "builtin": false,
+        "file": "data/templates/prompt/video_seedance_1126.md",
+        "updated_at": "2026-11-29T02:54:19+08:00",
+        "llm_endpoint": "",
+        "llm_temperature": null,
+        "llm_max_tokens": null,
+        "llm_model": "",
+        "llm_timeout": null,
+        "llm_unload_after": false
+      },
+      {
+        "id": "video_wan3_performance",
+        "kind": "prompt",
+        "name": "Wan3.0表演运镜（通用）",
+        "media": "video",
+        "builtin": false,
+        "file": "data/templates/prompt/video_wan3_performance.md",
+        "updated_at": "2026-11-27T18:58:48+08:00"
+      },
+      {
+        "id": "video_nsfw_storyboard",
+        "kind": "prompt",
+        "name": "NSFW 分镜导演（极致感官版）",
+        "media": "video",
+        "builtin": false,
+        "file": "data/templates/prompt/video_nsfw_storyboard.md",
+        "updated_at": "2026-11-29T03:02:47+08:00",
+        "llm_endpoint": "lmstudio",
+        "llm_model": "dongfangshuo-qwen3.8-27b-nsfw-v4",
+        "llm_temperature": null,
+        "llm_max_tokens": null,
+        "llm_timeout": null,
+        "llm_unload_after": true
+      },
+      {
+        "id": "image_nsfw_prompt",
+        "kind": "prompt",
+        "name": "NSFW 图像提示词工程师（极致感官版）",
+        "media": "image",
+        "builtin": false,
+        "file": "data/templates/prompt/image_nsfw_prompt.md",
+        "updated_at": "2026-11-29T03:03:28+08:00",
+        "llm_endpoint": "lmstudio",
+        "llm_model": "dongfangshuo-qwen3.8-27b-nsfw-v4",
+        "llm_temperature": null,
+        "llm_max_tokens": null,
+        "llm_timeout": null,
+        "llm_unload_after": true
+      }
+    ],
+    "upscale": [
+      {
+        "id": "off",
+        "name": "不处理",
+        "media": "both",
+        "builtin": true
+      },
+      {
+        "id": "rtx",
+        "name": "RTX 2x",
+        "media": "video",
+        "builtin": true,
+        "local": {
+          "engine": "rtx",
+          "params": {
+            "interp": true,
+            "sr": true,
+            "generation_type": "frame rate multiplier",
+            "multiplier": 2,
+            "timestep": 0.5,
+            "interp_mode": "MEDIUM",
+            "automatic_shot_change_detection": true,
+            "shot_change": false,
+            "interp_encoding": "8-bit RGB",
+            "resize_type": "scale by multiplier",
+            "scale": 1.5,
+            "width": 1920,
+            "height": 1080,
+            "quality": "ULTRA",
+            "strength": 1.0,
+            "sr_encoding": "8-bit RGB"
+          }
+        },
+        "cloud": {
+          "engine": "rtx",
+          "workflow_ids": {
+            "rtx_sr": "2125809405848543233",
+            "rtx_interp": "2125807912625983490",
+            "rtx_sr_interp": "2125808450830684161"
+          }
+        }
+      },
+      {
+        "id": "seedvr2",
+        "name": "SeedVR2",
+        "media": "video",
+        "builtin": true,
+        "local": {
+          "engine": "seedvr2",
+          "params": {
+            "model": "7b",
+            "scale": 2.0,
+            "color_correction": "lab",
+            "temporal_overlap": 6,
+            "chunking_mode": "auto",
+            "frames_per_chunk": 49
+          }
+        },
+        "cloud": {
+          "engine": "seedvr2",
+          "workflow_ids": {
+            "seedvr2": "2125811076163002369"
+          }
+        }
+      },
+      {
+        "id": "relayvsr",
+        "name": "RelayVSR",
+        "media": "video",
+        "builtin": true,
+        "local": {
+          "engine": "relayvsr",
+          "params": {
+            "variant": "2x",
+            "detail": 1.0
+          }
+        },
+        "cloud": {
+          "engine": "relayvsr",
+          "workflow_ids": {
+            "relayvsr": "2125807146414731265"
+          }
+        }
+      }
+    ],
+    "interp": [
+      {
+        "id": "off",
+        "name": "不插帧",
+        "media": "both",
+        "builtin": true
+      },
+      {
+        "id": "rtx_2x",
+        "name": "RTX 2x 插帧",
+        "media": "video",
+        "builtin": true,
+        "params": {
+          "multiplier": 2,
+          "interp_mode": "MEDIUM",
+          "interp_encoding": "8-bit RGB",
+          "automatic_shot_change_detection": true
+        }
+      }
+    ],
+    "long_video": [
+      {
+        "id": "long_video_default",
+        "name": "长视频拆段 · 默认",
+        "media": "video",
+        "file": "prompt_rules_longvideo.md",
+        "builtin": true,
+        "llm_endpoint": "",
+        "updated_at": "2026-11-29T03:01:11+08:00",
+        "llm_temperature": null,
+        "llm_max_tokens": null,
+        "llm_model": "",
+        "llm_timeout": null,
+        "llm_unload_after": false
+      }
+    ]
+  },
+  "registry": {
+    "comfyui_local_h3_v2": {
+      "uid": "wf_d82fc73feb",
+      "source": "comfyui",
+      "archived": false,
+      "status": "published",
+      "tags": [],
+      "capabilities": {
+        "max_images": 9,
+        "max_audios": 3,
+        "max_videos": 0,
+        "max_megapixels": null,
+        "long_video": true,
+        "prompt": true,
+        "resolution": true,
+        "duration": true,
+        "seed": true,
+        "edit": false
+      },
+      "backends": {
+        "local": {
+          "enabled": true,
+          "validation": {
+            "static": "untested",
+            "live": "untested"
+          }
+        },
+        "cloud": {
+          "enabled": false,
+          "runninghub_workflow_id": "",
+          "endpoint_type": "workflow",
+          "instance_type": "default",
+          "api_key_ref": "default"
+        },
+        "cli": {
+          "enabled": false
+        }
+      },
+      "created_at": "2026-11-27T15:06:45+08:00",
+      "updated_at": "2026-12-02T13:05:54+08:00",
+      "tuning": {
+        "level": 3,
+        "values": {
+          "steps": 25,
+          "sampler": "res_multistep",
+          "scheduler": "simple",
+          "easycache": 0.2
+        },
+        "updated_at": "2026-12-08T02:52:59+08:00"
+      }
+    },
+    "comfyui_local_qwen_image21": {
+      "uid": "wf_832bfc7d71",
+      "source": "comfyui",
+      "archived": false,
+      "status": "published",
+      "tags": [],
+      "capabilities": {
+        "max_images": 9,
+        "max_audios": 0,
+        "max_videos": 0,
+        "max_megapixels": 4.0,
+        "long_video": false,
+        "prompt": true,
+        "resolution": true,
+        "duration": false,
+        "seed": true,
+        "edit": true
+      },
+      "backends": {
+        "local": {
+          "enabled": true,
+          "validation": {
+            "static": "untested",
+            "live": "untested"
+          }
+        },
+        "cloud": {
+          "enabled": false,
+          "runninghub_workflow_id": "",
+          "endpoint_type": "workflow",
+          "instance_type": "default",
+          "api_key_ref": "default"
+        },
+        "cli": {
+          "enabled": false
+        }
+      },
+      "created_at": "2026-11-27T15:06:45+08:00",
+      "updated_at": "2026-12-02T13:06:42+08:00"
+    },
+    "runninghub_speed_h3_v2": {
+      "uid": "wf_73f117f1ab",
+      "source": "runninghub",
+      "archived": false,
+      "status": "published",
+      "tags": [],
+      "capabilities": {
+        "max_images": 9,
+        "max_audios": 3,
+        "max_videos": 0,
+        "max_megapixels": null,
+        "long_video": true,
+        "prompt": true,
+        "resolution": true,
+        "duration": true,
+        "seed": true,
+        "edit": false
+      },
+      "backends": {
+        "local": {
+          "enabled": false,
+          "validation": {
+            "static": "untested",
+            "live": "untested"
+          }
+        },
+        "cloud": {
+          "enabled": true,
+          "runninghub_workflow_id": "2125816369013936129",
+          "endpoint_type": "workflow",
+          "instance_type": "default",
+          "api_key_ref": "default"
+        },
+        "cli": {
+          "enabled": false
+        }
+      },
+      "created_at": "2026-11-27T15:06:45+08:00",
+      "updated_at": "2026-12-01T20:43:35+08:00"
+    },
+    "runninghub_gptimage2_lowcost": {
+      "uid": "wf_340a23956c",
+      "source": "runninghub",
+      "archived": false,
+      "status": "published",
+      "tags": [],
+      "capabilities": {
+        "max_images": 10,
+        "max_audios": 0,
+        "max_videos": 0,
+        "max_megapixels": null,
+        "long_video": false,
+        "prompt": true,
+        "resolution": true,
+        "duration": false,
+        "seed": false,
+        "edit": false
+      },
+      "backends": {
+        "local": {
+          "enabled": false,
+          "validation": {
+            "static": "untested",
+            "live": "untested"
+          }
+        },
+        "cloud": {
+          "enabled": true,
+          "runninghub_workflow_id": "2105871601991512065",
+          "endpoint_type": "ai-app",
+          "instance_type": "default",
+          "api_key_ref": "default"
+        },
+        "cli": {
+          "enabled": false
+        }
+      },
+      "created_at": "2026-11-27T15:06:45+08:00",
+      "updated_at": "2026-11-27T19:12:08+08:00"
+    },
+    "comfyui_local_h3_ultrafast4v80": {
+      "uid": "wf_bb6b119829",
+      "source": "comfyui",
+      "archived": false,
+      "status": "published",
+      "tags": [],
+      "capabilities": {
+        "max_images": 9,
+        "max_audios": 3,
+        "max_videos": 0,
+        "max_megapixels": null,
+        "long_video": true,
+        "prompt": true,
+        "resolution": true,
+        "duration": true,
+        "seed": true,
+        "edit": false
+      },
+      "backends": {
+        "local": {
+          "enabled": true,
+          "validation": {
+            "static": "untested",
+            "live": "untested"
+          }
+        },
+        "cloud": {
+          "enabled": false,
+          "runninghub_workflow_id": "",
+          "endpoint_type": "workflow",
+          "instance_type": "default",
+          "api_key_ref": "default"
+        },
+        "cli": {
+          "enabled": false
+        }
+      },
+      "created_at": "2026-11-27T15:06:45+08:00",
+      "updated_at": "2026-12-02T15:45:11+08:00",
+      "tuning": {
+        "level": 3,
+        "values": {
+          "steps": 5,
+          "sampler": "euler",
+          "scheduler": "simple",
+          "shift_video": 12,
+          "shift_audio": 3,
+          "spectrum_warmup": 1,
+          "spectrum_tail": 1
+        },
+        "updated_at": "2026-12-08T03:00:43+08:00"
+      }
+    },
+    "runninghub_h3_ultrafast4v80": {
+      "uid": "wf_12df1f784f",
+      "source": "runninghub",
+      "archived": false,
+      "status": "published",
+      "tags": [],
+      "capabilities": {
+        "max_images": 9,
+        "max_audios": 3,
+        "max_videos": 0,
+        "max_megapixels": null,
+        "long_video": true,
+        "prompt": true,
+        "resolution": true,
+        "duration": true,
+        "seed": false,
+        "edit": false
+      },
+      "backends": {
+        "local": {
+          "enabled": false,
+          "validation": {
+            "static": "untested",
+            "live": "untested"
+          }
+        },
+        "cloud": {
+          "enabled": true,
+          "runninghub_workflow_id": "2125816920111927297",
+          "endpoint_type": "workflow",
+          "instance_type": "default",
+          "api_key_ref": "default"
+        },
+        "cli": {
+          "enabled": false
+        }
+      },
+      "created_at": "2026-11-27T15:06:45+08:00",
+      "updated_at": "2026-11-28T12:15:13+08:00"
+    },
+    "comfyui_local_upscale_rtx": {
+      "backends": {
+        "local": {
+          "enabled": true,
+          "validation": {
+            "static": "untested",
+            "live": "untested"
+          }
+        },
+        "cloud": {
+          "enabled": false,
+          "runninghub_workflow_id": "",
+          "endpoint_type": "workflow",
+          "instance_type": "default",
+          "api_key_ref": "default"
+        },
+        "cli": {
+          "enabled": false
+        }
+      },
+      "created_at": "2026-11-28T01:33:07+08:00",
+      "source": "comfyui",
+      "archived": false,
+      "status": "published",
+      "tags": [
+        "upscale",
+        "interp"
+      ],
+      "capabilities": {
+        "label": "超分 + 插帧",
+        "max_images": 0,
+        "max_audios": 0,
+        "max_videos": 0,
+        "max_megapixels": null,
+        "long_video": false,
+        "prompt": false,
+        "resolution": false,
+        "duration": false,
+        "seed": false,
+        "edit": false
+      },
+      "repair": "rtx",
+      "updated_at": "2026-11-28T10:07:05+08:00",
+      "uid": "wf_c55f1d9010"
+    },
+    "comfyui_local_upscale_rtx_interp": {
+      "backends": {
+        "local": {
+          "enabled": true,
+          "validation": {
+            "static": "untested",
+            "live": "untested"
+          }
+        },
+        "cloud": {
+          "enabled": false,
+          "runninghub_workflow_id": "",
+          "endpoint_type": "workflow",
+          "instance_type": "default",
+          "api_key_ref": "default"
+        },
+        "cli": {
+          "enabled": false
+        }
+      },
+      "created_at": "2026-11-28T01:33:07+08:00",
+      "source": "comfyui",
+      "archived": false,
+      "status": "published",
+      "tags": [
+        "interp"
+      ],
+      "capabilities": {
+        "label": "插帧",
+        "max_images": 0,
+        "max_audios": 0,
+        "max_videos": 0,
+        "max_megapixels": null,
+        "long_video": false,
+        "prompt": false,
+        "resolution": false,
+        "duration": false,
+        "seed": false,
+        "edit": false
+      },
+      "updated_at": "2026-11-28T10:07:05+08:00",
+      "uid": "wf_24ae298a7c",
+      "repair": "rtx"
+    },
+    "comfyui_local_ph3_image_edit": {
+      "uid": "wf_ea38b01b46",
+      "source": "comfyui",
+      "archived": false,
+      "status": "published",
+      "tags": [],
+      "capabilities": {
+        "max_images": 8,
+        "max_audios": 0,
+        "max_videos": 0,
+        "max_megapixels": null,
+        "long_video": false,
+        "prompt": true,
+        "resolution": false,
+        "duration": false,
+        "seed": true,
+        "edit": false
+      },
+      "backends": {
+        "local": {
+          "enabled": true,
+          "validation": {
+            "static": "untested",
+            "live": "untested"
+          }
+        },
+        "cloud": {
+          "enabled": false,
+          "runninghub_workflow_id": "",
+          "endpoint_type": "workflow",
+          "instance_type": "default",
+          "api_key_ref": "default"
+        },
+        "cli": {
+          "enabled": false
+        }
+      },
+      "created_at": "2026-11-30T05:22:54+08:00",
+      "updated_at": "2026-12-02T13:07:14+08:00"
+    },
+    "comfyui_local_h3_fasth3_omniref": {
+      "uid": "wf_eb48af9cb0",
+      "source": "comfyui",
+      "archived": false,
+      "status": "published",
+      "tags": [
+        "local",
+        "h3",
+        "fasth3",
+        "reference"
+      ],
+      "capabilities": {
+        "max_images": 9,
+        "max_audios": 0,
+        "max_videos": 0,
+        "max_megapixels": 2.0,
+        "long_video": true,
+        "prompt": true,
+        "resolution": true,
+        "duration": true,
+        "seed": true,
+        "edit": false
+      },
+      "backends": {
+        "local": {
+          "enabled": true,
+          "validation": {
+            "static": "untested",
+            "live": "untested",
+            "checked_at": "2026-12-08T04:21:49+08:00"
+          }
+        },
+        "cloud": {
+          "enabled": false,
+          "runninghub_workflow_id": "",
+          "endpoint_type": "workflow",
+          "instance_type": "default",
+          "api_key_ref": "default"
+        },
+        "cli": {
+          "enabled": false
+        }
+      },
+      "created_at": "2026-12-08T04:21:49+08:00",
+      "updated_at": "2026-12-08T04:21:49+08:00"
+    }
+  }
+}
